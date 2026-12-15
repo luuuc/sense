@@ -1,6 +1,11 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.16.12] - 2026-12-15
+
+### Bug Fixes
+
+- start a fresh git worktree from the main checkout's index
 ## [1.16.11] - 2026-12-15
 
 ### Bug Fixes
