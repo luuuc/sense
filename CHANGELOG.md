@@ -1,6 +1,11 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.16.10] - 2026-12-15
+
+### Maintenance
+
+- bump the all-others group across 1 directory with 3 updates
 ## [1.16.9] - 2026-11-28
 
 ### Bug Fixes
