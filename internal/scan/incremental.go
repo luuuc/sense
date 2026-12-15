@@ -68,6 +68,7 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 	}
 
 	start := time.Now()
+	h.startedAt = start
 	var phases PhaseTiming
 
 	symStmt, err := opts.Idx.PrepareSymbolStmt(ctx)
@@ -83,6 +84,7 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 		abs := filepath.Join(opts.Root, rel)
 		h.processFile(abs, rel)
 	}
+	h.restampUnchanged()
 	phases.Walk = time.Since(t0)
 
 	if len(opts.Removed) > 0 {

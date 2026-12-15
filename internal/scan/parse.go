@@ -209,6 +209,7 @@ func (h *harness) parseFile(path, rel string) *fileResult {
 		h.indexed++
 		if fileID > 0 && ex != nil {
 			h.indexedFiles = append(h.indexedFiles, indexedFile{ID: fileID, Path: rel, Language: ex.Language()})
+			h.unchangedIDs = append(h.unchangedIDs, fileID)
 		}
 		return true
 	})

@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/luuuc/sense/internal/index"
 	"github.com/luuuc/sense/internal/model"
@@ -34,6 +35,7 @@ type indexStore interface {
 	WriteEdge(ctx context.Context, e *model.Edge) (int64, error)
 	UpdateSymbolParent(ctx context.Context, symbolID, parentID int64) error
 	DeleteFile(ctx context.Context, path string) error
+	TouchFiles(ctx context.Context, ids []int64, at time.Time) error
 
 	// Reads used across the resolve, temporal, satisfy and embed passes.
 	Query(ctx context.Context, f index.Filter) ([]model.Symbol, error)
