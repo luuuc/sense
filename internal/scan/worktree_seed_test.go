@@ -156,3 +156,34 @@ func TestSeedFromMainWorktreeSkipsWhenSenseDirBlocked(t *testing.T) {
 		t.Error("seeded although .sense is a file")
 	}
 }
+
+// A first scan that started from a copy did not write every file itself, so
+// it must not claim full cross-file linkage: a main index without the
+// parent_linkage stamp hands a worktree index without it.
+func TestFirstScanFromCopyDoesNotStampFullLinkage(t *testing.T) {
+	ctx := context.Background()
+	mainRoot, wt := mainWithWorktree(t)
+	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
+		t.Fatalf("scan main: %v", err)
+	}
+	a, err := sqlite.Open(ctx, filepath.Join(mainRoot, ".sense", "index.db"))
+	if err != nil {
+		t.Fatalf("open main index: %v", err)
+	}
+	if err := a.DeleteMeta(ctx, "parent_linkage"); err != nil {
+		t.Fatalf("drop stamp: %v", err)
+	}
+	_ = a.Close()
+
+	if _, err := scan.Run(ctx, quietOpts(wt)); err != nil {
+		t.Fatalf("scan worktree: %v", err)
+	}
+	b, err := sqlite.Open(ctx, filepath.Join(wt, ".sense", "index.db"))
+	if err != nil {
+		t.Fatalf("open worktree index: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+	if v, _ := b.ReadMeta(ctx, "parent_linkage"); v != "" {
+		t.Errorf("parent_linkage = %q on a copied index, want it absent", v)
+	}
+}
