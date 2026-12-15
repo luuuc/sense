@@ -1,0 +1,158 @@
+package scan_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
+	"github.com/luuuc/sense/internal/sqlite"
+)
+
+// mainWithWorktree builds a one-commit git repo and a linked worktree of it,
+// returning the main checkout's root and the worktree's root.
+func mainWithWorktree(t *testing.T) (mainRoot, wtRoot string) {
+	t.Helper()
+	repo := scantest.NewRepo(t, nil)
+	repo.WithGitHistory([]scantest.Commit{{
+		Message: "init",
+		Files: map[string]string{
+			"a.go": "package a\n\nfunc Hello() {}\n",
+			"b.go": "package a\n\nfunc World() { Hello() }\n",
+		},
+	}})
+	wtRoot = filepath.Join(t.TempDir(), "wt")
+	cmd := exec.Command("git", "worktree", "add", "-q", "--detach", wtRoot)
+	cmd.Dir = repo.Root
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v\n%s", err, out)
+	}
+	return repo.Root, wtRoot
+}
+
+func symbolCount(t *testing.T, root string) int {
+	t.Helper()
+	ctx := context.Background()
+	a, err := sqlite.Open(ctx, filepath.Join(root, ".sense", "index.db"))
+	if err != nil {
+		t.Fatalf("open index: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+	var n int
+	if err := a.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM sense_symbols`).Scan(&n); err != nil {
+		t.Fatalf("count symbols: %v", err)
+	}
+	return n
+}
+
+// The first scan in a linked worktree starts from a copy of the main
+// checkout's index: nothing is re-parsed and no file reads as stale.
+func TestFirstScanInWorktreeCopiesMainIndex(t *testing.T) {
+	ctx := context.Background()
+	mainRoot, wt := mainWithWorktree(t)
+	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
+		t.Fatalf("scan main: %v", err)
+	}
+
+	res, err := scan.Run(ctx, quietOpts(wt))
+	if err != nil {
+		t.Fatalf("scan worktree: %v", err)
+	}
+	if res.Changed != 0 {
+		t.Errorf("Changed = %d, want 0 (copied from main)", res.Changed)
+	}
+	if got, want := symbolCount(t, wt), symbolCount(t, mainRoot); got != want {
+		t.Errorf("worktree symbols = %d, want main's %d", got, want)
+	}
+	if got := staleRows(t, wt); got != 0 {
+		t.Errorf("stale = %d, want 0", got)
+	}
+}
+
+// A file that differs on the worktree's branch is re-parsed; the rest of
+// the copy is kept.
+func TestFirstScanInWorktreeReparsesBranchChanges(t *testing.T) {
+	ctx := context.Background()
+	mainRoot, wt := mainWithWorktree(t)
+	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
+		t.Fatalf("scan main: %v", err)
+	}
+	writeFile(t, filepath.Join(wt, "b.go"), "package a\n\nfunc World() {}\n\nfunc Branch() {}\n")
+
+	res, err := scan.Run(ctx, quietOpts(wt))
+	if err != nil {
+		t.Fatalf("scan worktree: %v", err)
+	}
+	if res.Changed != 1 {
+		t.Errorf("Changed = %d, want 1 (only b.go differs)", res.Changed)
+	}
+}
+
+// With no index in the main checkout there is nothing to copy: the first
+// scan builds the index from source, as before.
+func TestFirstScanInWorktreeWithoutMainIndexScansFully(t *testing.T) {
+	_, wt := mainWithWorktree(t)
+	res, err := scan.Run(context.Background(), quietOpts(wt))
+	if err != nil {
+		t.Fatalf("scan worktree: %v", err)
+	}
+	if res.Changed != 2 {
+		t.Errorf("Changed = %d, want 2 (full scan)", res.Changed)
+	}
+}
+
+// Nothing is copied over an index that already exists, nor outside a
+// linked worktree (the main checkout itself, a folder that is not git).
+func TestSeedFromMainWorktreeSkipsWhenNotApplicable(t *testing.T) {
+	ctx := context.Background()
+	mainRoot, wt := mainWithWorktree(t)
+	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
+		t.Fatalf("scan main: %v", err)
+	}
+	if scan.SeedFromMainWorktree(ctx, mainRoot) {
+		t.Error("seeded the main checkout from itself")
+	}
+	if scan.SeedFromMainWorktree(ctx, t.TempDir()) {
+		t.Error("seeded a folder that is not a git worktree")
+	}
+	if !scan.SeedFromMainWorktree(ctx, wt) {
+		t.Fatal("first seed of a fresh worktree should copy")
+	}
+	if scan.SeedFromMainWorktree(ctx, wt) {
+		t.Error("seeded over an index that already exists")
+	}
+}
+
+// A main index that cannot be read is not copied, and the failed copy
+// leaves nothing behind that a later scan could mistake for an index.
+func TestSeedFromMainWorktreeLeavesNothingOnFailedCopy(t *testing.T) {
+	mainRoot, wt := mainWithWorktree(t)
+	writeFile(t, filepath.Join(mainRoot, ".sense", "index.db"), "not a database")
+
+	if scan.SeedFromMainWorktree(context.Background(), wt) {
+		t.Fatal("copied an unreadable index")
+	}
+	for _, name := range []string{"index.db", "index.db.seed"} {
+		if _, err := os.Stat(filepath.Join(wt, ".sense", name)); err == nil {
+			t.Errorf("%s left behind after a failed copy", name)
+		}
+	}
+}
+
+// When the worktree's .sense folder cannot be created (a file sits at that
+// path), nothing is copied.
+func TestSeedFromMainWorktreeSkipsWhenSenseDirBlocked(t *testing.T) {
+	ctx := context.Background()
+	mainRoot, wt := mainWithWorktree(t)
+	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
+		t.Fatalf("scan main: %v", err)
+	}
+	writeFile(t, filepath.Join(wt, ".sense"), "a file, not a folder")
+	if scan.SeedFromMainWorktree(ctx, wt) {
+		t.Error("seeded although .sense is a file")
+	}
+}

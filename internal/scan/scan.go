@@ -105,12 +105,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	defer func() { _ = idx.Close() }()
 	defer h.closeParsers()
 
-	// Fresh index or rebuild: every file is written this run, so the
-	// index carries complete cross-file parent linkage and finalizeScan
-	// may stamp it. A plain scan skips unchanged-hash files and heals
-	// nothing on a pre-linkage index, so it must not stamp.
-	h.fullyLinked = firstRun || opts.Rebuild || idx.Rebuilt
-
 	h.progress.start()
 	defer h.progress.stop()
 
@@ -247,6 +241,10 @@ func setupScan(ctx context.Context, opts Options) (*harness, *sqlite.Adapter, st
 
 	_, senseDirErr := os.Stat(senseDir)
 	firstRun := os.IsNotExist(senseDirErr)
+	// A linked git worktree starts from a copy of its main checkout's index
+	// (default index location only), so this scan re-parses just what the
+	// branch changed.
+	seeded := firstRun && senseDir == filepath.Join(root, ".sense") && SeedFromMainWorktree(ctx, root)
 
 	if err := os.MkdirAll(senseDir, 0o755); err != nil {
 		return nil, nil, "", false, fmt.Errorf("create sense dir: %w", err)
@@ -261,9 +259,15 @@ func setupScan(ctx context.Context, opts Options) (*harness, *sqlite.Adapter, st
 	}
 
 	h := &harness{
-		ctx:            ctx,
-		idx:            idx,
-		startedAt:      time.Now(),
+		ctx:       ctx,
+		idx:       idx,
+		startedAt: time.Now(),
+		// Fresh index or rebuild: every file is written this run, so the
+		// index carries complete cross-file parent linkage and finalizeScan
+		// may stamp it. A plain scan skips unchanged-hash files and heals
+		// nothing on a pre-linkage index, so it must not stamp; nor may a
+		// first run that started from a copy of the main worktree's index.
+		fullyLinked:    (firstRun && !seeded) || opts.Rebuild || idx.Rebuilt,
 		out:            out,
 		warn:           warn,
 		root:           root,
