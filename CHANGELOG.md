@@ -1,6 +1,11 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.16.13] - 2026-12-15
+
+### Enhancements
+
+- skip dot and ignored folders when collecting .gitignore
 ## [1.16.12] - 2026-12-15
 
 ### Bug Fixes
