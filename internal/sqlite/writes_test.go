@@ -187,7 +187,7 @@ func TestDeleteFile(t *testing.T) {
 	}
 }
 
-func TestTouchFilesStampsEveryIDAcrossChunks(t *testing.T) {
+func TestStampFilesStampsEveryIDAcrossChunks(t *testing.T) {
 	a := openTestDB(t)
 	ctx := context.Background()
 
@@ -199,8 +199,8 @@ func TestTouchFilesStampsEveryIDAcrossChunks(t *testing.T) {
 	other := seedFile(t, a, "untouched.go", "go", "h")
 
 	at := time.Date(2030, 1, 2, 3, 4, 5, 6, time.UTC)
-	if err := a.TouchFiles(ctx, ids, at); err != nil {
-		t.Fatalf("TouchFiles: %v", err)
+	if err := a.StampFiles(ctx, ids, at); err != nil {
+		t.Fatalf("StampFiles: %v", err)
 	}
 
 	want := at.Format(time.RFC3339Nano)
@@ -222,14 +222,14 @@ func TestTouchFilesStampsEveryIDAcrossChunks(t *testing.T) {
 	}
 }
 
-func TestTouchFilesNoIDsIsNoop(t *testing.T) {
-	if err := openTestDB(t).TouchFiles(context.Background(), nil, time.Now()); err != nil {
-		t.Fatalf("TouchFiles(nil): %v", err)
+func TestStampFilesNoIDsIsNoop(t *testing.T) {
+	if err := openTestDB(t).StampFiles(context.Background(), nil, time.Now()); err != nil {
+		t.Fatalf("StampFiles(nil): %v", err)
 	}
 }
 
-func TestTouchFilesClosedAdapterErrors(t *testing.T) {
-	if err := closedAdapter(t).TouchFiles(context.Background(), []int64{1}, time.Now()); err == nil {
-		t.Fatal("TouchFiles on a closed adapter must error")
+func TestStampFilesClosedAdapterErrors(t *testing.T) {
+	if err := closedAdapter(t).StampFiles(context.Background(), []int64{1}, time.Now()); err == nil {
+		t.Fatal("StampFiles on a closed adapter must error")
 	}
 }

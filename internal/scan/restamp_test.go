@@ -75,19 +75,14 @@ func TestScanClearsStaleCopiedIndexInFreshCheckout(t *testing.T) {
 
 	dst := t.TempDir()
 	copyFile(t, filepath.Join(src, ".sense", "index.db"), filepath.Join(dst, ".sense", "index.db"))
-	later := time.Now().Add(time.Second)
+	// Written after the seed scan, so newer than every indexed_at it stored.
 	for _, f := range []string{"a.go", "b.go"} {
 		copyFile(t, filepath.Join(src, f), filepath.Join(dst, f))
-		if err := os.Chtimes(filepath.Join(dst, f), later, later); err != nil {
-			t.Fatalf("chtimes: %v", err)
-		}
 	}
 	if got := staleRows(t, dst); got != 2 {
 		t.Fatalf("stale before scan = %d, want 2", got)
 	}
 
-	// The scan starts after the checkout's files were written.
-	time.Sleep(time.Until(later) + 10*time.Millisecond)
 	res, err := scan.Run(ctx, quietOpts(dst))
 	if err != nil {
 		t.Fatalf("scan copy: %v", err)

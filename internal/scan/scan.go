@@ -115,7 +115,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	defer h.progress.stop()
 
 	start := time.Now()
-	h.startedAt = start
 	var phases PhaseTiming
 
 	t0 := start
@@ -264,6 +263,7 @@ func setupScan(ctx context.Context, opts Options) (*harness, *sqlite.Adapter, st
 	h := &harness{
 		ctx:            ctx,
 		idx:            idx,
+		startedAt:      time.Now(),
 		out:            out,
 		warn:           warn,
 		root:           root,
@@ -975,7 +975,7 @@ func (h *harness) restampUnchanged() {
 	if len(h.unchangedIDs) == 0 {
 		return
 	}
-	if err := h.idx.TouchFiles(h.ctx, h.unchangedIDs, h.startedAt); err != nil {
+	if err := h.idx.StampFiles(h.ctx, h.unchangedIDs, h.startedAt); err != nil {
 		h.addWarning(warnWriteFailed, "restamp unchanged files (%v)", err)
 	}
 }
@@ -1137,7 +1137,7 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 		Language:  fr.Language,
 		Hash:      fr.Hash,
 		Symbols:   len(fr.Symbols),
-		IndexedAt: time.Now().UTC(),
+		IndexedAt: h.startedAt.UTC(),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("write file: %w", err)
