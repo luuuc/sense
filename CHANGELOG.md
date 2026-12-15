@@ -1,6 +1,12 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.16.11] - 2026-12-15
+
+### Bug Fixes
+
+- restamp indexed_at for files skipped as unchanged
+- stamp written files with the scan start time
 ## [1.16.10] - 2026-12-15
 
 ### Maintenance
