@@ -49,10 +49,6 @@ func ReconcileDrift(ctx context.Context, adapter *sqlite.Adapter, dir string) (c
 	if err != nil {
 		return 0, false, err
 	}
-	matcher, err := ignore.Build(dir, cfg.Ignore)
-	if err != nil {
-		return 0, false, err
-	}
 
 	chPaths := driftPaths(ctx, adapter.DB(), dir)
 	if len(chPaths) == 0 {
@@ -60,6 +56,10 @@ func ReconcileDrift(ctx context.Context, adapter *sqlite.Adapter, dir string) (c
 	}
 	if len(chPaths) > maxReconcileFiles {
 		return 0, true, nil
+	}
+	matcher, err := ignore.Build(dir, cfg.Ignore)
+	if err != nil {
+		return 0, false, err
 	}
 
 	_, err = scan.RunIncremental(ctx, scan.IncrementalOptions{

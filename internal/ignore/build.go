@@ -3,6 +3,7 @@ package ignore
 import (
 	"io/fs"
 	"path/filepath"
+	"strings"
 )
 
 // Build walks root to discover .gitignore files at every directory level,
@@ -19,16 +20,18 @@ func Build(root string, extra []string) (*Matcher, error) {
 		if !d.IsDir() {
 			return nil
 		}
-		// Skip the .sense directory itself.
-		if d.Name() == ".sense" && path != root {
-			return fs.SkipDir
-		}
-
-		gi := filepath.Join(path, ".gitignore")
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return nil
 		}
+		// Skip where the scanner never goes: dot folders (.git, .sense, a
+		// worktree under .claude/) and folders the rules so far ignore. git
+		// does not read .gitignore files there either.
+		if path != root && (strings.HasPrefix(d.Name(), ".") || m.Match(rel, true)) {
+			return fs.SkipDir
+		}
+
+		gi := filepath.Join(path, ".gitignore")
 		prefix := ""
 		if rel != "." {
 			prefix = filepath.ToSlash(rel)

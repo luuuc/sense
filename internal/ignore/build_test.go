@@ -3,6 +3,7 @@ package ignore
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -155,6 +156,59 @@ func TestBuildSkipsSenseDir(t *testing.T) {
 	// .sense/.gitignore should NOT have been loaded
 	if m.Match("main.go", false) {
 		t.Error(".sense/.gitignore should not have been loaded")
+	}
+}
+
+// Build must not descend where the scanner never goes: dot folders (.git, a
+// worktree under .claude/worktrees) and folders already ignored
+// (node_modules). Walking them costs seconds on busy repos and adds nothing.
+func TestBuildSkipsDotAndIgnoredDirs(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, ".gitignore"), "gen/\n")
+	writeTestFile(t, filepath.Join(root, "src", ".gitignore"), "*.tmp\n")
+	writeTestFile(t, filepath.Join(root, ".git", "info", ".gitignore"), "*.a\n")
+	writeTestFile(t, filepath.Join(root, ".claude", "worktrees", "w1", ".gitignore"), "*.b\n")
+	writeTestFile(t, filepath.Join(root, "node_modules", "pkg", ".gitignore"), "*.c\n")
+	writeTestFile(t, filepath.Join(root, "gen", ".gitignore"), "!*.go\n")
+
+	m, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var loaded []string
+	for _, r := range m.rules[len(defaultPatterns):] {
+		loaded = append(loaded, r.scopeDir+":"+r.pattern)
+	}
+	want := []string{":gen", "src:*.tmp"}
+	if strings.Join(loaded, ",") != strings.Join(want, ",") {
+		t.Errorf("loaded rules = %v, want %v", loaded, want)
+	}
+
+	// git cannot re-include a file whose parent folder is excluded.
+	if !m.Match("gen/a.go", false) {
+		t.Error("gen/.gitignore must not re-include files under an ignored gen/")
+	}
+}
+
+// An unreadable .gitignore where the scanner never goes (a dependency tree,
+// git's own folder) must not fail the build: it is never read.
+func TestBuildIgnoresUnreadableGitignoreInSkippedDirs(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("running as root — permission test won't work")
+	}
+	root := t.TempDir()
+	for _, p := range []string{"node_modules/pkg/.gitignore", ".git/info/.gitignore"} {
+		gi := filepath.Join(root, p)
+		writeTestFile(t, gi, "*.log\n")
+		if err := os.Chmod(gi, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(gi, 0o644) })
+	}
+
+	if _, err := Build(root, nil); err != nil {
+		t.Fatalf("unreadable .gitignore in a skipped folder failed Build: %v", err)
 	}
 }
 
