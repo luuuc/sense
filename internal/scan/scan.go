@@ -121,6 +121,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err := h.walkTree(h.root); err != nil {
 		return nil, err
 	}
+	h.restampUnchanged()
 	phases.Walk = time.Since(t0)
 
 	writeHarvestedMeta(ctx, idx, h)
@@ -262,6 +263,7 @@ func setupScan(ctx context.Context, opts Options) (*harness, *sqlite.Adapter, st
 	h := &harness{
 		ctx:            ctx,
 		idx:            idx,
+		startedAt:      time.Now(),
 		out:            out,
 		warn:           warn,
 		root:           root,
@@ -596,6 +598,14 @@ type harness struct {
 	// iterates this to pair test files with their implementation
 	// files by naming convention without re-querying sense_files.
 	indexedFiles []indexedFile
+
+	// unchangedIDs lists files skipped because their content hash is
+	// unchanged. restampUnchanged sets their indexed_at to startedAt, so a
+	// file whose mtime moved without its content stops reading as stale.
+	// startedAt is taken before any file is hashed: an edit landing
+	// mid-scan keeps an mtime newer than the stamp and stays stale.
+	unchangedIDs []int64
+	startedAt    time.Time
 
 	// seenPaths tracks every file path visited this walk so stale
 	// entries can be detected and removed after the walk.
@@ -954,7 +964,20 @@ func (h *harness) accountCachedFile(rel string, ex extract.Extractor, hashMap ma
 	h.indexedFiles = append(h.indexedFiles, indexedFile{
 		ID: cached.ID, Path: rel, Language: ex.Language(),
 	})
+	h.unchangedIDs = append(h.unchangedIDs, cached.ID)
 	h.markHarvested(ex)
+}
+
+// restampUnchanged writes startedAt as indexed_at for every file the walk
+// skipped as unchanged. A failure only leaves those files reading stale, so
+// it warns rather than failing the scan.
+func (h *harness) restampUnchanged() {
+	if len(h.unchangedIDs) == 0 {
+		return
+	}
+	if err := h.idx.StampFiles(h.ctx, h.unchangedIDs, h.startedAt); err != nil {
+		h.addWarning(warnWriteFailed, "restamp unchanged files (%v)", err)
+	}
 }
 
 // flushBatch writes a batch of parsed file results in a single transaction.
@@ -1114,7 +1137,7 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 		Language:  fr.Language,
 		Hash:      fr.Hash,
 		Symbols:   len(fr.Symbols),
-		IndexedAt: time.Now().UTC(),
+		IndexedAt: h.startedAt.UTC(),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("write file: %w", err)

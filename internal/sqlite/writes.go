@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/luuuc/sense/internal/model"
@@ -56,6 +57,32 @@ func (a *Adapter) WriteFile(ctx context.Context, f *model.File) (int64, error) {
 		return 0, fmt.Errorf("sqlite WriteFile: %w", err)
 	}
 	return id, nil
+}
+
+// stampFilesChunk bounds each UPDATE's IN list under SQLite's variable limit.
+const stampFilesChunk = 500
+
+// StampFiles sets indexed_at to at for the given file IDs. A scan calls it
+// for files it skipped because their content hash is unchanged, so a file
+// whose mtime moved without its content (a fresh checkout, a git pull)
+// stops reading as stale.
+func (a *Adapter) StampFiles(ctx context.Context, ids []int64, at time.Time) error {
+	stamp := at.UTC().Format(time.RFC3339Nano)
+	for start := 0; start < len(ids); start += stampFilesChunk {
+		end := min(start+stampFilesChunk, len(ids))
+		chunk := ids[start:end]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, stamp)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		q := "UPDATE sense_files SET indexed_at = ? WHERE id IN (?" +
+			strings.Repeat(",?", len(chunk)-1) + ")"
+		if _, err := a.db.ExecContext(ctx, q, args...); err != nil {
+			return fmt.Errorf("sqlite StampFiles: %w", err)
+		}
+	}
+	return nil
 }
 
 func (a *Adapter) WriteSymbol(ctx context.Context, s *model.Symbol) (int64, error) {

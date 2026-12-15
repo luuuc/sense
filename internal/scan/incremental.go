@@ -47,10 +47,11 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 	}
 
 	h := &harness{
-		ctx:  ctx,
-		idx:  opts.Idx,
-		out:  out,
-		warn: warn,
+		ctx:       ctx,
+		idx:       opts.Idx,
+		startedAt: time.Now(),
+		out:       out,
+		warn:      warn,
 		// root anchors the go.mod module-table walk; without it the Go path
 		// lane would be inert on incremental rescans and healed bands would
 		// regress on the first touched caller file (the load-bearing
@@ -83,6 +84,7 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 		abs := filepath.Join(opts.Root, rel)
 		h.processFile(abs, rel)
 	}
+	h.restampUnchanged()
 	phases.Walk = time.Since(t0)
 
 	if len(opts.Removed) > 0 {

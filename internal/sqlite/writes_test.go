@@ -2,7 +2,9 @@ package sqlite_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
@@ -182,5 +184,52 @@ func TestDeleteFile(t *testing.T) {
 	// Delete non-existent path should not error
 	if err := a.DeleteFile(ctx, "nonexistent.go"); err != nil {
 		t.Fatalf("DeleteFile nonexistent: %v", err)
+	}
+}
+
+func TestStampFilesStampsEveryIDAcrossChunks(t *testing.T) {
+	a := openTestDB(t)
+	ctx := context.Background()
+
+	// More files than one UPDATE chunk holds, so the loop runs twice.
+	ids := make([]int64, 0, 501)
+	for i := range 501 {
+		ids = append(ids, seedFile(t, a, fmt.Sprintf("f%d.go", i), "go", "h"))
+	}
+	other := seedFile(t, a, "untouched.go", "go", "h")
+
+	at := time.Date(2030, 1, 2, 3, 4, 5, 6, time.UTC)
+	if err := a.StampFiles(ctx, ids, at); err != nil {
+		t.Fatalf("StampFiles: %v", err)
+	}
+
+	want := at.Format(time.RFC3339Nano)
+	var n int
+	if err := a.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sense_files WHERE indexed_at = ?`, want).Scan(&n); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if n != len(ids) {
+		t.Errorf("stamped rows = %d, want %d", n, len(ids))
+	}
+	var got string
+	if err := a.DB().QueryRowContext(ctx,
+		`SELECT indexed_at FROM sense_files WHERE id = ?`, other).Scan(&got); err != nil {
+		t.Fatalf("read untouched: %v", err)
+	}
+	if got == want {
+		t.Error("a file not in ids was restamped")
+	}
+}
+
+func TestStampFilesNoIDsIsNoop(t *testing.T) {
+	if err := openTestDB(t).StampFiles(context.Background(), nil, time.Now()); err != nil {
+		t.Fatalf("StampFiles(nil): %v", err)
+	}
+}
+
+func TestStampFilesClosedAdapterErrors(t *testing.T) {
+	if err := closedAdapter(t).StampFiles(context.Background(), []int64{1}, time.Now()); err == nil {
+		t.Fatal("StampFiles on a closed adapter must error")
 	}
 }
