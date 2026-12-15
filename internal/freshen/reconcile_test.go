@@ -108,6 +108,63 @@ func TestReconcileDriftNoDrift(t *testing.T) {
 	}
 }
 
+// With no drift, ReconcileDrift must not walk the tree for .gitignore files:
+// it runs at every session start, and that walk is the slow part on big
+// repos. An unreadable .gitignore makes the walk fail, so it shows whether
+// the walk ran.
+func TestReconcileDriftNoDriftSkipsIgnoreWalk(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("running as root — permission test won't work")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.go"),
+		[]byte("package p\n\nfunc Foo() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scanRepo(t, dir, false)
+	gi := filepath.Join(dir, ".gitignore")
+	if err := os.WriteFile(gi, []byte("*.log\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(gi, 0o644) })
+
+	a := openAdapter(t, dir)
+	defer func() { _ = a.Close() }()
+
+	if _, _, err := ReconcileDrift(context.Background(), a, dir); err != nil {
+		t.Fatalf("no drift should not walk for .gitignore files: %v", err)
+	}
+}
+
+// With drift, the walk does run, so an unreadable .gitignore surfaces.
+func TestReconcileDriftSurfacesIgnoreBuildError(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("running as root — permission test won't work")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.go"),
+		[]byte("package p\n\nfunc Foo() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scanRepo(t, dir, false)
+	if err := os.WriteFile(filepath.Join(dir, "a.go"),
+		[]byte("package p\n\nfunc Foo() {}\n\nfunc Baz() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gi := filepath.Join(dir, ".gitignore")
+	if err := os.WriteFile(gi, []byte("*.log\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(gi, 0o644) })
+
+	a := openAdapter(t, dir)
+	defer func() { _ = a.Close() }()
+
+	if _, _, err := ReconcileDrift(context.Background(), a, dir); err == nil {
+		t.Error("drift with an unreadable .gitignore should surface the error")
+	}
+}
+
 func TestReconcileDriftSkipsLargeDrift(t *testing.T) {
 	dir := t.TempDir()
 	n := maxReconcileFiles + 1
