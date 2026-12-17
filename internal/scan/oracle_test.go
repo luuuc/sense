@@ -117,9 +117,9 @@ func oracleDigest(t *testing.T, dbPath string) (digest string, content []string)
 // leave it unchanged, and a refactor that alters derived output fails here
 // loudly. When output changes on purpose, regenerate it (see the capture line
 // in TestScanContentOracleDigest) and update this constant in the same commit.
-// Last regeneration: the satisfy_arity meta stamp (arity-aware satisfaction
-// matching) added one meta line; symbols/edges/embeddings unchanged.
-const oracleGolden = "8c2052f0c221ccc54f70c1e28ce7b7bb910d347d20ec740ba43e53e8653bd72a"
+// Last regeneration: the stale_pruning meta stamp (rescans prune removed
+// symbols) added one meta line; symbols/edges/embeddings unchanged.
+const oracleGolden = "e8f743e61a66123044082c107aeb84a79e50513ca3a6b13849ee523ef4fe6d37"
 
 func TestScanContentOracleDigest(t *testing.T) {
 	useFakeEmbedder(t)

@@ -456,6 +456,14 @@ func finalizeScan(ctx context.Context, idx *sqlite.Adapter, h *harness, senseDir
 		if err := idx.WriteMeta(ctx, "composes_go", "1"); err != nil {
 			_, _ = fmt.Fprintf(h.warn, "warn: write composes_go: %v\n", err)
 		}
+		// stale_pruning records that every file was written by a binary
+		// whose rescans delete removed symbols and replace a file's own
+		// edges. Same full-write gate: an older binary's rescans left
+		// deleted methods and stale edges that only a rebuild clears.
+		// sense doctor reads it.
+		if err := idx.WriteMeta(ctx, "stale_pruning", "1"); err != nil {
+			_, _ = fmt.Fprintf(h.warn, "warn: write stale_pruning: %v\n", err)
+		}
 	}
 
 	if err := idx.StampSchemaVersion(ctx); err != nil {
@@ -1062,6 +1070,11 @@ type fileResult struct {
 	PyDjango          []string
 	PyAllExports      []string
 	LangspecAnnotated []string
+	// ParseErrors marks a best-effort extraction from a tree with syntax
+	// errors (often a half-written save). Its symbols are written but the
+	// file's missing ones are not pruned, so callers elsewhere keep their
+	// edges until the file parses cleanly again.
+	ParseErrors bool
 }
 
 // 100 files per SQLite transaction amortizes BEGIN/COMMIT overhead (~10x
@@ -1194,6 +1207,10 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 		symsWritten++
 	}
 
+	if err := h.pruneRemovedSymbols(fr, fileID, idByQualified); err != nil {
+		return 0, err
+	}
+
 	for _, e := range fr.Edges {
 		sourceID := idByQualified[e.SourceQualified]
 		h.pendingEdges = append(h.pendingEdges, pendingEdge{
@@ -1213,6 +1230,25 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 	h.indexedFiles = append(h.indexedFiles, indexedFile{ID: fileID, Path: fr.Rel, Language: fr.Language})
 	h.changedFileIDs = append(h.changedFileIDs, fileID)
 	return symsWritten, nil
+}
+
+// pruneRemovedSymbols deletes the file's symbols this parse no longer
+// produced (a deleted or renamed method), after the fresh ones were written.
+// A parse with syntax errors prunes nothing: its best-effort extraction may
+// be missing symbols that still exist, and pruning them would cut the edges
+// of callers in files this scan does not touch.
+func (h *harness) pruneRemovedSymbols(fr *fileResult, fileID int64, idByQualified map[string]int64) error {
+	if fr.ParseErrors {
+		return nil
+	}
+	keep := make([]int64, 0, len(idByQualified))
+	for _, id := range idByQualified {
+		keep = append(keep, id)
+	}
+	if err := h.idx.PruneFileSymbols(h.ctx, fileID, keep); err != nil {
+		return fmt.Errorf("prune symbols: %w", err)
+	}
+	return nil
 }
 
 // removeStaleFiles deletes index entries for files that were not seen
@@ -1328,7 +1364,13 @@ func isCollaboratorTarget(qualified string) bool {
 
 func (h *harness) resolveAndWriteEdges() error {
 	if len(h.pendingEdges) == 0 {
-		return nil
+		if len(h.changedFileIDs) == 0 {
+			return nil
+		}
+		// A changed file can lose every edge; its old ones still go.
+		return h.idx.InTx(h.ctx, func() error {
+			return h.idx.DeleteParsedEdges(h.ctx, h.changedFileIDs)
+		})
 	}
 	refs, err := h.idx.SymbolRefs(h.ctx)
 	if err != nil {
@@ -1359,6 +1401,11 @@ func (h *harness) resolveAndWriteEdges() error {
 		macroCollaborators: macroCollaborators,
 	}
 	err = h.idx.InTx(h.ctx, func() error {
+		// The changed files' own edges are rewritten below from the fresh
+		// parse: delete the old ones in the same transaction.
+		if err := h.idx.DeleteParsedEdges(h.ctx, h.changedFileIDs); err != nil {
+			return err
+		}
 		edgeStmt, serr := h.idx.PrepareEdgeStmt(h.ctx)
 		if serr != nil {
 			return fmt.Errorf("prepare edge stmt: %w", serr)

@@ -190,6 +190,8 @@ func runDoctorChecks(ctx context.Context, cio IO) doctorResponse {
 		})
 	}
 
+	checks = append(checks, removedCodeCheck(ctx, db))
+
 	// Check 6: Language coverage
 	unknownExts := findUnknownExtensions(ctx, db)
 	if len(unknownExts) == 0 {
@@ -261,6 +263,31 @@ func builddoctorResponse(checks []checkResult) doctorResponse {
 		}
 	}
 	return doctorResponse{Checks: checks, Suggestions: suggestions}
+}
+
+// removedCodeCheck warns when the index was last fully built by a Sense
+// version whose rescans kept deleted methods and stale edges: only a rebuild
+// clears what those rescans left. It reads one meta key (and, only when the
+// key is missing, checks that the index holds any symbol), so it costs
+// nothing on large indexes.
+func removedCodeCheck(ctx context.Context, db *sql.DB) checkResult {
+	var hasSymbols bool
+	if readMeta(ctx, db, "stale_pruning") == "" {
+		_ = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sense_symbols)").Scan(&hasSymbols)
+	}
+	if !hasSymbols {
+		return checkResult{
+			Name:    "removed_code",
+			Status:  "pass",
+			Message: "Rescans prune removed code",
+		}
+	}
+	return checkResult{
+		Name:       "removed_code",
+		Status:     "warn",
+		Message:    "Index may still hold code removed before this Sense version",
+		Suggestion: "Run `sense scan --rebuild` once to clear it",
+	}
 }
 
 func countOrphanedEdges(ctx context.Context, db *sql.DB) int {

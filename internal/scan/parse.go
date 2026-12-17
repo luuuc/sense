@@ -61,6 +61,7 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 	}
 
 	collected := &collector{}
+	parseErrors := false
 
 	if raw, ok := ex.(extract.RawExtractor); ok {
 		if err := safeExtractRaw(raw, source, rel, collected); err != nil {
@@ -84,6 +85,7 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 		defer tree.Close()
 
 		if tree.RootNode().HasError() {
+			parseErrors = true
 			po.warnf(warnParseFailed, "%s (parse errors, best-effort extraction)", rel)
 		}
 
@@ -118,6 +120,7 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 		PyDjango:          collected.pyDjango,
 		PyAllExports:      collected.pyAllExports,
 		LangspecAnnotated: collected.lsAnnotated,
+		ParseErrors:       parseErrors,
 	}
 }
 

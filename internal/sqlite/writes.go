@@ -37,6 +37,80 @@ func (a *Adapter) DeleteFile(ctx context.Context, path string) error {
 	return nil
 }
 
+// parsedEdgeKinds are the edge kinds only a file's own parse writes, plus
+// calls, whose one other writer (the naming pass) reruns on every scan. A
+// changed file's edges of these kinds are rewritten from the fresh parse,
+// so they can be deleted first. inherits, composes, tests and temporal also
+// come from passes that an incremental scan does not rerun; they are kept.
+const parsedEdgeKinds = `'calls', 'references', 'imports', 'includes'`
+
+// DeleteParsedEdges deletes the edges the given files' last parse wrote: all
+// their file-level edges (source_id NULL, only ever written by a parse) and
+// their symbols' edges of parsedEdgeKinds. The scan calls it in the same
+// transaction that writes the files' fresh edges, so a rescan replaces a
+// file's edges instead of piling new ones on top of stale ones. Both
+// statements seek through existing indexes.
+func (a *Adapter) DeleteParsedEdges(ctx context.Context, fileIDs []int64) error {
+	return a.execIDChunks(ctx, "DeleteParsedEdges", fileIDs,
+		`DELETE FROM sense_edges WHERE source_id IS NULL AND file_id IN (%s)`,
+		`DELETE FROM sense_edges WHERE kind IN (`+parsedEdgeKinds+`)
+			AND source_id IN (SELECT id FROM sense_symbols WHERE file_id IN (%s))`)
+}
+
+// PruneFileSymbols deletes the file's symbols whose ids are not in keep: the
+// ones a rescan of the file no longer produced. Children in other files are
+// detached first, as in DeleteFile; FK cascades then remove the doomed
+// symbols' edges and embeddings, and the FTS trigger their search rows.
+func (a *Adapter) PruneFileSymbols(ctx context.Context, fileID int64, keep []int64) error {
+	rows, err := a.db.QueryContext(ctx, `SELECT id FROM sense_symbols WHERE file_id = ?`, fileID)
+	if err != nil {
+		return fmt.Errorf("sqlite PruneFileSymbols: %w", err)
+	}
+	kept := make(map[int64]bool, len(keep))
+	for _, id := range keep {
+		kept[id] = true
+	}
+	var doomed []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("sqlite PruneFileSymbols scan: %w", err)
+		}
+		if !kept[id] {
+			doomed = append(doomed, id)
+		}
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("sqlite PruneFileSymbols rows: %w", err)
+	}
+	return a.execIDChunks(ctx, "PruneFileSymbols", doomed,
+		`UPDATE sense_symbols SET parent_id = NULL WHERE parent_id IN (%s)`,
+		`DELETE FROM sense_symbols WHERE id IN (%s)`)
+}
+
+// execIDChunks runs each statement over ids in chunks of 500, staying within
+// SQLite's bound-parameter limit. Each statement holds one %s for the chunk's
+// placeholder list.
+func (a *Adapter) execIDChunks(ctx context.Context, name string, ids []int64, stmts ...string) error {
+	const chunk = 500
+	for start := 0; start < len(ids); start += chunk {
+		batch := ids[start:min(start+chunk, len(ids))]
+		in := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		for _, stmt := range stmts {
+			if _, err := a.db.ExecContext(ctx, fmt.Sprintf(stmt, in), args...); err != nil {
+				return fmt.Errorf("sqlite %s: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
 func (a *Adapter) WriteFile(ctx context.Context, f *model.File) (int64, error) {
 	const q = `
 		INSERT INTO sense_files (path, language, hash, symbols, indexed_at)
@@ -147,8 +221,9 @@ func (a *Adapter) WriteEdge(ctx context.Context, e *model.Edge) (int64, error) {
 	} else {
 		// File-level edge: source_id is NULL. No unique constraint
 		// covers this case (SQLite treats NULLs as distinct), so use
-		// a plain INSERT. Idempotency is handled by the scan harness
-		// deleting stale edges for changed files before re-extracting.
+		// a plain INSERT. Idempotency comes from DeleteParsedEdges,
+		// which the scan runs for the changed files in the same
+		// transaction, before their edges are written again.
 		const q = `
 			INSERT INTO sense_edges (source_id, target_id, kind, file_id, line, confidence)
 			VALUES (NULL, ?, ?, ?, ?, ?)
