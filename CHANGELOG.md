@@ -1,6 +1,11 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.16.14] - 2026-12-17
+
+### Bug Fixes
+
+- prune removed symbols and stale edges on rescan
 ## [1.16.13] - 2026-12-15
 
 ### Enhancements
