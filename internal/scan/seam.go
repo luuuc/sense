@@ -35,6 +35,8 @@ type indexStore interface {
 	WriteEdge(ctx context.Context, e *model.Edge) (int64, error)
 	UpdateSymbolParent(ctx context.Context, symbolID, parentID int64) error
 	DeleteFile(ctx context.Context, path string) error
+	DeleteParsedEdges(ctx context.Context, fileIDs []int64) error
+	PruneFileSymbols(ctx context.Context, fileID int64, keep []int64) error
 	StampFiles(ctx context.Context, ids []int64, at time.Time) error
 
 	// Reads used across the resolve, temporal, satisfy and embed passes.

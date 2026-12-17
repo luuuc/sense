@@ -485,3 +485,57 @@ func TestDoctorPassesOnHealthyIndex(t *testing.T) {
 		t.Errorf("doctor on healthy index: exit=%d, want 0\nstdout: %s", code, stdout.String())
 	}
 }
+
+func TestDoctorWarnsWhenIndexPredatesStalePruning(t *testing.T) {
+	dir := t.TempDir()
+	db := createTestDB(t, dir, sqlite.SchemaVersion)
+	ctx := context.Background()
+	_, _ = db.ExecContext(ctx, `INSERT INTO sense_symbols (id, file_id, name, qualified, kind) VALUES (1, 1, 'run', 'K#run', 'method')`)
+	_ = db.Close()
+
+	t.Setenv("SENSE_EMBEDDINGS", "false")
+	var stdout, stderr bytes.Buffer
+	code := RunDoctor([]string{"--json"}, IO{Stdout: &stdout, Stderr: &stderr, Dir: dir})
+	if code != ExitSuccess {
+		t.Errorf("a warning must not fail doctor: exit=%d", code)
+	}
+	var resp doctorResponse
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+		t.Fatalf("parse json: %v", err)
+	}
+	if got := checkStatus(resp, "removed_code"); got != "warn" {
+		t.Errorf("removed_code = %q, want warn", got)
+	}
+	if !strings.Contains(strings.Join(resp.Suggestions, "\n"), "sense scan --rebuild") {
+		t.Errorf("expected a rebuild suggestion, got %v", resp.Suggestions)
+	}
+}
+
+func TestDoctorPassesWhenIndexPrunesStaleCode(t *testing.T) {
+	dir := t.TempDir()
+	db := createTestDB(t, dir, sqlite.SchemaVersion)
+	ctx := context.Background()
+	_, _ = db.ExecContext(ctx, `INSERT INTO sense_symbols (id, file_id, name, qualified, kind) VALUES (1, 1, 'run', 'K#run', 'method')`)
+	_, _ = db.ExecContext(ctx, `INSERT INTO sense_meta VALUES ('stale_pruning', '1')`)
+	_ = db.Close()
+
+	t.Setenv("SENSE_EMBEDDINGS", "false")
+	var stdout, stderr bytes.Buffer
+	_ = RunDoctor([]string{"--json"}, IO{Stdout: &stdout, Stderr: &stderr, Dir: dir})
+	var resp doctorResponse
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+		t.Fatalf("parse json: %v", err)
+	}
+	if got := checkStatus(resp, "removed_code"); got != "pass" {
+		t.Errorf("removed_code = %q, want pass", got)
+	}
+}
+
+func checkStatus(resp doctorResponse, name string) string {
+	for _, c := range resp.Checks {
+		if c.Name == name {
+			return c.Status
+		}
+	}
+	return ""
+}
