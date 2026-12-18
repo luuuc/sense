@@ -465,12 +465,12 @@ func TestConstClassExpression(t *testing.T) {
 
 func TestMemberExpressionCall(t *testing.T) {
 	r := parseTS(t, `function init() {
-  console.log("hello");
+  telemetry.flush("hello");
   service.process();
 }
 `, "app.ts")
-	if findEdg(r, "init", "console.log", "calls") == nil {
-		t.Error("missing calls edge init -> console.log")
+	if findEdg(r, "init", "telemetry.flush", "calls") == nil {
+		t.Error("missing calls edge init -> telemetry.flush")
 	}
 	if findEdg(r, "init", "service.process", "calls") == nil {
 		t.Error("missing calls edge init -> service.process")
@@ -1665,7 +1665,7 @@ func TestMemberReceiverConfidence(t *testing.T) {
   m() {
     this.helper();
     Other.build();
-    obj.save();
+    obj.archive();
     a.b.run();
   }
 }
@@ -1676,7 +1676,7 @@ func TestMemberReceiverConfidence(t *testing.T) {
 	}{
 		{"helper", 1.0}, // this. is stripped
 		{"Other.build", 1.0},
-		{"obj.save", extract.ConfidenceUnresolved},
+		{"obj.archive", extract.ConfidenceUnresolved},
 		{"a.b.run", extract.ConfidenceUnresolved},
 	}
 	for _, c := range cases {

@@ -1,0 +1,160 @@
+package tsjs
+
+import (
+	"testing"
+
+	"github.com/luuuc/sense/internal/extract"
+)
+
+// The pitch's example: a NestJS service whose dependency arrives as a
+// constructor parameter property. The class holds the service, and a call
+// through it binds to the service's method, not to any same-named method.
+func TestConstructorParameterPropertyTypesTheReceiver(t *testing.T) {
+	r := parseTS(t, `@Injectable()
+export class OrdersService {
+  constructor(private readonly payments: PaymentsService) {}
+  charge(o: Order) { return this.payments.capture(o.total); }
+}
+`, "orders.service.ts")
+
+	if findEdg(r, "OrdersService", "PaymentsService", "composes") == nil {
+		t.Error("missing composes OrdersService -> PaymentsService")
+	}
+	e := findEdg(r, "OrdersService.charge", "PaymentsService.capture", "calls")
+	if e == nil {
+		t.Fatalf("missing calls OrdersService.charge -> PaymentsService.capture; edges: %+v", r.edges)
+	}
+	if e.Confidence != extract.ConfidenceStatic {
+		t.Errorf("typed receiver confidence = %v, want %v", e.Confidence, extract.ConfidenceStatic)
+	}
+	if findEdg(r, "OrdersService.charge", "payments.capture", "calls") != nil {
+		t.Error("the bare-text edge must be replaced, not emitted alongside the typed one")
+	}
+}
+
+func TestTypedFieldsAreHoldersAndReceivers(t *testing.T) {
+	r := parseTS(t, `class Worker {
+  private readonly logger: Logger;
+  private repo = new Repo();
+  private q?: Queue<Job>;
+  private count: number;
+  run() {
+    this.logger.log("x");
+    this.repo.find();
+    this.q.add(1);
+  }
+}
+`, "worker.ts")
+
+	for _, held := range []string{"Logger", "Repo", "Queue"} {
+		if findEdg(r, "Worker", held, "composes") == nil {
+			t.Errorf("missing composes Worker -> %s", held)
+		}
+	}
+	if findEdg(r, "Worker", "number", "composes") != nil {
+		t.Error("a primitive field type is not a holder")
+	}
+	for _, target := range []string{"Logger.log", "Repo.find", "Queue.add"} {
+		if findEdg(r, "Worker.run", target, "calls") == nil {
+			t.Errorf("missing calls Worker.run -> %s; edges: %+v", target, r.edges)
+		}
+	}
+}
+
+func TestParametersAndLocalsTypeTheReceiver(t *testing.T) {
+	r := parseTS(t, `class Job {
+  constructor(private readonly payments: PaymentsService) {}
+  run(o: Order, payments: Ledger) {
+    o.total();
+    const r = new Repo();
+    r.save();
+    const s: Svc = make();
+    s.go();
+    payments.post();
+    this.payments.capture();
+  }
+}
+`, "job.ts")
+
+	for _, target := range []string{"Order.total", "Repo.save", "Svc.go", "Ledger.post", "PaymentsService.capture"} {
+		if findEdg(r, "Job.run", target, "calls") == nil {
+			t.Errorf("missing calls Job.run -> %s; edges: %+v", target, r.edges)
+		}
+	}
+}
+
+func TestNewExpressionCallsTheClass(t *testing.T) {
+	r := parseTS(t, `function build() { return new Builder(); }
+`, "build.ts")
+	if findEdg(r, "build", "Builder", "calls") == nil {
+		t.Errorf("missing calls build -> Builder; edges: %+v", r.edges)
+	}
+}
+
+func TestUntypedReceiverIsUnchanged(t *testing.T) {
+	r := parseTS(t, `class C {
+  run(x) { x.go(); }
+}
+`, "c.ts")
+	e := findEdg(r, "C.run", "x.go", "calls")
+	if e == nil {
+		t.Fatalf("missing bare-text calls C.run -> x.go; edges: %+v", r.edges)
+	}
+	if e.Confidence != extract.ConfidenceUnresolved {
+		t.Errorf("untyped receiver confidence = %v, want %v", e.Confidence, extract.ConfidenceUnresolved)
+	}
+}
+
+func TestJavaScriptGetsNewButNoTypedHolders(t *testing.T) {
+	r := parseJS(t, `class W {
+  repo = new Repo();
+  run() { this.repo.find(); return new Other(); }
+}
+`, "w.js")
+	if findEdg(r, "W.run", "Other", "calls") == nil {
+		t.Errorf("missing calls W.run -> Other; edges: %+v", r.edges)
+	}
+	if findEdg(r, "W", "Repo", "composes") == nil {
+		t.Error("a field initialised with new X() is a holder in JS too")
+	}
+	if findEdg(r, "W.run", "Repo.find", "calls") == nil {
+		t.Errorf("missing calls W.run -> Repo.find; edges: %+v", r.edges)
+	}
+}
+
+func TestReceiverEdgeCasesStayUntyped(t *testing.T) {
+	r := parseTS(t, `class Node {
+  next: Node;
+  constructor(private readonly store: Store, plain: Plain) {}
+  run() {
+    const m = new ns.Mod();
+    m.go();
+    plain.x();
+    [1].map(v => v.y());
+  }
+}
+`, "node.ts")
+
+	if findEdg(r, "Node", "Node", "composes") != nil {
+		t.Error("a class holding its own type is not a holder edge")
+	}
+	if findEdg(r, "Node", "Plain", "composes") != nil {
+		t.Error("a constructor parameter without a modifier is not a field")
+	}
+	if findEdg(r, "Node", "Store", "composes") == nil {
+		t.Error("missing composes Node -> Store")
+	}
+	for _, bare := range []string{"m.go", "plain.x", "v.y"} {
+		if findEdg(r, "Node.run", bare, "calls") == nil {
+			t.Errorf("missing bare-text calls Node.run -> %s; edges: %+v", bare, r.edges)
+		}
+	}
+}
+
+func TestJavaScriptParametersAreUntyped(t *testing.T) {
+	r := parseJS(t, `function f(a, b) { a.go(); }
+`, "f.js")
+	if findEdg(r, "f", "a.go", "calls") == nil {
+		t.Errorf("missing bare-text calls f -> a.go; edges: %+v", r.edges)
+	}
+}

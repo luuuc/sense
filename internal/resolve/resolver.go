@@ -67,6 +67,14 @@ type Index struct {
 	// embedded qualified names) the path lane's method walk traverses; built
 	// by scan from resolved includes edges only. See WithGoEmbeddings.
 	goEmbeddings map[string][]string
+	// tsFiles maps a TS/JS file's repo-relative path to its file id, for the
+	// import-path lane (typescript.go). Built in NewIndex from TS/JS symbols.
+	tsFiles map[string]int64
+	// tsModules is the bare-specifier module table (tsconfig aliases,
+	// workspace packages, npm dependencies); see WithTSModules.
+	tsModules TSModules
+	// tsReexports is the barrel table by file id; see WithTSReexports.
+	tsReexports map[int64][]TSReexport
 }
 
 // NewIndex builds an Index from the bulk SymbolRefs output. The input
@@ -81,6 +89,7 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		fileModelModule: make(map[int64]bool),
 		fileDir:         make(map[int64]string),
 		dirGoPackages:   make(map[string]map[string]bool),
+		tsFiles:         make(map[string]int64),
 	}
 	for _, r := range refs {
 		ix.byQualified[r.Qualified] = append(ix.byQualified[r.Qualified], r)
@@ -109,9 +118,16 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		if isDjangoModelModuleRef(r) {
 			ix.fileModelModule[r.FileID] = true
 		}
+		if isTSJSLanguage(r.Language) && r.Path != "" {
+			ix.tsFiles[filepath.ToSlash(r.Path)] = r.FileID
+		}
 	}
 	return ix
 }
+
+// IsTSJSFile reports whether an indexed file is TypeScript or JavaScript, so
+// scan can tell a TS/JS import annotation from a Go one.
+func (ix *Index) IsTSJSFile(fileID int64) bool { return isTSJSLanguage(ix.fileLang[fileID]) }
 
 // WithInheritance attaches a class-ancestry map (child qualified name → direct
 // superclass qualified names, as written on `inherits` edges) and returns the
@@ -226,26 +242,10 @@ const nameCollisionConfidence = extract.ConfidenceNameCollision
 //
 //  4. No match ⇒ ok=false.
 func (ix *Index) Resolve(req Request) (Result, bool) {
-	// Go path lane (golang.go): a path-annotated target from a Go source is
-	// decided terminally by its import path and never reaches the name-keyed
-	// lookups below: the byQualified match on shadowed text is exactly the
-	// fabrication mechanism the lane exists to close. This single branch IS
-	// the guard; nothing past it may consult TargetImportPath.
-	if req.TargetImportPath != "" && ix.fileLang[req.SourceFileID] == "go" {
-		if r, ok, handled := ix.resolveGoImportPath(req); handled {
-			return r, ok
-		}
-		// Diverted to the legacy lane (no module table, or an ambiguous
-		// module path). A receiver-typed annotation (Type.Method) proves the
-		// legacy text's first segment is a local variable, never a package
-		// qualifier, so an exact match on that text is a same-named-package
-		// coincidence: clamp it to the ambiguous ceiling, exactly the
-		// confidence such selectors carried before their types entered the
-		// map. Qualifier calls (dotless TargetInPackage) stay unclamped: in
-		// module-less trees their dotted text can be a real in-tree bind.
-		if strings.Contains(req.TargetInPackage, ".") && req.BaseConfidence > ambiguousConfidence {
-			req.BaseConfidence = ambiguousConfidence
-		}
+	// Import-path lanes (golang.go, typescript.go) run first; a terminal
+	// answer there never reaches the name-keyed lookups below.
+	if r, ok, handled := ix.resolveImportPath(&req); handled {
+		return r, ok
 	}
 
 	target := rewriteReceiver(req.Target, req.SourceQualified, req.SourceParentQualified)
@@ -293,6 +293,43 @@ func (ix *Index) Resolve(req Request) (Result, bool) {
 	}
 
 	return Result{}, false
+}
+
+// resolveImportPath runs the import-path lane for the source's language. The
+// bool handled reports a terminal answer; otherwise the request (possibly with
+// a clamped BaseConfidence) continues to the name-keyed lanes.
+func (ix *Index) resolveImportPath(req *Request) (Result, bool, bool) {
+	if req.TargetImportPath == "" {
+		return Result{}, false, false
+	}
+	lang := ix.fileLang[req.SourceFileID]
+	if isTSJSLanguage(lang) {
+		// TS/JS (typescript.go): binds inside the imported file, or declines.
+		return ix.resolveTSImportPath(*req)
+	}
+	if lang != "go" {
+		return Result{}, false, false
+	}
+	// Go path lane (golang.go): a path-annotated target from a Go source is
+	// decided terminally by its import path and never reaches the name-keyed
+	// lookups: the byQualified match on shadowed text is exactly the
+	// fabrication mechanism the lane exists to close. This single branch IS
+	// the guard; nothing past it may consult TargetImportPath.
+	if r, ok, handled := ix.resolveGoImportPath(*req); handled {
+		return r, ok, true
+	}
+	// Diverted to the legacy lane (no module table, or an ambiguous
+	// module path). A receiver-typed annotation (Type.Method) proves the
+	// legacy text's first segment is a local variable, never a package
+	// qualifier, so an exact match on that text is a same-named-package
+	// coincidence: clamp it to the ambiguous ceiling, exactly the
+	// confidence such selectors carried before their types entered the
+	// map. Qualifier calls (dotless TargetInPackage) stay unclamped: in
+	// module-less trees their dotted text can be a real in-tree bind.
+	if strings.Contains(req.TargetInPackage, ".") && req.BaseConfidence > ambiguousConfidence {
+		req.BaseConfidence = ambiguousConfidence
+	}
+	return Result{}, false, false
 }
 
 // resolveInherited resolves a method-dispatch target (`Sub#m` / `Sub.m`) whose
@@ -599,8 +636,8 @@ func (ix *Index) isUnverifiedCrossScope(target, leaf, sep string, srcFileID int6
 	if isViewLanguage(ix.fileLang[srcFileID]) {
 		return false
 	}
-	if receiverContradicted {
-		return true
+	if receiverContradicted || isTSJSLanguage(ix.fileLang[srcFileID]) {
+		return true // TS/JS: see typescript.go
 	}
 	prefix := strings.TrimSuffix(target, sep+leaf)
 	return len(ix.byQualified[prefix]) == 0
