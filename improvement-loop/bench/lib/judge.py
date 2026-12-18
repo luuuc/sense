@@ -149,7 +149,7 @@ def read_answer_text(transcript_path):
                 obj = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            event = obj.get("event", obj)
+            event = obj["event"] if isinstance(obj.get("event"), dict) else obj  # CLI system lines carry "event": "ui.render"
             if event.get("type") != "assistant":
                 continue
             for block in event.get("message", {}).get("content", []):
