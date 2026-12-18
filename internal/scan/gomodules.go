@@ -19,9 +19,26 @@ import (
 // collectGoModules walks the root for go.mod files and parses their module
 // paths. Errors shrink the table instead of failing the scan: a missing
 // module means the path lane stays inert for its imports (today's behavior),
-// which is the sound degradation direction. File reads happen after the walk
-// so no filesystem operation runs inside the callback.
+// which is the sound degradation direction.
 func (h *harness) collectGoModules() []resolve.GoModule {
+	var mods []resolve.GoModule
+	for _, rel := range h.walkConfigFiles(func(name string) bool { return name == "go.mod" }) {
+		data, err := os.ReadFile(filepath.Join(h.root, rel))
+		if err != nil {
+			continue
+		}
+		if mp := goModModulePath(data); mp != "" {
+			mods = append(mods, resolve.GoModule{Path: mp, Dir: filepath.ToSlash(filepath.Dir(rel))})
+		}
+	}
+	return mods
+}
+
+// walkConfigFiles returns the repo-relative paths of the files whose name keep
+// accepts, skipping symlinks, dot-dirs and whatever the ignore matcher
+// excludes. File reads happen after the walk so no filesystem operation runs
+// inside the callback.
+func (h *harness) walkConfigFiles(keep func(name string) bool) []string {
 	var rels []string
 	_ = filepath.WalkDir(h.root, func(p string, d fs.DirEntry, werr error) error {
 		if werr != nil {
@@ -49,22 +66,12 @@ func (h *harness) collectGoModules() []resolve.GoModule {
 			}
 			return nil
 		}
-		if d.Name() == "go.mod" && !h.matcher.Match(rel, false) {
+		if keep(d.Name()) && !h.matcher.Match(rel, false) {
 			rels = append(rels, rel)
 		}
 		return nil
 	})
-	var mods []resolve.GoModule
-	for _, rel := range rels {
-		data, err := os.ReadFile(filepath.Join(h.root, rel))
-		if err != nil {
-			continue
-		}
-		if mp := goModModulePath(data); mp != "" {
-			mods = append(mods, resolve.GoModule{Path: mp, Dir: filepath.ToSlash(filepath.Dir(rel))})
-		}
-	}
-	return mods
+	return rels
 }
 
 // goModModulePath extracts the module path from go.mod content: the first
