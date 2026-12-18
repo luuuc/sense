@@ -88,6 +88,17 @@ LANGS = {
         "nonapp": lambda f: "/migrations/" in f or f.startswith("docs/")
         or "/docs/" in f or os.path.basename(f) in ("setup.py", "conftest.py"),
     },
+    "typescript": {
+        "include": "*.ts",
+        "grep_roots": ["."],
+        "exclude_dirs": [".git", "node_modules", "dist", "build", "coverage",
+                         ".next", ".nx"],
+        "is_test": lambda f: f.endswith(".spec.ts") or f.endswith(".test.ts")
+        or f.endswith(".e2e-spec.ts") or f.startswith("test/") or "/test/" in f
+        or "/__tests__/" in f or "/e2e/" in f,
+        "nonapp": lambda f: "/migrations/" in f or f.startswith("docs/")
+        or "/docs/" in f or f.endswith(".d.ts"),
+    },
 }
 
 
@@ -117,6 +128,9 @@ def detect_lang(clone):
     if any(os.path.exists(os.path.join(clone, m)) for m in
            ("Directory.Build.props", "Directory.Packages.props", "global.json")):
         return "csharp"
+    if os.path.exists(os.path.join(clone, "package.json")) and run(
+            ["bash", "-c", "git ls-files '*.ts' | head -1"], clone).stdout.strip():
+        return "typescript"
     rb = run(["bash", "-c", "git ls-files '*.rb' | head -1"], clone).stdout.strip()
     py = run(["bash", "-c", "git ls-files '*.py' | head -1"], clone).stdout.strip()
     cs = run(["bash", "-c", "git ls-files '*.csproj' '*.sln' '*.slnx' | head -1"],
