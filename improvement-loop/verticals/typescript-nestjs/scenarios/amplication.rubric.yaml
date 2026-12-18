@@ -1,0 +1,84 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis: the code generator fills every template through one routine, called only by the
+# leaf builders. Everything above them depends on it through plain function calls stacked
+# two to five levels deep. The judge rewards the call graph above the leaves, each upstream
+# routine located where it is defined with its chain down to a leaf - not a list of the
+# leaf builders that name the routine.
+#
+# Step names MUST match scenarios/amplication.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to add regression tests before the
+  template-filling routine in Amplication's code generator starts failing on unfilled
+  placeholders. Score for that agent, not a human reader. A perfect answer leaves the agent
+  knowing two things. First, the routine itself: where it is defined, how a template is
+  loaded into the form it works on, and what it does with each kind of placeholder. Second,
+  every routine ABOVE the leaf builders - the ones that never fill a template themselves but
+  produce generated output through builders that do, up to the generation entry point -
+  each located at the exact file:line where it is defined, with the chain of routines it
+  goes through to reach a template-filling builder. A weak answer lists the leaf builders that call the
+  routine directly (the part the ticket says is already known), stops one level up, names
+  routines without their file:line, or collapses the set into "the server generator".
+
+steps:
+  - name: Map the code-template contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the filling routine and the template loader, and explain
+          what the filling routine does with each kind of placeholder it understands? Is
+          each part attributed to the routine that performs it? Would the agent be able to
+          start the audit that follows with small, targeted lookups?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than filenames or area words ("the AST
+          utils")? Is each cited line the one that performs what it is claimed to perform,
+          rather than an import or a comment?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain WHY the routine is shaped this way - why placeholders are
+          plain identifiers, why some are folded into string literals - rather than only
+          naming the parts it found?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it inferred from names rather than confirmed by
+          reading, instead of presenting an orientation sweep as complete?
+
+  - name: Audit every dependent of the code-template contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the routines above the leaf builders across the whole
+          generator - admin output, DTOs, resource and custom-module assembly, the server
+          and admin assemblers, the top-level build and the generation entry - rather than
+          one area or one level? Does it leave out the leaf builders the ticket already
+          has, and routines that do not actually lead to a template?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every upstream routine located at the exact file:line where it is defined, with
+          the chain of routines it goes through to a template-filling builder? Is each cited
+          line the routine's own definition rather than an import, a comment or a
+          neighbouring routine?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say how each routine's output reaches a template - which chain of
+          calls connects it to a leaf builder - and what a regression test at that level
+          would cover?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say how it searched and what it might have missed - levels it did
+          not climb, calls made through a wrapper or a value rather than by name, routines
+          that share a name with one in another package - instead of presenting the chain
+          as complete?

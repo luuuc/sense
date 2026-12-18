@@ -1,0 +1,90 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis: the entitlement contract reaches its consumers as an injected collaborator,
+# and in some places is handed on as an argument to a helper that asks on their behalf.
+# Each consumer decides alone what an EMPTY answer means. The judge rewards per-place
+# classification of that behaviour, read from the lines after the call - not a list of
+# the places the collaborator's name appears.
+#
+# Step names MUST match scenarios/amplication.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to safely rework how the Amplication server
+  decides what a workspace is entitled to - plan limits, metered usage and paid features.
+  Score for that agent, not a human reader. A perfect answer leaves the agent knowing two
+  things. First, the piece itself: where it is declared and registered, how it decides at
+  start-up whether it is switched on, and what each way of asking returns when it is
+  switched off or the outside provider fails. Second, every place in the server that
+  consults it to decide what the application does - including places where the asking is
+  done by a helper that was handed the piece as an argument - each pinned to the exact
+  file:line of the consulting line, attributed to its routine, naming what is asked about,
+  and saying whether an empty answer lets the action through, refuses it, or fails
+  outright. A weak answer lists the places that merely keep the piece (constructor
+  parameters, imports), lists the routine names without reading what follows the call,
+  misses the helper-mediated places, or collapses the set into "the services".
+
+steps:
+  - name: Map the billing-entitlement contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer trace the piece end to end - where it is declared, how it is
+          registered for the rest of the server, how it decides at start-up whether it is
+          switched on (including the paths that switch it off after a failed start), and
+          what each way of asking returns when it is off or when the outside provider
+          fails? Is each part attributed to the member or routine that performs it? Would
+          the agent be able to start the audit that follows with small, targeted lookups?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than filenames or area words ("the
+          billing module")? Is each cited line the one that performs what it is claimed to
+          perform - the switch, the registration, the return-nothing branch - rather than
+          an import or a class header?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain WHY the piece is shaped this way - why it swallows
+          provider errors and answers with nothing, why there is a switch at all and who it
+          serves - rather than only naming the parts it found?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it inferred from names rather than confirmed by
+          reading, instead of presenting an orientation sweep as complete?
+
+  - name: Audit every dependent of the billing-entitlement contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the places that CONSULT the piece to decide what the server
+          does, across the whole server rather than one area? Does it reach the places
+          where the asking is done by a shared helper that was handed the piece as an
+          argument, and name both the helper and the places that hand it on? Does it leave
+          out places that merely keep the piece without consulting it? For each place, does
+          it say what is being asked about and whether an empty answer lets the action
+          through, refuses it, or fails outright - and does that classification match what
+          the lines after the call actually do?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every place pinned to an exact file:line AND the routine it sits in? Is the
+          cited line the consulting line (the ask, or the hand-off to the helper) rather
+          than a constructor parameter, an import or a class header?
+      justification:
+        weight: 0.20
+        question: |
+          For each classification, does the answer point to the guard or the dereference
+          that produces it, rather than asserting fail-open or fail-closed from the
+          routine's name? Does it say what a rework would break at that place?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say how it searched and what it might have missed - for example
+          places reached only through a helper or a differently named field - instead of
+          presenting the list as complete?

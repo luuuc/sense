@@ -1,0 +1,189 @@
+name: Amplication work session - audit the product-analytics contract before replacing it
+repo: amplication
+contract_symbol: SegmentAnalyticsService
+contract_file: packages/amplication-server/src/services/segmentAnalytics/segmentAnalytics.service.ts
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), RE-QUESTION after
+# measured runs. Pinned clone: 7656495d27f0. Previous yaml kept as
+# amplication.yaml.billing-entitlement.bak (rubric, gold-audit and memorization likewise).
+#
+# ------------------------------------------------------------------------------------
+# TRAJECTORY - every previous cycle on this repo, and which side of the window it fell on
+# ------------------------------------------------------------------------------------
+#   cycle 1 (attempt 1, minibench) BillingService, "every place that consults it to decide
+#     what the application does": baseline 1.0000, sense 0.7857, delta -0.2143 (n=1 each).
+#     ABOVE the window: the plain arm took all 14 dependents rows with one grep for the
+#     injected field name (`grep -rn "billingService\|BillingService" ...`, call 6 of 24),
+#     then line-range reads, 189 of 222 s. Sense lost 3 rows it was shown (named the helper's
+#     callers without a line).
+#   cycle 2 (attempt 2, author) recorded NO-ANCHOR in cycles.jsonl; no verdict file, empty
+#     agent log, yaml untouched. No measurement - it sits on neither side.
+#   This draft corrects from ABOVE (plain arm at 1.00) and aims to move it to <= 0.50.
+#
+# ------------------------------------------------------------------------------------
+# WHY THE ANCHOR CHANGED (the plan says keep it; this is the arithmetic that overrides it)
+# ------------------------------------------------------------------------------------
+#   Gold credit is per FILE at any line (gold.py `_cited`: path followed by `:\d+`), and
+#   every dependents row must sit in the blast the arm is shown. BillingService's shown
+#   blast (mcp_probe, no min_confidence) is 40 direct callers in 15 files, indirect_callers
+#   EMPTY; 14 are server files, the 15th is a bare-name false edge in the client. Cycle 1's
+#   gold already held all 14, and the credit table shows the baseline citing all 14
+#   (`d:* ... base 1`). Any re-questioned dependents group on that anchor is a subset of
+#   those same 14 files, so no wording changes which files are scored - the question can
+#   only be re-asked over rows the plain arm has already cited. n=1, stated as such.
+#   Second-hop rows that WOULD change the file set are not shown: `indirect_callers` is
+#   empty on BillingService, and on its members it carries only callers of the free helper
+#   block.util (same three files). Cross-file service-to-service hops do not resolve here:
+#   sense_graph callers of ProjectService.createProject returns [] while grep shows
+#   project.resolver.ts:69, workspace.service.ts:144 and assistantFunctions.service.ts:640
+#   call it. (Product gap, parked, not fixed here.)
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE - SegmentAnalyticsService, and the candidates profiled against it
+# ------------------------------------------------------------------------------------
+#   seam_hunt.py <clone> SegmentAnalyticsService --propose
+#     app caller files : 23   SCATTER (dirs): 20
+#     GREP-NOISE       : 'SegmentAnalyticsService' in 24 app files   PRECISION=0.96
+#     HOLDERS (no call): 0    VERDICT: SCATTERED + grep-clean
+#   Swept every uniquely named server *Service (56) with seam_hunt; only three show >= 12
+#   caller files: ProjectService 45 (PRECISION 3.75, bare-name false edges), this one 23,
+#   BillingService 15 (0.88, pool spent above). Best-precision candidates are too small:
+#   BlockService 0.35 / 8 files, BlockTypeService 0.50 / 6 caller files + 10 subclasses,
+#   RelationService 0.29 / 2, PluginInstallationService 0.29 / 2. Recorded, not used to kill.
+#   Shown blast (mcp_probe sense_blast SegmentAnalyticsService): 60 direct callers, 23 files,
+#   completeness partial (resolved 60, hidden 24), indirect_callers EMPTY. Two shown files
+#   are bare-name false edges and are NOT gold: amplication-client/src/util/analytics.ts
+#   (`window.analytics.identify`) and notification-service/src/util/novuService.ts
+#   (`subscribers.identify`). One true holder is NOT shown and is NOT gold:
+#   core/build/build.service.ts:254 holds it as `analytics` and emits 3 times.
+#
+# RING (step 0b): ring_sweep.py --top 12 -> 0 anchors above bar, all twelve at 0 rows.
+#   "What holds X" stays off the menu.
+# STEP 0c: inverse_frequency.py on the headline validation root -> "no scored runs"; on the
+#   minibench root (n=1 per arm, BillingService gold) 13 of 17 rows cited by every run. No
+#   row carries over: this gold shares no row ids with that one.
+#
+# ------------------------------------------------------------------------------------
+# AXIS - the mechanism carrying the dependents
+# ------------------------------------------------------------------------------------
+# The analytics contract is injected into each emitting service under more than one field
+# name (`analytics`, `analyticsService`; `protected` in the three block-type services, and
+# through a forwardRef in the billing service). It offers two ways to report: a
+# request-bound one (segmentAnalytics.service.ts:101 trackWithContext) that reads the user
+# off the current request and, if there is none, throws inside its own try and drops the
+# event with only a log line (105-119), and a manual one (129) that is told who the user is.
+# Each emitting place chose one; the audit is which, and whether the request-bound choices
+# are reachable from something that is not a user request.
+#
+# ANSWER FORM: "find every place that depends on X" (occurrence list) with a per-place
+# classification attached. answer-forms.md has no lines yet, so the form is UNMEASURED on
+# the page - but cycle 1 on this repo measured this form FAILING (baseline 1.00). What is
+# different this time: a 21-file / ~60-site pool instead of 14 / ~40 under the same
+# sense-wall x 1.2 budget, and a classification that needs the caller chain, not the
+# lines after the call. Whether that moves the plain arm is untested; the run decides.
+#
+# THE ANSWER IS NOT ONLY A LIST OF THE PLACES A NAME APPEARS: per emitting place, which
+# of the two reporting routes it uses and whether that place can run with no user request
+# behind it (where the event is silently lost). HONEST CAVEAT: the SCORED part is still an
+# occurrence list - credit is file:any-line - and every gold file names the class in its
+# constructor.
+#
+# MEMORIZATION: memorization_probe.py SegmentAnalyticsService -> closed-book member recall
+#   samples 0.667 / 0.5 / 0.667 (constructor, identify, trackManual, trackWithContext).
+#   Bears on step 1 only (non-scoring). No dependents row is a member name; each is a
+#   file:line at the pin. Output: scenarios/amplication.memorization.json.
+
+description: >
+  A platform work session on the Amplication server. The team is about to replace the
+  product-analytics provider the server reports events to, and the ticket has two parts:
+  understand the piece that does the reporting, then find every place that reports through
+  it and would need to move.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  file:line - a filename on its own, a directory, or an area word is not an answer.
+
+steps:
+  - name: Map the product-analytics contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. Find the
+      server-side piece that reports product events to the outside analytics provider, how
+      it is registered with the application, and how it decides at start-up whether it is
+      switched on at all. Then follow each way it offers of reporting an event: where each
+      one gets the identity of the user it reports for, and what happens to the event when
+      that identity is not available or the provider call fails. For each give the
+      file:line, the member or routine it lives in, and one phrase on what it contributes.
+      A place named without the routine it lives in does not count, and neither does a
+      routine named without the file:line where it is defined.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The contract, its registration and its on/off switch, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the product-analytics contract
+    prompt: >
+      Task: this is the core of the ticket. Widen back out from the piece you just mapped
+      and find every place in the server that reports an event through it. It is handed
+      into each of them when they are built, and not always under the same name, so the
+      place that reports does not always look like the others. Where it is merely kept and
+      never used is not the answer. For each place give the file:line of a line that
+      reports through it, name the routine that line sits in, name the event it reports,
+      and say which way of reporting it uses. For each place that relies on the identity
+      of the current request, say whether that routine can also be reached from something
+      that is not a user's request - a message from another service, an incoming webhook, a
+      scheduled or start-up task - and so loses its event. Reading the routine's name is
+      not enough to tell; you have to follow who calls it. A file:line with nothing named
+      around it does not count, and a missed place is an event the new provider never
+      receives.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every reporting place, pinned to a reporting line, with its route and reachability
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: both arms reach these, they do not discriminate ----
+  - {id: contract-class, group: contract, match: ['services/segmentAnalytics/segmentAnalytics.service.ts'], relation: "packages/amplication-server/src/services/segmentAnalytics/segmentAnalytics.service.ts:101 `public async trackWithContext(data: EventTrackData)` - the request-bound route; reads req.user (105-109), a missing user throws inside its try and the event is dropped with a log (118-119); the switch is the write-key check at 23, the manual route is trackManual at 129"}
+  - {id: c:module-registration, group: contract, match: ['services/segmentAnalytics/segmentAnalytics.module.ts'], relation: "packages/amplication-server/src/services/segmentAnalytics/segmentAnalytics.module.ts:25 `SegmentAnalyticsService,` in registerAsync providers - the @Global registration every holder is injected from"}
+  - {id: c:event-enum, group: contract, match: ['segmentAnalytics/segmentAnalyticsEventType.types.ts'], relation: "packages/amplication-server/src/services/segmentAnalytics/segmentAnalyticsEventType.types.ts:1 `export enum EnumEventType {` - the event keys every reporting line names"}
+
+  # ---- the discriminator: 21 reporting places, one file each, 18 areas ----
+  - {id: d:team-service, group: dependents, match: ['core/team/team.service.ts'], relation: "packages/amplication-server/src/core/team/team.service.ts:70 `await this.analytics.trackWithContext({` in createTeam - request-bound route; ten more in the same service"}
+  - {id: d:entity-service, group: dependents, match: ['core/entity/entity.service.ts'], relation: "packages/amplication-server/src/core/entity/entity.service.ts:482 `await this.analytics.trackManual({` in createEntitiesFromPrismaSchema - manual route (the schema-import path), while createOneEntity/updateOneEntity/createField/updateField use trackWithContext"}
+  - {id: d:resource-service, group: dependents, match: ['core/resource/resource.service.ts'], relation: "packages/amplication-server/src/core/resource/resource.service.ts:349 `await this.analytics.trackWithContext({` in createResource - request-bound route"}
+  - {id: d:resource-btm, group: dependents, match: ['core/resource/resourceBtm.service.ts'], relation: "packages/amplication-server/src/core/resource/resourceBtm.service.ts:55 `await this.analyticsService.trackWithContext({` in trackEvent - held as `analyticsService`, request-bound route"}
+  - {id: d:service-template, group: dependents, match: ['core/resource/serviceTemplate.service.ts'], relation: "packages/amplication-server/src/core/resource/serviceTemplate.service.ts:362 `await this.analyticsService.trackWithContext({` in createResourceFromTemplate - held as `analyticsService`, request-bound route"}
+  - {id: d:role-service, group: dependents, match: ['core/role/role.service.ts'], relation: "packages/amplication-server/src/core/role/role.service.ts:58 `await this.analytics.trackWithContext({` in createRole - request-bound route"}
+  - {id: d:blueprint-service, group: dependents, match: ['core/blueprint/blueprint.service.ts'], relation: "packages/amplication-server/src/core/blueprint/blueprint.service.ts:97 `await this.analytics.trackWithContext({` in createBlueprint - request-bound route"}
+  - {id: d:module-dto-service, group: dependents, match: ['core/moduleDto/moduleDto.service.ts'], relation: "packages/amplication-server/src/core/moduleDto/moduleDto.service.ts:211 `await this.analytics.trackWithContext({` in create - held `protected`, request-bound route"}
+  - {id: d:custom-property-service, group: dependents, match: ['core/customProperty/customProperty.service.ts'], relation: "packages/amplication-server/src/core/customProperty/customProperty.service.ts:92 `await this.analytics.trackWithContext({` in createCustomProperty - request-bound route"}
+  - {id: d:module-service, group: dependents, match: ['core/module/module.service.ts'], relation: "packages/amplication-server/src/core/module/module.service.ts:134 `await this.analytics.trackWithContext({` in create - held `protected`, request-bound route"}
+  - {id: d:module-action-service, group: dependents, match: ['core/moduleAction/moduleAction.service.ts'], relation: "packages/amplication-server/src/core/moduleAction/moduleAction.service.ts:135 `await this.analytics.trackWithContext({` in create - held `protected`, request-bound route"}
+  - {id: d:workspace-resolver, group: dependents, match: ['core/workspace/workspace.resolver.ts'], relation: "packages/amplication-server/src/core/workspace/workspace.resolver.ts:82 `await this.analytics.trackWithContext({` in currentWorkspace - a resolver, not a service, reports directly"}
+  - {id: d:workspace-service, group: dependents, match: ['core/workspace/workspace.service.ts'], relation: "packages/amplication-server/src/core/workspace/workspace.service.ts:391 `await this.analytics.trackWithContext({` in completeInvitation - request-bound route"}
+  - {id: d:auth-service, group: dependents, match: ['core/auth/auth.service.ts'], relation: "packages/amplication-server/src/core/auth/auth.service.ts:108 `await this.analytics.trackManual({` in trackStartBusinessEmailSignup - manual route (no logged-in user yet), after identify at 107"}
+  - {id: d:billing-service, group: dependents, match: ['core/billing/billing.service.ts'], relation: "packages/amplication-server/src/core/billing/billing.service.ts:257 `await this.analytics.trackWithContext({` in provisionSubscription - held through forwardRef (71-72), request-bound route"}
+  - {id: d:git-provider-service, group: dependents, match: ['core/git/git.provider.service.ts'], relation: "packages/amplication-server/src/core/git/git.provider.service.ts:699 `await this.analytics.trackWithContext({` in createGitOrganization - request-bound route"}
+  - {id: d:plugin-installation-service, group: dependents, match: ['core/pluginInstallation/pluginInstallation.service.ts'], relation: "packages/amplication-server/src/core/pluginInstallation/pluginInstallation.service.ts:161 `await this.analytics.trackWithContext({` in create - request-bound route"}
+  - {id: d:project-service, group: dependents, match: ['core/project/project.service.ts'], relation: "packages/amplication-server/src/core/project/project.service.ts:758 `await this.analytics.trackManual({` in createDemoRepo - manual route, while commit (592, 636) uses trackWithContext"}
+  - {id: d:account-service, group: dependents, match: ['core/account/account.service.ts'], relation: "packages/amplication-server/src/core/account/account.service.ts:31 `await this.analytics.trackManual({` in createAccount - manual route, after identify at 30"}
+  - {id: d:assistant-service, group: dependents, match: ['core/assistant/assistant.service.ts'], relation: "packages/amplication-server/src/core/assistant/assistant.service.ts:343 `await this.analytics.trackWithContext({` in prepareThread - request-bound route"}
+  - {id: d:subscription-service, group: dependents, match: ['core/subscription/subscription.service.ts'], relation: "packages/amplication-server/src/core/subscription/subscription.service.ts:87 `await this.analyticsService.trackManual({` in trackUpgradeCompletedEvent - held as `analyticsService`, manual route"}
