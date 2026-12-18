@@ -27,6 +27,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 
 def build_messages(calls):
@@ -43,10 +44,44 @@ def build_messages(calls):
     return msgs
 
 
-def probe(repo, calls, sense_bin):
-    inp = "\n".join(json.dumps(m) for m in build_messages(calls)) + "\n"
-    proc = subprocess.run([sense_bin, "mcp"], input=inp, capture_output=True,
-                          text=True, cwd=repo, timeout=120)
+def probe(repo, calls, sense_bin, timeout=120):
+    """Send every call, then hold stdin open until each one has answered.
+
+    `sense mcp` treats end of input as shutdown and cancels calls still in
+    flight ("context canceled"), so closing stdin right after writing the
+    requests returns nothing. stdin closes only once every call id has a reply
+    (result or error), or at the timeout."""
+    msgs = build_messages(calls)
+    want = {m["id"] for m in msgs if m.get("id", 0) >= 1}
+    p = subprocess.Popen([sense_bin, "mcp"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, cwd=repo)
+    timer = threading.Timer(timeout, p.kill)
+    timer.start()
+    lines = []
+    try:
+        p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs))
+        p.stdin.flush()
+        answered = set()
+        for line in p.stdout:
+            lines.append(line)
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("id") in want:
+                answered.add(obj["id"])
+            if answered == want:
+                break
+        p.stdin.close()
+        rest, err = p.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        rest, err = p.communicate()
+    finally:
+        timer.cancel()
+    proc = subprocess.CompletedProcess(p.args, p.returncode,
+                                       "".join(lines) + (rest or ""), err or "")
     results = []
     for line in proc.stdout.splitlines():
         try:
