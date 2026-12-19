@@ -144,8 +144,10 @@ type walker struct {
 	defaultExports map[string]bool
 	isModule       bool
 	// members types `this.<member>` receivers inside the class body being
-	// walked; nil outside a class.
+	// walked; nil outside a class. class is that class's qualified name, the
+	// type of `this` itself.
 	members receiverTypes
+	class   string
 	// imports is the file's import table (see importpaths.go).
 	imports map[string]importBinding
 }
@@ -750,7 +752,7 @@ func (w *walker) emitCall(call *sitter.Node, source string, locals receiverTypes
 	default:
 		return nil
 	}
-	target = strings.TrimPrefix(target, "this.")
+	target = w.thisTarget(target)
 	if target == "" {
 		return nil
 	}
@@ -762,6 +764,21 @@ func (w *walker) emitCall(call *sitter.Node, source string, locals receiverTypes
 		Line:            &line,
 		Confidence:      conf,
 	})
+}
+
+// thisTarget types a `this.m` callee by the enclosing class (`Class.m`), so it
+// cannot bind to a same-named function elsewhere; an inherited m still resolves
+// through the class's ancestry. Outside a class, or for a deeper untyped chain
+// (`this.repo.m`), the `this.` is only stripped, as before.
+func (w *walker) thisTarget(target string) string {
+	rest, ok := strings.CutPrefix(target, "this.")
+	if !ok {
+		return target
+	}
+	if w.class != "" && !strings.Contains(rest, ".") {
+		return w.class + "." + rest
+	}
+	return rest
 }
 
 // memberReceiverConfidence rates a `receiver.method()` call by how well the
@@ -885,9 +902,9 @@ func (w *walker) walkClassBody(n *sitter.Node, methodScope []string, classQualif
 	if err != nil {
 		return err
 	}
-	outer := w.members
-	w.members = members
-	defer func() { w.members = outer }()
+	outerMembers, outerClass := w.members, w.class
+	w.members, w.class = members, classQualified
+	defer func() { w.members, w.class = outerMembers, outerClass }()
 	count := body.NamedChildCount()
 	for i := uint(0); i < count; i++ {
 		child := body.NamedChild(i)

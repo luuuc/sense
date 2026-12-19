@@ -403,9 +403,9 @@ func TestClassMethodExtraction(t *testing.T) {
 	if m.Kind != "method" {
 		t.Errorf("Service.process.Kind = %q, want method", m.Kind)
 	}
-	// this.validate() should strip "this." prefix
-	if findEdg(r, "Service.process", "validate", "calls") == nil {
-		t.Error("missing calls edge Service.process -> validate (this. stripped)")
+	// this.validate() is typed by the enclosing class
+	if findEdg(r, "Service.process", "Service.validate", "calls") == nil {
+		t.Error("missing calls edge Service.process -> Service.validate")
 	}
 }
 
@@ -1048,11 +1048,11 @@ func TestCallThisStripping(t *testing.T) {
   validate() {}
 }
 `, "service.ts")
-	if findEdg(r, "Service.process", "helper", "calls") == nil {
-		t.Error("missing calls edge with this. stripped: process -> helper")
+	if findEdg(r, "Service.process", "Service.helper", "calls") == nil {
+		t.Error("missing calls edge with this typed: process -> Service.helper")
 	}
-	if findEdg(r, "Service.process", "validate", "calls") == nil {
-		t.Error("missing calls edge with this. stripped: process -> validate")
+	if findEdg(r, "Service.process", "Service.validate", "calls") == nil {
+		t.Error("missing calls edge with this typed: process -> Service.validate")
 	}
 }
 
@@ -1674,7 +1674,7 @@ func TestMemberReceiverConfidence(t *testing.T) {
 		target string
 		want   float64
 	}{
-		{"helper", 1.0}, // this. is stripped
+		{"C.helper", 1.0}, // this is typed by the enclosing class
 		{"Other.build", 1.0},
 		{"obj.archive", extract.ConfidenceUnresolved},
 		{"a.b.run", extract.ConfidenceUnresolved},

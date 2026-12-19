@@ -158,3 +158,31 @@ func TestJavaScriptParametersAreUntyped(t *testing.T) {
 		t.Errorf("missing bare-text calls f -> a.go; edges: %+v", r.edges)
 	}
 }
+
+// `this` is typed as the enclosing class: `this.entity()` names
+// EntityService.entity, so it can never bind to a same-named top-level
+// function in another package. A deeper untyped chain keeps its old text.
+func TestThisCallsAreTypedByTheEnclosingClass(t *testing.T) {
+	r := parseTS(t, `export class EntityService {
+  entity() {}
+  acquireLock() {
+    this.entity();
+    this.repo.archive();
+    const f = () => this.entity();
+  }
+}
+`, "entity.service.ts")
+	for _, want := range [][2]string{
+		{"EntityService.acquireLock", "EntityService.entity"},
+	} {
+		if findEdg(r, want[0], want[1], "calls") == nil {
+			t.Errorf("missing calls %s -> %s; edges: %+v", want[0], want[1], r.edges)
+		}
+	}
+	if findEdg(r, "EntityService.acquireLock", "entity", "calls") != nil {
+		t.Error("this.entity() still emitted as the bare name entity")
+	}
+	if findEdg(r, "EntityService.acquireLock", "repo.archive", "calls") == nil {
+		t.Errorf("an untyped this.<member>.m() chain must keep its text; edges: %+v", r.edges)
+	}
+}
