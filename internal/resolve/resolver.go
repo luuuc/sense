@@ -896,6 +896,12 @@ func isViewLanguage(lang string) bool {
 // (`append`, `len`), conversions (`int(…)`), functions, and local closures
 // are its only legal callees, none of which is a method symbol.
 //
+// TypeScript and JavaScript are the same: a class method is reachable only
+// through a receiver (`x.m()`, `this.m()`, `super.m()`, emitted dotted), and
+// object-literal methods are not indexed, so a bare target is a function, an
+// import or a local (a hook's destructured `trackEvent()` bound a server
+// service's method on amplication).
+//
 // PHP has no implicit-self method dispatch either - a method call always names
 // its receiver (`$this->m()`, `self::m()`), so a bare target from a PHP
 // *function* call (`count(...)`, emitted at ConfidenceStatic) is a
@@ -911,7 +917,7 @@ func isViewLanguage(lang string) bool {
 // and the gate fails open.
 func bareCallBindsMethods(lang string, baseConfidence float64) bool {
 	switch lang {
-	case "go", "rust":
+	case "go", "rust", "typescript", "tsx", "javascript":
 		return false
 	case "php":
 		return baseConfidence <= extract.ConfidenceNameCollision
