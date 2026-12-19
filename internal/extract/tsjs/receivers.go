@@ -107,22 +107,24 @@ func isParameterProperty(p *sitter.Node) bool {
 
 // declaredType names the type a declaration writes down: its annotation, or
 // failing that a `new X()` initialiser. Primitives, unions, arrays and other
-// compound types name no single class, so they return "".
+// compound types name no single class, so they return "", as does a JS
+// built-in.
 func (w *walker) declaredType(annotation, value *sitter.Node) string {
 	if annotation != nil && annotation.NamedChildCount() > 0 {
 		t := annotation.NamedChild(0)
 		switch t.Kind() {
 		case "type_identifier", "nested_type_identifier":
-			return extract.Text(t, w.source)
+			return w.repoType(extract.Text(t, w.source))
 		case "generic_type":
-			return extract.Text(t.ChildByFieldName("name"), w.source)
+			return w.repoType(extract.Text(t.ChildByFieldName("name"), w.source))
 		}
 		return ""
 	}
 	return w.newTarget(value)
 }
 
-// newTarget names the class a `new X()` expression instantiates, or "".
+// newTarget names the class a `new X()` expression instantiates, or "" (a
+// JS built-in included).
 func (w *walker) newTarget(n *sitter.Node) string {
 	if n == nil || n.Kind() != "new_expression" {
 		return ""
@@ -131,7 +133,7 @@ func (w *walker) newTarget(n *sitter.Node) string {
 	if c == nil || c.Kind() != "identifier" {
 		return ""
 	}
-	return extract.Text(c, w.source)
+	return w.repoType(extract.Text(c, w.source))
 }
 
 // emitHolds records that a class holds a value of another type. A class

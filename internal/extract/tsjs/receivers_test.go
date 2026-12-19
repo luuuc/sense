@@ -186,3 +186,30 @@ func TestThisCallsAreTypedByTheEnclosingClass(t *testing.T) {
 		t.Errorf("an untyped this.<member>.m() chain must keep its text; edges: %+v", r.edges)
 	}
 }
+
+// A JS built-in names the runtime, never a repo symbol: `new Error()` or a
+// `Map` field must not become an edge that binds to a same-named component
+// (amplication's Label.stories.tsx exports an `Error`). An imported name of
+// the same spelling is the repo's own, and keeps its edge.
+func TestBuiltinsAreNotCallsOrHolders(t *testing.T) {
+	r := parseTS(t, `import { Event } from "./event";
+class Cache {
+  private seen: Map<string, number>;
+  private at = new Date();
+  private last: Event;
+  fail() { throw new Error("x"); }
+  emit() { return new Event(); }
+}
+`, "cache.ts")
+	for _, target := range []string{"Error", "Date"} {
+		if findEdg(r, "Cache.fail", target, "calls") != nil || findEdg(r, "Cache", target, "composes") != nil {
+			t.Errorf("built-in %s must not be an edge; edges: %+v", target, r.edges)
+		}
+	}
+	if findEdg(r, "Cache", "Map", "composes") != nil {
+		t.Error("a Map field is not a holder")
+	}
+	if findEdg(r, "Cache.emit", "Event", "calls") == nil || findEdg(r, "Cache", "Event", "composes") == nil {
+		t.Errorf("an imported Event is the repo's own and keeps its edges; edges: %+v", r.edges)
+	}
+}

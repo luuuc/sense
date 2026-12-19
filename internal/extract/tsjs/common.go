@@ -29,13 +29,24 @@ var tsCommonNames = map[string]bool{
 	"values": true, "warn": true,
 }
 
-// tsGlobals are the JS runtime's global objects. A call on one has no symbol
-// in the repo to bind, so the only thing a leaf fallback can produce is a
-// same-named repo function: `Date.now()` landing on some `now`.
+// tsGlobals are the JS runtime's global objects and constructors. A call on
+// one has no symbol in the repo to bind, so the only thing a leaf fallback can
+// produce is a same-named repo function: `Date.now()` landing on some `now`,
+// or `new Error()` on a story that exports `Error`.
 var tsGlobals = map[string]bool{
-	"Array": true, "Buffer": true, "Date": true, "JSON": true, "Math": true,
-	"Number": true, "Object": true, "Promise": true, "Reflect": true,
-	"String": true, "Symbol": true,
+	"Array": true, "Buffer": true, "Date": true, "Error": true, "JSON": true,
+	"Map": true, "Math": true, "Number": true, "Object": true, "Promise": true,
+	"Reflect": true, "RegExp": true, "Set": true, "String": true, "Symbol": true,
+	"URL": true, "WeakMap": true, "WeakSet": true,
+}
+
+// repoType returns a written type name, or "" for a JS built-in the file does
+// not import: that names the runtime, never a class to hold or call.
+func (w *walker) repoType(name string) string {
+	if _, imported := w.imports[name]; tsGlobals[name] && !imported {
+		return ""
+	}
+	return name
 }
 
 // unwitnessedCall reports a member call with no witness for its receiver that
