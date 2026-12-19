@@ -73,6 +73,8 @@ func TestIsTestPath(t *testing.T) {
 		{"spec/models/user_spec.rb", true},
 		{"app/foo_test.go", true},
 		{"src/components/Button.test.tsx", true},
+		{"src/orders/orders.service.spec.ts", true}, // Nest/Angular/Jest naming
+		{"src/inspec.ts", false},                    // "spec" in a name, not the infix
 		{"lib/tests/helper.rb", true},
 		{"pkg/testdata/fixture.json", true},
 		{"test_helper.py", true}, // test_ prefix marks a Python test file

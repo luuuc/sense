@@ -530,8 +530,14 @@ func (ix *Index) resolveQualified(target string, req Request, gatedKind bool) (R
 	if len(matches) == 0 {
 		return Result{}, false, false
 	}
+	// Synthetic targets cross languages by design (an importmap entry, a view
+	// partial), so only real names are language-filtered; production code
+	// never binds into a test file either way (a spec's provider mock is not
+	// the app's wiring).
 	if gatedKind && !isSyntheticTarget(target) {
 		matches = filterByLanguage(matches, ix.fileLang[req.SourceFileID])
+	}
+	if gatedKind {
 		matches = filterByTestDirection(matches, ix.fileIsTest[req.SourceFileID], ix.fileIsTest)
 	}
 	if len(matches) > 0 {
@@ -981,7 +987,7 @@ func filterByTestDirection(matches []model.SymbolRef, sourceIsTest bool, fileIsT
 // isTestPath reports whether a file path is a test/spec file. It mirrors
 // mcpio.IsTestPath (kept as a small local copy to avoid a dependency from this
 // low-level package on the presentation layer); the conventions it encodes —
-// `test/`/`spec/` directories, `_test`/`_spec`/`.test.` infixes, a `test_`
+// `test/`/`spec/` directories, `_test`/`_spec`/`.test.`/`.spec.` infixes, a `test_`
 // prefix, and a `Test`/`Tests` filename suffix — are stable across the
 // supported languages.
 //
@@ -989,7 +995,7 @@ func filterByTestDirection(matches []model.SymbolRef, sourceIsTest bool, fileIsT
 // recognizes as a whole-path substring or a leading prefix, respectively. Held
 // as tables so the check is a pair of loops rather than a long `||` chain.
 var (
-	testPathInfixes  = []string{"_test.", ".test.", "_spec.", "/test/", "/tests/", "/testdata/", "/spec/"}
+	testPathInfixes  = []string{"_test.", ".test.", "_spec.", ".spec.", "/test/", "/tests/", "/testdata/", "/spec/"}
 	testPathPrefixes = []string{"test/", "tests/", "spec/"}
 )
 
