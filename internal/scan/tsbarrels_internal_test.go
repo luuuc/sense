@@ -118,7 +118,7 @@ func TestSyncTSTablesKeepsAndPrunesStoredForwards(t *testing.T) {
 
 func TestSyncTSTablesWarnsOnWriteAndChangedLookupFailures(t *testing.T) {
 	var warn bytes.Buffer
-	store := &tsMetaStore{paths: map[int64]string{1: "a.ts"}, failWrite: true, failPathsN: 2}
+	store := &tsMetaStore{paths: map[int64]string{1: "a.ts"}, meta: `{"gone.ts":[{"n":"*","m":"./b"}]}`, failWrite: true, failPathsN: 2}
 	h := tsHarness(store, &warn)
 	h.changedFileIDs = []int64{1}
 	if got := h.syncTSTables(); got == nil {
@@ -130,12 +130,28 @@ func TestSyncTSTablesWarnsOnWriteAndChangedLookupFailures(t *testing.T) {
 		}
 	}
 	warn.Reset()
-	store.meta = `{"a.ts":[{"n":"*","m":"./b"}]}`
+	store.meta = ""
 	store.failPathsN = 0
 	store.pathsCalls = 0
-	h.changedFileIDs = nil
+	h.changedFileIDs = []int64{1}
+	h.pendingEdges = []pendingEdge{{FileID: 1, Kind: model.EdgeImports, TargetInPackage: "*", TargetImportPath: "./b"}}
 	h.syncTSTables()
 	if !strings.Contains(warn.String(), "write ts_reexports") {
 		t.Errorf("missing write warning in %q", warn.String())
+	}
+}
+
+// A scan that changes no barrel leaves sense_meta untouched: a watch tick on a
+// TS repo must not rewrite the table every time.
+func TestSyncTSTablesSkipsTheWriteWhenNothingChanged(t *testing.T) {
+	for name, meta := range map[string]string{
+		"stored forwards": `{"a.ts":[{"n":"*","m":"./b"}]}`,
+		"no forwards":     "",
+	} {
+		store := &tsMetaStore{paths: map[int64]string{1: "a.ts"}, meta: meta}
+		tsHarness(store, &bytes.Buffer{}).syncTSTables()
+		if store.written != nil {
+			t.Errorf("%s: wrote %q, want no write", name, *store.written)
+		}
 	}
 }

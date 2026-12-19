@@ -47,7 +47,7 @@ func (h *harness) syncTSTables() *tsTables {
 	if len(files) == 0 {
 		return nil
 	}
-	stored := h.readStoredReexports()
+	stored, raw := h.readStoredReexports()
 	changed, err := h.idx.FilePathsByIDs(h.ctx, h.changedFileIDs)
 	if err != nil {
 		h.warnf("load changed TS files: %v", err)
@@ -69,7 +69,7 @@ func (h *harness) syncTSTables() *tsTables {
 			delete(stored, p)
 		}
 	}
-	h.writeStoredReexports(stored)
+	h.writeStoredReexports(stored, raw)
 	return &tsTables{files: files, reexports: reexportTable(stored, files)}
 }
 
@@ -117,27 +117,38 @@ func (h *harness) tsFilePaths() map[string]int64 {
 	return files
 }
 
-func (h *harness) readStoredReexports() map[string][]storedReexport {
+// readStoredReexports returns the persisted barrel table and the raw value it
+// was read from, which writeStoredReexports compares against.
+func (h *harness) readStoredReexports() (map[string][]storedReexport, string) {
 	stored := map[string][]storedReexport{}
 	raw, err := h.idx.ReadMeta(h.ctx, tsReexportsMetaKey)
 	if err != nil || raw == "" {
-		return stored
+		return stored, ""
 	}
 	if json.Unmarshal([]byte(raw), &stored) != nil {
-		return map[string][]storedReexport{} // corrupt: rebuilt from what changed
+		return map[string][]storedReexport{}, raw // corrupt: rebuilt from what changed
 	}
-	return stored
+	return stored, raw
 }
 
-func (h *harness) writeStoredReexports(stored map[string][]storedReexport) {
+// writeStoredReexports persists the barrel table, skipping the write when it
+// equals what was read (json.Marshal sorts map keys, so equal tables encode
+// equally).
+func (h *harness) writeStoredReexports(stored map[string][]storedReexport, raw string) {
 	if len(stored) == 0 {
+		if raw == "" {
+			return
+		}
 		if err := h.idx.DeleteMeta(h.ctx, tsReexportsMetaKey); err != nil {
 			h.warnf("clear %s: %v", tsReexportsMetaKey, err)
 		}
 		return
 	}
-	raw, _ := json.Marshal(stored) // strings only: cannot fail
-	if err := h.idx.WriteMeta(h.ctx, tsReexportsMetaKey, string(raw)); err != nil {
+	data, _ := json.Marshal(stored) // strings only: cannot fail
+	if string(data) == raw {
+		return
+	}
+	if err := h.idx.WriteMeta(h.ctx, tsReexportsMetaKey, string(data)); err != nil {
 		h.warnf("write %s: %v", tsReexportsMetaKey, err)
 	}
 }
