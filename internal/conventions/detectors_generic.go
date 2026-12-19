@@ -305,6 +305,19 @@ func detectStructure(symbols []symbolRow, filePathByID map[int64]string) []Conve
 		})
 }
 
+// compositionDescription words a composition row in the target language's own
+// vocabulary: Go embeds, TypeScript classes depend on what they hold, and
+// everything else mixes in.
+func compositionDescription(target symbolRow, sourceKind string, count int, label, names string, filePathByID map[int64]string) string {
+	switch {
+	case isGoDeclared(target, filePathByID):
+		return goEmbedDescription(count, label, names, sourceKind)
+	case isTSHolding(target, sourceKind, filePathByID):
+		return tsHoldDescription(count, label, names)
+	}
+	return fmt.Sprintf("%d %s mix in %s for shared behavior (%s)", count, pluralize(sourceKind), label, names)
+}
+
 func detectComposition(symbols []symbolRow, edges []edgeRow, symbolByID map[int64]symbolRow, filePathByID map[int64]string) []Convention {
 
 	type groupKey struct {
@@ -377,12 +390,7 @@ func detectComposition(symbols []symbolRow, edges []edgeRow, symbolByID map[int6
 			continue
 		}
 		label := baseLabel(g.targetName, g.targetQualified, ambiguous)
-		var desc string
-		if isGoDeclared(symbolByID[g.targetID], filePathByID) {
-			desc = goEmbedDescription(g.count, label, topNames(g.examples), g.sourceKind)
-		} else {
-			desc = fmt.Sprintf("%d %s mix in %s for shared behavior (%s)", g.count, pluralize(g.sourceKind), label, topNames(g.examples))
-		}
+		desc := compositionDescription(symbolByID[g.targetID], g.sourceKind, g.count, label, topNames(g.examples), filePathByID)
 		out = append(out, Convention{
 			Category:     CategoryComposition,
 			Description:  desc,
