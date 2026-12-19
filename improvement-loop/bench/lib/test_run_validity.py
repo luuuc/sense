@@ -208,3 +208,29 @@ def test_a_superseded_run_leaves_the_scored_set(tmp_path):
         (cell / name / "scored.json").write_text("{}")
     kept = [p.split("/")[-2] for p in rv.measured_runs(str(cell))]
     assert kept == ["run-1", "run-3"]
+
+
+def test_a_killed_arm_that_worked_is_a_real_zero_not_a_hang(tmp_path):
+    """A watchdog kill leaves no result event, so the scorer records 0 output
+    tokens. The transcript still holds the per-message usage: an arm that made
+    27 tool calls and never answered (amplication baseline, 2026-12-19) is
+    never_reached_synthesis, a valid 0.0, not no_output_hang."""
+    run = tmp_path / "baseline" / "amplication" / "run-1"
+    run.mkdir(parents=True)
+    lines = [{"type": "system", "event": "ui.render"}]
+    lines += [{"type": "assistant", "message": {"usage": {"output_tokens": 40}}}] * 8
+    (run / "transcript.json").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    meta = {"claude_exit_code": 124, "wall_time_seconds": 402}
+    scored = {"metrics": {"answer_chars": 63, "token_output": 0}}
+    r = rv.classify_run(meta, scored, run_dir=str(run))
+    assert r["outcome"] == "never_reached_synthesis"
+    assert r["valid"] is True
+
+
+def test_a_killed_arm_with_no_output_anywhere_is_still_a_hang(tmp_path):
+    run = tmp_path / "baseline" / "amplication" / "run-1"
+    run.mkdir(parents=True)
+    (run / "transcript.json").write_text(json.dumps({"type": "system"}) + "\n")
+    meta = {"claude_exit_code": 124}
+    scored = {"metrics": {"answer_chars": 0, "token_output": 0}}
+    assert rv.classify_run(meta, scored, run_dir=str(run))["outcome"] == "no_output_hang"
