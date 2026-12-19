@@ -1,0 +1,84 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis: only a handful of server services hold the plan-entitlement piece and ask it.
+# Every operation started from outside reaches it only by calling those services, often
+# through private helpers or a second service, two to five calls deep. The judge rewards
+# the operations above the holders, each located where it is defined with its chain down
+# to the check - not a list of the services that hold the piece.
+#
+# Step names MUST match scenarios/amplication.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to add regression tests before the provider
+  behind Amplication's plan entitlements is replaced. Score for that agent, not a human
+  reader. A perfect answer leaves the agent knowing two things. First, the piece itself:
+  where it is defined, which checks it offers (feature allowed, how many, how much used),
+  how usage is charged, and where it is registered for injection. Second, every operation
+  ABOVE the services that hold it - the ones that never touch it themselves but whose
+  outcome it decides through the services they call, up to where the work enters the
+  server - each located at the exact file:line where it is defined, with the chain of
+  calls it goes through to reach the check. A weak answer lists the services that hold the
+  piece (the part the ticket says is already known), stops one call up, names operations
+  without their file:line, or collapses the set into "the resolvers".
+
+steps:
+  - name: Map the plan-entitlement contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the entitlement piece, its separate checks (feature
+          allowed, numeric limit, metered usage), how usage is recorded, and where it is
+          registered for injection? Is each part attributed to the routine or declaration
+          that performs it? Would the agent be able to start the audit that follows with
+          small, targeted lookups?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than filenames or area words ("the
+          billing module")? Is each cited line the one that performs what it is claimed to
+          perform, rather than an import or a comment?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain WHY the piece is shaped this way - why checks return an
+          access result rather than throwing, why several checks short-circuit when billing
+          is disabled - rather than only naming the parts it found?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it inferred from names rather than confirmed by
+          reading, instead of presenting an orientation sweep as complete?
+
+  - name: Audit every dependent of the plan-entitlement contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the operations above the holding services across the whole
+          server - API operations, handlers and flows started from outside, and the
+          intermediate service routines that sit between them and the holders - rather than
+          one area or one call up? Does it leave out the holding services the ticket
+          already has, and operations that do not actually reach a check?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every operation located at the exact file:line where it is defined, with the
+          chain of calls it goes through to the check? Is each cited line the operation's
+          own definition rather than an import, a decorator-only line or a neighbouring
+          method?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say how each operation's outcome is decided by the plan - which
+          chain of calls connects it to which check - and what a regression test at that
+          operation would cover?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say how it searched and what it might have missed - levels it did
+          not climb, calls through private helpers or a second service, methods whose
+          common names it could not tell apart - instead of presenting the set as complete?
