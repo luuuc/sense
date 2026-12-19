@@ -46,6 +46,8 @@
 // What Tier-Basic skips:
 //   - class fields as symbols (their types become composes edges)
 //   - let / var bindings — only `const` counts
+//   - classes declared inside a function body (Nest mixins); their calls are
+//     credited to the enclosing function
 package tsjs
 
 import (
@@ -121,6 +123,9 @@ func extractAll(tree *sitter.Tree, source []byte, filePath string, emit extract.
 		return err
 	}
 	if err := w.walkDynamicImports(tree.RootNode()); err != nil {
+		return err
+	}
+	if err := w.emitProviderSwaps(tree.RootNode()); err != nil {
 		return err
 	}
 	return emitHarvest(tree.RootNode(), source, filePath, emit)
@@ -284,6 +289,9 @@ func (w *walker) emitClassWithBody(n *sitter.Node, name string, scope []string) 
 	}
 
 	if err := w.emitHeritageEdges(n, qualified); err != nil {
+		return err
+	}
+	if err := w.emitNestWiring(n, qualified); err != nil {
 		return err
 	}
 

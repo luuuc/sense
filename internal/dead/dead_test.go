@@ -1451,3 +1451,40 @@ end
 		t.Error("a synthetic route:* helper leaked into dead-code output")
 	}
 }
+
+// TestFindDeadExcludesNestProviders proves a synthetic nest-provider:* token
+// nothing injects is never reported as dead, while an ordinary uncalled
+// constant still is. Mirrors the route:* filter.
+func TestFindDeadExcludesNestProviders(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "src", "app.module.ts"), `export class RealClock {}
+export const providers = [{ provide: CLOCK, useClass: RealClock }];
+`)
+	writeFile(t, filepath.Join(root, "src", "unused.ts"), "export const unusedTimeout = 5;\n")
+
+	ctx := context.Background()
+	if _, err := scan.Run(ctx, scan.Options{Root: root, Output: &bytes.Buffer{}, Warnings: io.Discard}); err != nil {
+		t.Fatalf("scan.Run: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, ".sense", "index.db"))
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	result, err := dead.FindDead(ctx, db, dead.Options{})
+	if err != nil {
+		t.Fatalf("FindDead: %v", err)
+	}
+	var sawProvider, sawControl bool
+	for _, s := range allSymbols(result) {
+		sawProvider = sawProvider || len(s.Qualified) >= 14 && s.Qualified[:14] == "nest-provider:"
+		sawControl = sawControl || s.Qualified == "unusedTimeout"
+	}
+	if sawProvider {
+		t.Error("a synthetic nest-provider:* token leaked into dead-code output")
+	}
+	if !sawControl {
+		t.Error("control: the uncalled ordinary constant must still be reported")
+	}
+}

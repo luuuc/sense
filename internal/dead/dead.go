@@ -50,6 +50,11 @@ const laravelListenPrefixPattern = extract.PrefixLaravelListen + "%"
 
 const laravelMiddlewarePrefixPattern = extract.PrefixLaravelMiddleware + "%"
 
+// nestProviderPrefixPattern matches the synthetic nest-provider:* tokens;
+// plumbing for the consumer -> token -> class chain, excluded like
+// laravel-binding.
+const nestProviderPrefixPattern = extract.PrefixNestProvider + "%"
+
 type Options struct {
 	Language        string
 	Domain          string
