@@ -262,3 +262,40 @@ func TestResolveGoBareCallKeepsTypeBind(t *testing.T) {
 		t.Errorf("SymbolID = %d, want 1", r.SymbolID)
 	}
 }
+
+// TS/JS: a class method is reachable only through a receiver (`x.m()`,
+// `this.m()`, `super.m()`); object-literal methods are not indexed. So a bare
+// call is a function, an import or a local, never a method. Measured on
+// amplication: client hooks call a local `trackEvent()` destructured from
+// `useTracking()`, and it bound at 0.8 to the server's
+// ResourceBtmService.trackEvent, pulling every component using the hook into
+// that service's blast.
+func tsBareCallRefs() []model.SymbolRef {
+	return []model.SymbolRef{
+		{ID: 1, Qualified: "ResourceBtmService.trackEvent", FileID: 20, Language: "typescript", Path: "server/resourceBtm.service.ts", Kind: model.KindMethod},
+		{ID: 2, Qualified: "formatMoney", FileID: 20, Language: "typescript", Path: "server/resourceBtm.service.ts", Kind: model.KindFunction},
+		{ID: 3, Qualified: "Cart.refresh", FileID: 22, Language: "javascript", Path: "cart_controller.js", Kind: model.KindMethod},
+		{ID: 4, Qualified: "useTracking", FileID: 21, Language: "typescript", Path: "client/useSettings.ts", Kind: model.KindFunction},
+	}
+}
+
+func TestResolveTSBareCallNeverBindsMethod(t *testing.T) {
+	ix := resolve.NewIndex(tsBareCallRefs())
+	for _, c := range []struct {
+		target string
+		file   int64
+	}{{"trackEvent", 21}, {"refresh", 22}} {
+		if r, ok := ix.Resolve(resolve.Request{Target: c.target, Kind: model.EdgeCalls, SourceFileID: c.file, BaseConfidence: 1.0}); ok {
+			t.Errorf("bare %s() bound method symbol %d; a JS class method needs a receiver", c.target, r.SymbolID)
+		}
+	}
+}
+
+// Mutation guard: a bare TS call to an indexed function still resolves.
+func TestResolveTSBareCallKeepsFunctionBind(t *testing.T) {
+	ix := resolve.NewIndex(tsBareCallRefs())
+	r, ok := ix.Resolve(resolve.Request{Target: "formatMoney", Kind: model.EdgeCalls, SourceFileID: 21, BaseConfidence: 1.0})
+	if !ok || r.SymbolID != 2 {
+		t.Fatalf("bare TS call to a function = (%d, %v), want symbol 2", r.SymbolID, ok)
+	}
+}

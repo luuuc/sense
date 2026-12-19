@@ -171,6 +171,10 @@ def classify_run(meta, scored=None, min_answer_chars=MIN_ANSWER_CHARS,
     # runner stamped rather than inventing a verdict from silence.
     if answer_chars is None:
         return _from_stored_flag(meta)
+    if not output_tokens and rc in WATCHDOG_CODES and run_dir:
+        # A watchdog kill leaves no result event, so the scorer's total reads 0;
+        # the per-message usage is still in the transcript.
+        output_tokens = _output_tokens_from_transcript(run_dir)
     api_ms = _first(meta, ("api_duration_ms",))
     if api_ms is None and run_dir:
         api_ms = _api_ms_from_transcript(run_dir)
@@ -186,6 +190,24 @@ def classify_run(meta, scored=None, min_answer_chars=MIN_ANSWER_CHARS,
         api_seconds=(None if api_ms is None else float(api_ms) / 1000.0),
         wall_seconds=wall,
     )
+
+
+def _output_tokens_from_transcript(run_dir):
+    """Output tokens summed over the transcript's assistant messages, or 0."""
+    total = 0
+    try:
+        with open(os.path.join(run_dir, "transcript.json")) as f:
+            for line in f:
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                msg = obj.get("message") if isinstance(obj, dict) else None
+                if isinstance(msg, dict):
+                    total += (msg.get("usage") or {}).get("output_tokens", 0) or 0
+    except OSError:
+        return 0
+    return total
 
 
 def _api_ms_from_transcript(run_dir):

@@ -96,7 +96,7 @@ func detectRailsCallbacks(symbols []symbolRow, _ []edgeRow, _ map[int64]symbolRo
 	}
 	byClass := map[int64]*classCallbacks{}
 	for _, s := range symbols {
-		if s.kind != "method" || !model.RailsCallbackNames[s.name] {
+		if s.kind != "method" || !model.RailsCallbackNames[s.name] || !strings.HasSuffix(filePathByID[s.fileID], ".rb") {
 			continue
 		}
 		if s.parentID == nil {

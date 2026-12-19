@@ -1,0 +1,202 @@
+name: Amplication work session - audit what the plan-entitlement contract decides, up to where work enters the server
+repo: amplication
+contract_symbol: BillingService
+contract_file: packages/amplication-server/src/core/billing/billing.service.ts
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), RE-QUESTION after
+# measured runs, round 2 (the repo was parked after round 1 and re-opened). Pinned clone
+# 7656495d27f0. Previous yamls kept as amplication.yaml.billing-entitlement.bak,
+# .segment-reachability.bak, .segment-event-lines.bak, .template-call-lines.bak and
+# .template-definition-lines.bak (rubric, gold-audit, memorization likewise).
+#
+# ------------------------------------------------------------------------------------
+# TRAJECTORY - every previous cycle on this repo, and which side of the window it fell on
+# ------------------------------------------------------------------------------------
+#   cycle 1  BillingService, "every place that consults it": baseline 1.0000, sense 0.7857,
+#            delta -0.2143 (n=1 each). ABOVE. One grep for the field name `billingService`.
+#   cycle 2  NO-ANCHOR (author), no measurement. Neither side.
+#   cycle 3  SegmentAnalyticsService, reporting places + reachability: baseline 1.0000,
+#            sense 1.0000 (n=1 each). ABOVE. One grep for the class name.
+#   cycle 4  SegmentAnalyticsService, every sending line: 1.0000 / 1.0000. ABOVE. Method-name
+#            grep plus a scripted enclosing-function pass.
+#   cycle 5  interpolate, upstream routines at their hand-down call line: 1.0000 / 1.0000.
+#            ABOVE. Name-grep climb, 249 of 263 s.
+#   cycle 6  interpolate, same routines at their definition line: 1.0000 / 1.0000. ABOVE.
+#            Same climb, 212 of 254 s. Superseded by this draft; that number killed it.
+#   All five measured cycles sit ABOVE the window. Rows the plain arm missed consistently:
+#   none - every row of every gold set was cited by every baseline run (n=1 per cycle).
+#
+# WHICH SIDE THIS DRAFT CORRECTS FROM, AND HOW FAR: from ABOVE (1.00), aiming the plain arm
+# at <= 0.50 - at least seven of thirteen rows missed - while the sense arm holds >= 0.75
+# AND clears it by +0.50. Not a rewording: the gold moves off every file that names the
+# contract. Cycles 1-4 golded the files that hold the contract, which one grep prints;
+# cycles 5-6 golded a chain of uniquely named functions, which a name-by-name climb walks.
+# This draft keeps cycle 1's anchor and golds the layer ABOVE the holders: the operations
+# that never name the contract but whose outcome it decides, two to five calls away,
+# through private methods and other services with common verb names (create, commit,
+# update, delete, signup, validate).
+#
+# WHAT CHANGED SINCE THE PARK, and why this axis was not available in round 1: cycle 3's
+# yaml recorded `indirect_callers EMPTY` on the server and "sense_graph callers of
+# ProjectService.createProject returns []". Product commits since (e2f026da "bind calls
+# through typed receivers, imports and barrels", 4f897601 "type this.m() calls by the
+# enclosing class") make the method blasts carry the server chain. Re-indexed 2026-12-19
+# 10:46 after them. Quoted below, per method.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE - three candidates, this cycle (seam_hunt.py --propose)
+# ------------------------------------------------------------------------------------
+#   BillingService           app caller files 16, SCATTER 14 dirs, 'BillingService' in 17
+#                            app files, PRECISION=0.94, holders 14, "SCATTERED + grep-clean"
+#   SegmentAnalyticsService  app caller files 21, SCATTER 18, in 24 app files,
+#                            PRECISION=0.88, holders 21, "SCATTERED + grep-clean"
+#   interpolate              app caller files 27, SCATTER 26, in 28 app files,
+#                            PRECISION=0.96, holders 0, "SCATTERED + grep-clean"
+#   PRECISION measures the DIRECT holder set, and this draft golds NONE of it. 0 of 13 gold
+#   files contain `billingService` / `BillingService`; one (auth/auth.service.ts) contains
+#   the word `billingEnabled` (lines 61, 79, 83, a config flag unrelated to the chain).
+#
+# WHAT THE ARM IS SHOWN (mcp_probe.py, MCP defaults, no min_confidence), re-probed
+#   2026-12-19 on the index built 13:49Z (fingerprint ec8c994ae26ad4f7):
+#   sense_blast BillingService (class): total_affected 183, completeness partial
+#     (resolved 79, hidden 104). Its indirect rows now carry the server chain, e.g.
+#     "AuthResolver.signup via AuthService.signup hops 5 ref auth.resolver.ts:67",
+#     "AssistantFunctionsService.installMultiplePlugins via EntityService.createDefaultAuthEntity
+#     hops 5 ref assistantFunctions.service.ts:300", "ProjectResolver.commit via
+#     ProjectService.commit hops 2 ref project.resolver.ts:120". One amplication-client row left.
+#   An earlier probe of this draft (before that index) showed 3 of 14: all 20 indirect
+#   slots were client React files on false bare-name edges. The working tree carries an
+#   UNCOMMITTED change to internal/resolve/resolver.go; ASSUMPTION, unverified: the shown set may depend on it.
+#   gold_confidence_check.py BillingService --group dependents: 13 of 14 shown, missing
+#     d:service-template-resolver (resource/serviceTemplate.resolver.ts). That row is CUT
+#     (GOLD RAILS: every blast-sourced row must be shown). 13 rows remain, all shown by the
+#     class blast, the one call the scenario rests on.
+#   Per-method blasts show fewer (gate FAILs: getNumericEntitlement, getMeteredEntitlement,
+#     getBooleanEntitlement, reportUsage each miss 6 rows).
+#   Product signal, not acted on: AuthResolver, GitHubStrategy and DBSchemaImportController
+#     appear at class level as "calls BillingService", but none of those files names it
+#     (grep count 0); the relation is transitive and is labelled as direct.
+#
+# RING (step 0b): ring_sweep.py --top 12 -> twelve anchors, all 0 rows, "0 anchor(s) above
+#   the ranking threshold". "What holds X" is off the menu.
+# STEP 0c: inverse_frequency.py on results/claude-opus-5/minibench, latest scenario
+#   (cycle 6): all 14 rows 2/2, baseline 1/1, sense 1/1. None of those rows is in this gold
+#   (different anchor's files); n=1 per arm, nothing to re-gold from.
+# MEMORIZATION: memorization_probe.py BillingService -> "closed-book recall 0.812 (13
+#   members named) >= 0.3 - recited". The MEMBER LIST is known to the model; no gold row is
+#   a member. Gold rows are operation locations in other files at path:line, which a member
+#   list does not give.
+#
+# ------------------------------------------------------------------------------------
+# AXIS - the mechanism carrying the dependents
+# ------------------------------------------------------------------------------------
+# The plan-entitlement service is handed into about fourteen server services when they are
+# built, and only those services ask it anything. Every operation a user, a queue message,
+# a login or another service starts reaches it ONLY by calling a method of one of those
+# services - often a public method that goes through private helpers (bootstrapUser ->
+# createWorkspace -> shouldAllowWorkspaceCreation), or through a second service first
+# (entity mutation -> EntityService.createOneEntity -> ModuleService
+# .createDefaultModuleForEntity -> ModuleService.create -> a plain helper handed the
+# service). None of those operations' files names the entitlement service, and the methods
+# they call carry common verb names that a grep returns hundreds of times.
+#
+# ANSWER FORM: transitive dependents above the holders, each located where the operation
+# is defined, with its chain down to the service that asks the plan. answer-forms.md:
+# nothing recorded (UNMEASURED there). Measured on this repo in cycles 5-6 on a different
+# anchor (the code generator) at 1.00 ABOVE. What is different this time: those chains were
+# unique `createX` names that a single grep per level resolves; these hops are injected
+# fields with common method names (`this.entityService.createOneEntity`, `this.service.
+# processMessageWithStream`, `this.authService.signup`) and same-file private helpers, and
+# the fan-out starts from ~45 consulting methods rather than one routine.
+#
+# THE ANSWER IS NOT A LIST OF THE PLACES A NAME APPEARS: it is which entry operations the
+# plan decides, which the call graph above the holders establishes. No gold line contains
+# the contract's name; the plain arm learns an operation belongs only by climbing from each
+# consulting method through its callers, level by level.
+# HONEST CAVEAT: each hop IS an occurrence of the next method's name, and cycles 5-6 show
+# a name climb can close inside the wall. This draft bets the fan-out and the common verb
+# names make it not close.
+
+description: >
+  A platform work session on Amplication's server. The team is replacing the provider
+  behind plan entitlements - the checks that decide whether a workspace's plan allows a
+  feature, how many of something it may have, and the usage charged against it. The
+  ticket has two parts: understand that piece, then find every operation whose outcome it
+  can decide, so each gets a regression test before the swap.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  file:line - a filename on its own, a directory, or an area word is not an answer.
+
+steps:
+  - name: Map the plan-entitlement contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. In the
+      server, find the piece that answers whether a workspace's plan allows a feature, how
+      many of something it may have, and how much it has used, and that records usage
+      against the plan. Find where it is registered so other parts of the server can
+      receive it. For each part give the file:line, the routine or declaration it lives
+      in, and one phrase on what it contributes. A place named without its file:line does
+      not count.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The entitlement piece, its checks, and its registration, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the plan-entitlement contract
+    prompt: >
+      Task: this is the core of the ticket. The services that hold the piece you just
+      mapped and ask it directly are already on the test list and are NOT the answer. What
+      is missing is everything above them: the operations that never touch the piece
+      themselves but whose outcome it decides, because they call a method of a service that
+      asks it - sometimes directly, sometimes through that service's own private helpers,
+      sometimes through another service first, two, three or more calls deep. Widen out
+      across the whole server and follow each chain up to where the work enters - whatever
+      starts it from outside the services. For each such operation give the file:line where
+      it is defined - that is where the test will point - and the chain of calls it goes
+      through to reach the check. An operation named without its file:line does not count,
+      and an operation you miss is a plan rule nobody tests after the swap.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every operation above the holders, each located where it is defined, with its chain to the check
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: both arms reach these, they do not discriminate ----
+  - {id: contract-class, group: contract, match: ['core/billing/billing.service.ts'], relation: "packages/amplication-server/src/core/billing/billing.service.ts:42 `export class BillingService {` - the entitlement checks getMeteredEntitlement (178), getNumericEntitlement (195), getBooleanEntitlement (212) and usage reportUsage (131)"}
+  - {id: c:module-registration, group: contract, match: ['core/billing/billing.module.ts'], relation: "packages/amplication-server/src/core/billing/billing.module.ts:7 `providers: [BillingService],` - registered and exported (8) so the consulting services receive it at construction"}
+
+  # ---- the discriminator: 13 operations above the holders, one file each, 2-5 hops ----
+  # Each line is the operation's definition (the method blast row's ref); the hand-down call follows.
+  - {id: d:auth-resolver, group: dependents, match: ['core/auth/auth.resolver.ts'], relation: "packages/amplication-server/src/core/auth/auth.resolver.ts:67 `async signup(@Args() args: SignupArgs): Promise<Auth> {` - signup mutation, calls authService.signup at 71 -> bootstrapUser -> createWorkspace -> WorkspaceService.createWorkspace, which refuses via shouldAllowWorkspaceCreation (getBooleanEntitlement, workspace.service.ts:84) and charges usage (158)"}
+  - {id: d:auth-service, group: dependents, match: ['core/auth/auth.service.ts'], relation: "packages/amplication-server/src/core/auth/auth.service.ts:552 `private async createWorkspace(` - private helper under signup/createUser/createGitHubUser (via bootstrapUser 316), calls workspaceService.createWorkspace at 556 -> the workspace-creation entitlement"}
+  - {id: d:github-strategy, group: dependents, match: ['core/auth/github.strategy.ts'], relation: "packages/amplication-server/src/core/auth/github.strategy.ts:17 `async validate(` - GitHub login strategy, calls authService.createGitHubUser at 34 for a new user -> bootstrapUser -> createWorkspace -> the workspace-creation entitlement"}
+  - {id: d:dbschema-controller, group: dependents, match: ['dbSchemaImport/dbSchemaImport.controller.ts'], relation: "packages/amplication-server/src/core/dbSchemaImport/dbSchemaImport.controller.ts:20 `async onDBSchemaImportRequest(` - Kafka @EventPattern handler (19), calls dbSchemaImportService.createEntitiesFromPrismaSchema at 25 -> EntityService.createEntitiesFromPrismaSchema, gated by getBooleanEntitlement (entity.service.ts:468)"}
+  - {id: d:dbschema-service, group: dependents, match: ['dbSchemaImport/dbSchemaImport.service.ts'], relation: "packages/amplication-server/src/core/dbSchemaImport/dbSchemaImport.service.ts:71 `async createEntitiesFromPrismaSchema(response: DBSchemaImportRequest.Value) {` - calls entityService.createEntitiesFromPrismaSchema at 112, whose import-schema entitlement decides it"}
+  - {id: d:entity-resolver, group: dependents, match: ['core/entity/entity.resolver.ts'], relation: "packages/amplication-server/src/core/entity/entity.resolver.ts:81 `async createOneEntity(` - mutation, calls entityService.createOneEntity at 85 -> checkServiceEntityLicense (entity.service.ts:328, getNumericEntitlement 288) and createDefaultModuleForEntity -> ModuleService.create -> validateCustomActionsEntitlement; updateEntity (129) likewise"}
+  - {id: d:git-resolver, group: dependents, match: ['core/git/git.resolver.ts'], relation: "packages/amplication-server/src/core/git/git.resolver.ts:86 `async createOrganization(` - mutation, calls gitService.createGitOrganization at 91, gated by getBooleanEntitlement (git.provider.service.ts:647)"}
+  - {id: d:project-resolver, group: dependents, match: ['core/project/project.resolver.ts'], relation: "packages/amplication-server/src/core/project/project.resolver.ts:120 `async commit(` - mutation, calls projectService.commit at 125 -> validateSubscriptionPlanLimitationsForWorkspace (project.service.ts:411); createProject (65) and deleteProject (78) likewise"}
+  - {id: d:resource-resolver, group: dependents, match: ['core/resource/resource.resolver.ts'], relation: "packages/amplication-server/src/core/resource/resource.resolver.ts:221 `async redesignProject(` - mutation, calls resourceService.redesignProject at 225 -> validateMovedEntitiesData (resource.service.ts:844, getNumericEntitlement 1205); createComponent (155) and deleteResource (170) likewise"}
+  - {id: d:service-template-service, group: dependents, match: ['resource/serviceTemplate.service.ts'], relation: "packages/amplication-server/src/core/resource/serviceTemplate.service.ts:57 `async createServiceTemplate(` - calls resourceService.createResource at 63 (metered services entitlement, resource.service.ts:225) and createServiceDefaultObjects at 73; createResourceFromTemplate (242) reaches commit at 339"}
+  - {id: d:assistant-resolver, group: dependents, match: ['core/assistant/assistant.resolver.ts'], relation: "packages/amplication-server/src/core/assistant/assistant.resolver.ts:40 `async sendAssistantMessageWithStream(` - mutation, calls service.processMessageWithStream at 47 -> validateAndReportUsage (assistant.service.ts:136), which refuses past the metered request entitlement (147) and charges usage (159)"}
+  - {id: d:assistant-functions, group: dependents, match: ['assistant/assistantFunctions.service.ts'], relation: "packages/amplication-server/src/core/assistant/assistantFunctions.service.ts:300 `async installMultiplePlugins(` - assistant tool function, calls entityService.createDefaultAuthEntity at 352 -> createDefaultUserEntity -> createOneEntity -> the entity-count entitlement"}
+  - {id: d:administrator-resolver, group: dependents, match: ['administrator/administrator.resolver.ts'], relation: "packages/amplication-server/src/core/administrator/administrator.resolver.ts:15 `async bulkUpdateWorkspaceProjectsAndResourcesLicensed(` - cron-guarded mutation (14), calls workspaceService.bulkUpdateWorkspaceProjectsAndResourcesLicensed at 19 -> SubscriptionService.updateProjectLicensed / updateServiceLicensed (getMeteredEntitlement subscription.service.ts:108, 181)"}

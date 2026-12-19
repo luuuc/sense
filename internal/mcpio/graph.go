@@ -773,6 +773,7 @@ func graphVerifyHint(resp GraphResponse, direction model.Direction) string {
 func IsTestPath(path string) bool {
 	if strings.Contains(path, "_test.") ||
 		strings.Contains(path, ".test.") ||
+		strings.Contains(path, ".spec.") ||
 		strings.Contains(path, "/test/") ||
 		strings.Contains(path, "/tests/") ||
 		strings.Contains(path, "/testdata/") ||

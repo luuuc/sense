@@ -27,8 +27,10 @@
 //     a leading `this.` is stripped so `this.helper()` resolves against
 //     the enclosing class's members. Tagged template invocations
 //     (“ tag`literal` “) parse as `call_expression` in tree-sitter and
-//     are emitted as regular calls. `new X()` is a `new_expression`,
-//     not a call_expression; constructors aren't emitted in Tier-Basic.
+//     are emitted as regular calls. `new X()` emits calls -> X. A
+//     receiver with a written type (field, constructor parameter
+//     property, annotated parameter or local, `new X()` initialiser)
+//     binds to `Type.method` instead of the surface text; see receivers.go.
 //     Subscript / dynamic callees (`obj[k]()`, `f()()`) are skipped.
 //   - JSX elements with PascalCase tags emit calls edges to the component
 //     name (`<UserProfile>` → calls UserProfile). Lowercase tags (HTML)
@@ -42,8 +44,10 @@
 //	Function / Const:          Name (no further qualification in Tier-Basic)
 //
 // What Tier-Basic skips:
-//   - class fields (public_field_definition)
+//   - class fields as symbols (their types become composes edges)
 //   - let / var bindings — only `const` counts
+//   - classes declared inside a function body (Nest mixins); their calls are
+//     credited to the enclosing function
 package tsjs
 
 import (
@@ -109,12 +113,19 @@ func extractAll(tree *sitter.Tree, source []byte, filePath string, emit extract.
 		stimulusName: inferStimulusController(filePath),
 		pkgBindings:  map[string]string{},
 	}
+	w.imports = w.collectImports(tree.RootNode())
+	if len(w.imports) > 0 {
+		w.emit = importAnnotator{Emitter: emit, imports: w.imports}
+	}
 	w.collectExports(tree.RootNode())
 	w.collectModuleConstants(tree.RootNode())
 	if err := w.walk(tree.RootNode(), nil); err != nil {
 		return err
 	}
 	if err := w.walkDynamicImports(tree.RootNode()); err != nil {
+		return err
+	}
+	if err := w.emitProviderSwaps(tree.RootNode()); err != nil {
 		return err
 	}
 	return emitHarvest(tree.RootNode(), source, filePath, emit)
@@ -137,6 +148,13 @@ type walker struct {
 	exported       map[string]bool
 	defaultExports map[string]bool
 	isModule       bool
+	// members types `this.<member>` receivers inside the class body being
+	// walked; nil outside a class. class is that class's qualified name, the
+	// type of `this` itself.
+	members receiverTypes
+	class   string
+	// imports is the file's import table (see importpaths.go).
+	imports map[string]importBinding
 }
 
 // walk dispatches one node to its symbol/edge handler by kind. The
@@ -271,6 +289,9 @@ func (w *walker) emitClassWithBody(n *sitter.Node, name string, scope []string) 
 	}
 
 	if err := w.emitHeritageEdges(n, qualified); err != nil {
+		return err
+	}
+	if err := w.emitNestWiring(n, qualified); err != nil {
 		return err
 	}
 
@@ -651,8 +672,17 @@ func (w *walker) handleVariableDeclarator(decl *sitter.Node, scope []string) err
 // walkBodyEdges walks a function/method body for call expressions and
 // JSX component usage, emitting edges for both.
 func (w *walker) walkBodyEdges(body *sitter.Node, sourceQualified string) error {
+	if body == nil {
+		return nil
+	}
+	locals := w.bodyLocals(body)
 	if err := extract.WalkNamedDescendants(body, "call_expression", func(c *sitter.Node) error {
-		return w.emitCall(c, sourceQualified)
+		return w.emitCall(c, sourceQualified, locals)
+	}); err != nil {
+		return err
+	}
+	if err := extract.WalkNamedDescendants(body, "new_expression", func(c *sitter.Node) error {
+		return w.emitNew(c, sourceQualified)
 	}); err != nil {
 		return err
 	}
@@ -709,7 +739,7 @@ func (w *walker) emitJSXComponent(n *sitter.Node, sourceQualified string) error 
 // enclosing class's members via the qualified-name resolver. Other
 // callee shapes (subscript, inner-call `f()()`, tagged templates) are
 // skipped — they're either dynamic or not `call_expression` at all.
-func (w *walker) emitCall(call *sitter.Node, source string) error {
+func (w *walker) emitCall(call *sitter.Node, source string, locals receiverTypes) error {
 	fn := call.ChildByFieldName("function")
 	if fn == nil {
 		return nil
@@ -722,10 +752,15 @@ func (w *walker) emitCall(call *sitter.Node, source string) error {
 	case "member_expression":
 		target = extract.Text(fn, w.source)
 		conf = memberReceiverConfidence(fn, w.source)
+		if typed := w.typedTarget(fn, locals); typed != "" {
+			target, conf = typed, extract.ConfidenceStatic
+		} else if w.unwitnessedCall(fn, conf) {
+			return nil
+		}
 	default:
 		return nil
 	}
-	target = strings.TrimPrefix(target, "this.")
+	target = w.thisTarget(target)
 	if target == "" {
 		return nil
 	}
@@ -737,6 +772,21 @@ func (w *walker) emitCall(call *sitter.Node, source string) error {
 		Line:            &line,
 		Confidence:      conf,
 	})
+}
+
+// thisTarget types a `this.m` callee by the enclosing class (`Class.m`), so it
+// cannot bind to a same-named function elsewhere; an inherited m still resolves
+// through the class's ancestry. Outside a class, or for a deeper untyped chain
+// (`this.repo.m`), the `this.` is only stripped, as before.
+func (w *walker) thisTarget(target string) string {
+	rest, ok := strings.CutPrefix(target, "this.")
+	if !ok {
+		return target
+	}
+	if w.class != "" && !strings.Contains(rest, ".") {
+		return w.class + "." + rest
+	}
+	return rest
 }
 
 // memberReceiverConfidence rates a `receiver.method()` call by how well the
@@ -855,6 +905,14 @@ func (w *walker) walkClassBody(n *sitter.Node, methodScope []string, classQualif
 	if body == nil {
 		return nil
 	}
+	className := classQualified[strings.LastIndex(classQualified, ".")+1:]
+	members, err := w.collectMembers(body, className, classQualified)
+	if err != nil {
+		return err
+	}
+	outerMembers, outerClass := w.members, w.class
+	w.members, w.class = members, classQualified
+	defer func() { w.members, w.class = outerMembers, outerClass }()
 	count := body.NamedChildCount()
 	for i := uint(0); i < count; i++ {
 		child := body.NamedChild(i)

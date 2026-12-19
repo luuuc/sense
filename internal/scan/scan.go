@@ -590,7 +590,8 @@ type harness struct {
 
 	// goLaneActive records (set by buildResolver) that some pending edge
 	// carries an import-path annotation, so the resolve pass builds the Go
-	// module table and embedding adjacency. Always false for non-Go repos.
+	// module table and embedding adjacency. Always false for non-Go repos
+	// (TS/JS import annotations are excluded; they use their own lane).
 	goLaneActive bool
 
 	// pendingParents holds symbols whose ParentQualified missed the
@@ -1363,6 +1364,9 @@ func isCollaboratorTarget(qualified string) bool {
 }
 
 func (h *harness) resolveAndWriteEdges() error {
+	// Before the early return: a barrel edited down to no edges must still
+	// replace its stored forwards (tsbarrels.go).
+	ts := h.syncTSTables()
 	if len(h.pendingEdges) == 0 {
 		if len(h.changedFileIDs) == 0 {
 			return nil
@@ -1376,7 +1380,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	if err != nil {
 		return fmt.Errorf("load symbols for edge resolution: %w", err)
 	}
-	resolver := h.buildResolver(refs)
+	resolver := h.buildResolver(refs, ts)
 
 	qualByID := make(map[int64]string, len(refs))
 	fileByID := make(map[int64]int64, len(refs))
@@ -1586,16 +1590,27 @@ func (d *dropCounts) record(external bool) {
 
 // buildResolver assembles the resolve pass's Index: the name maps from refs,
 // the inherits ancestry, and, only when some pending edge carries an
-// import-path annotation, the go.mod module table (the disk walk is skipped
-// entirely for non-Go repos and pre-annotation extractors).
-func (h *harness) buildResolver(refs []model.SymbolRef) *resolve.Index {
+// import-path annotation, the go.mod module table and/or the TS/JS module table
+// (each disk walk is skipped entirely when no edge of its language needs it).
+func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables) *resolve.Index {
 	resolver := resolve.NewIndex(refs).WithInheritance(h.buildAncestry())
 	h.goLaneActive = false
+	tsLane := false
 	for i := range h.pendingEdges {
-		if h.pendingEdges[i].TargetImportPath != "" {
-			h.goLaneActive = true
-			return resolver.WithGoModules(h.collectGoModules())
+		if h.pendingEdges[i].TargetImportPath == "" {
+			continue
 		}
+		if resolver.IsTSJSFile(h.pendingEdges[i].FileID) {
+			tsLane = true
+		} else {
+			h.goLaneActive = true
+		}
+	}
+	if h.goLaneActive {
+		resolver.WithGoModules(h.collectGoModules())
+	}
+	if tsLane && ts != nil {
+		resolver.WithTSFiles(ts.files).WithTSModules(h.collectTSModules()).WithTSReexports(ts.reexports)
 	}
 	return resolver
 }

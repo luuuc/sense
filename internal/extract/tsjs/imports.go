@@ -180,15 +180,23 @@ func reexportSource(n *sitter.Node, source []byte) string {
 
 // handleReexport processes `export { X } from "./X"` and `export * from "./X"`.
 // Emits an imports edge to the module path and symbols for each named
-// re-export so they're discoverable in the barrel file.
+// re-export so they're discoverable in the barrel file. The edges also carry
+// the forwarded module (see importpaths.go) so the resolver can follow a
+// barrel to the file that defines a name: `export *` as the name "*" on the
+// statement's edge, each named re-export as an imports edge of its own.
 func (w *walker) handleReexport(n *sitter.Node, modulePath string) error {
 	line := extract.Line(n.StartPosition())
-	if err := w.emit.Edge(extract.EmittedEdge{
+	module := w.moduleOf(modulePath)
+	stmt := extract.EmittedEdge{
 		TargetQualified: modulePath,
 		Kind:            model.EdgeImports,
 		Line:            &line,
 		Confidence:      extract.ConfidenceStatic,
-	}); err != nil {
+	}
+	if module != "" && isStarReexport(n) {
+		stmt.TargetImportPath, stmt.TargetInPackage = module, "*"
+	}
+	if err := w.emit.Edge(stmt); err != nil {
 		return err
 	}
 	for i := uint(0); i < n.NamedChildCount(); i++ {
@@ -217,6 +225,9 @@ func (w *walker) handleReexport(n *sitter.Node, modulePath string) error {
 			}); err != nil {
 				return err
 			}
+			if err := w.emitNamedReexport(spec, name, module, line); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -234,4 +245,36 @@ func (w *walker) reexportName(spec *sitter.Node) string {
 		return ""
 	}
 	return extract.Text(last, w.source)
+}
+
+// emitNamedReexport records `export { orig as name } from module` as an imports
+// edge targeting the exported name, annotated with the original name inside
+// the module. A module that climbs out of the repo records nothing.
+func (w *walker) emitNamedReexport(spec *sitter.Node, name, module string, line int) error {
+	if module == "" {
+		return nil
+	}
+	return w.emit.Edge(extract.EmittedEdge{
+		TargetQualified:  name,
+		Kind:             model.EdgeImports,
+		Line:             &line,
+		Confidence:       extract.ConfidenceStatic,
+		TargetImportPath: module,
+		TargetInPackage:  extract.Text(spec.ChildByFieldName("name"), w.source),
+	})
+}
+
+// isStarReexport reports `export * from "./x"`: a `*` with neither a name
+// list nor a namespace (`export * as ns from`).
+func isStarReexport(n *sitter.Node) bool {
+	star := false
+	for i := uint(0); i < n.ChildCount(); i++ {
+		switch n.Child(i).Kind() {
+		case "*":
+			star = true
+		case "export_clause", "namespace_export":
+			return false
+		}
+	}
+	return star
 }

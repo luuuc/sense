@@ -1,0 +1,198 @@
+name: Amplication work session - audit the code-template contract before changing it
+repo: amplication
+contract_symbol: interpolate
+contract_file: packages/data-service-generator/src/utils/ast.ts
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), RE-QUESTION after
+# measured runs. Pinned clone: 7656495d27f0. Previous yamls kept as
+# amplication.yaml.billing-entitlement.bak, .segment-reachability.bak and
+# .segment-event-lines.bak (rubric, gold-audit, memorization likewise).
+#
+# ------------------------------------------------------------------------------------
+# TRAJECTORY - every previous cycle on this repo, and which side of the window it fell on
+# ------------------------------------------------------------------------------------
+#   cycle 1 (attempt 1, minibench) BillingService, "every place that consults it":
+#     baseline 1.0000, sense 0.7857, delta -0.2143 (n=1 each). ABOVE. Plain arm: one grep
+#     for `billingService\|BillingService` (call 6 of 24).
+#   cycle 2 (attempt 2, author) NO-ANCHOR, no measurement. Neither side.
+#   cycle 3 (attempt 3, minibench) SegmentAnalyticsService, every reporting place +
+#     reachability: baseline 1.0000, sense 1.0000, delta +0.0000 (n=1 each). ABOVE. Plain
+#     arm: one `grep -rn "SegmentAnalyticsService"` (call 5 of 15).
+#   cycle 4 (attempt 4, minibench) SegmentAnalyticsService, every sending line keyed by
+#     event: baseline 1.0000, sense 1.0000, delta +0.0000 (n=1 each). ABOVE. Plain arm: one
+#     grep for the method names plus a scripted enclosing-function pass (calls 5, 8-9).
+#     Superseded by this draft; that number is what killed it.
+#   All three measured cycles sit ABOVE the window. Rows the plain arm missed CONSISTENTLY:
+#   none. Every gold row in all three was a file that writes the contract's name (class or
+#   method) on a grep-visible line.
+#   THIS DRAFT corrects from ABOVE (1.00) and intends to move the plain arm to <= 0.50 by
+#   changing what the answer IS, not the wording: gold is the callers two to five hops UP
+#   from the contract, in files that never write its name.
+#
+# WHY THE ANCHOR MOVES (against "keep the anchor", stated so it can be challenged):
+#   The shown blast on SegmentAnalyticsService carries nothing past the name. Two different
+#   probes this cycle, both over MCP:
+#     sense_blast SegmentAnalyticsService -> `indirect_callers []`, completeness partial
+#       (resolved 61, hidden 23)
+#     sense_graph callers ResourceBtmService.trackEvent (its one wrapper) -> only same-file
+#       `this.trackEvent` calls (resourceBtm.service.ts:110, :149) plus five client hooks
+#       that are bare-name false edges (useResources.ts:193 etc.)
+#   Same for any NestJS service: sense_graph callers TeamService.createTeam -> [] and
+#   ProjectService.createProject -> [] ("complete ... do not re-grep"), though
+#   team.resolver.ts:65 calls it. Constructor-parameter-property fields do not resolve
+#   (PRODUCT GAP, parked, not fixed here). So on every injected-service anchor in this repo
+#   the shown set is exactly the files that write the contract's name - the set the plain
+#   arm took 3 of 3 times. Cycle 4's minibench said: "if the shown blast cannot carry such
+#   rows, the authoring phase should say so". It cannot. The code generator package is plain
+#   functions calling plain functions, and there the blast DOES carry hops 2-5.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE - three candidates, this cycle
+# ------------------------------------------------------------------------------------
+#   seam_hunt.py <clone> interpolate --propose
+#     app caller files : 27   SCATTER (dirs): 26
+#     GREP-NOISE       : 'interpolate' in 28 app files   PRECISION=0.96
+#     HOLDERS (no call): 0    VERDICT: SCATTERED + grep-clean
+#   seam_hunt.py <clone> createEnumName --propose
+#     app caller files : 7    SCATTER (dirs): 6   'createEnumName' in 10 app files
+#     PRECISION=0.70   indirect_callers 20 (blast); dark files below 12 once the server
+#     files that call it by name are set aside.
+#   seam_hunt.py <clone> SegmentAnalyticsService --propose
+#     app caller files : 23   SCATTER (dirs): 20   24 app files   PRECISION=0.96
+#     indirect_callers [] (above).
+#   PRECISION here measures the DIRECT caller set only, and this draft golds none of it. The
+#   figure that matters for this draft is not in seam_hunt: 10 of 12 gold files contain no
+#   occurrence of the contract's name at all (from the blast: they are not in its
+#   direct_callers list), so a grep for the name prints none of them.
+#
+#   Shown blast (mcp_probe sense_blast interpolate, no min_confidence): direct_callers 39
+#   (27 app files), indirect_callers 19 (hops 2-5), completeness partial (resolved 50,
+#   hidden 17), risk high. Not gold:
+#     packages/generator-blueprints/src/generate-code.ts:52 generateCodeByResourceData via
+#       createDataService, hops 5 - FALSE EDGE: that file imports its OWN
+#       `./create-data-service` (generator-blueprints/src/create-data-service.ts), which
+#       builds through createBlueprint and never reaches the template chain. Bare-name join.
+#     the five hop-2 routines that sit in files which also call the contract directly
+#       (custom-controller/create-controller.ts, custom-resolver/create-resolver.ts,
+#       custom-service/create-service.ts) - left out on arithmetic: credit is per FILE at
+#       any line, so a plain arm that cites the direct call in that file gets the row free.
+#       Two such rows ARE kept (create-custom-action.ts, custom-module/create-module.ts) to
+#       reach twelve; they put a floor of 2/12 = 0.17 under the plain arm, inside budget.
+#
+# RING (step 0b): ring_sweep.py --top 12 -> all twelve anchors 0 rows. "What holds X" off.
+# STEP 0c: inverse_frequency.py on results/claude-opus-5/minibench -> only the cycle-1
+#   BillingService gold scores (baseline x1, sense x1): 13 rows cited by every run. n=1, a
+#   different contract; it says nothing about these rows.
+# MEMORIZATION: memorization_probe.py interpolate -> "only 0 member(s) declared (< 5) - too
+#   few to score recitation, bar inapplicable". Gold rows are call lines inside generator
+#   orchestration routines, not member names. Output: scenarios/amplication.memorization.json.
+#
+# ------------------------------------------------------------------------------------
+# AXIS - the mechanism carrying the dependents
+# ------------------------------------------------------------------------------------
+# The code generator builds every generated file by loading a template and filling its
+# placeholders through one routine. Only the leaf builders call that routine. Everything
+# above them - the per-entity component sets, the DTO set, the resource and custom-module
+# assemblers, the server and admin assemblers, the top-level data-service build and the
+# code-generation entry - depends on it only through plain function calls stacked two to
+# five levels deep, whose results are merged into module maps. None of those files names
+# the routine.
+#
+# ANSWER FORM: transitive dependents - "what reaches X only through other routines", one
+# call line per upstream routine. answer-forms.md: nothing recorded (UNMEASURED in this
+# stack). The form measured to FAIL here three times was "files that write the contract's
+# name" (cycles 1, 3, 4, baseline 1.00 each); this form excludes exactly those files.
+# Precedent elsewhere: the Go cell that banked +1.00 on dependents that never name the type.
+#
+# THE ANSWER IS NOT A LIST OF THE PLACES A NAME APPEARS: it is the call chain above the
+# leaf builders - for each upstream routine, the line where it hands work down toward a
+# template. No gold line contains the contract's name; finding it by search means chasing
+# each leaf builder's own name, then each of their callers' names, level by level.
+# HONEST CAVEAT: each hop IS a name occurrence of the next routine down. The bet is that
+# chasing 27 leaf names up to five levels under budget costs the plain arm what one blast
+# gives the other. The run decides.
+
+description: >
+  A platform work session on Amplication's code generator. The team is about to change the
+  routine that fills placeholders in code templates, and the ticket has two parts:
+  understand that routine, then find everything in the generator that will produce
+  different output or start failing because of the change, so each can be regression
+  tested.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  file:line - a filename on its own, a directory, or an area word is not an answer.
+
+steps:
+  - name: Map the code-template contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. In the code
+      generator, find the routine that takes a parsed code template and fills its
+      placeholders with generated values, and the routine that loads a template file into
+      the parsed form it works on. Then explain what the filling routine does with each
+      kind of placeholder it understands. For each give the file:line, the routine it
+      lives in, and one phrase on what it contributes. A place named without the routine
+      it lives in does not count, and neither does a routine named without the file:line
+      where it is defined.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The filling routine, the template loader and the placeholder kinds, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the code-template contract
+    prompt: >
+      Task: this is the core of the ticket. The filling routine is changing so that a
+      template with an unfilled placeholder fails instead of passing through, and every
+      routine whose output depends on it needs a regression test. The builders that call
+      the filling routine themselves are already on the list and are NOT the answer. What
+      is missing is everything above them: the routines that never fill a template
+      themselves but produce generated output by calling builders that do - sometimes
+      directly, sometimes through two, three or more levels of other routines whose
+      results are collected and merged before they are returned. Widen out across the
+      whole generator and find every such routine, up to the entry point that starts a
+      generation. For each one give the file:line of the call where it hands work down
+      toward a template, name the routine that line sits in, and name the routine it
+      calls. A routine named without that call line does not count, and an upstream
+      routine you miss is generated output nobody tests.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every upstream routine, each pinned at its hand-down call line, with the routine it calls
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: both arms reach these, they do not discriminate ----
+  - {id: contract-class, group: contract, match: ['data-service-generator/src/utils/ast.ts'], relation: "packages/data-service-generator/src/utils/ast.ts:133 `export function interpolate(` - visits the parsed template: identifiers in the mapping are replaced (140-142), template literals of mapped string identifiers fold to string literals (182), JSX is evaluated (198, evaluateJSX at 209)"}
+  - {id: c:template-loader, group: contract, match: ['code-gen-utils/src/lib/files.ts'], relation: "libs/util/code-gen-utils/src/lib/files.ts:30 `export const readFile = async (path: string): Promise<namedTypes.File> => {` - loads a template file into the parsed form every leaf builder hands to the filling routine"}
+
+  # ---- the discriminator: 12 upstream routines, one file each, 2-5 hops above the contract ----
+  - {id: d:create-admin, group: dependents, match: ['data-service-generator/src/admin/create-admin.ts'], relation: "packages/data-service-generator/src/admin/create-admin.ts:84 `const entityToTitleComponent = await createEntityTitleComponents(` in createAdminModulesInternal - admin assembler, hop 3 (also 95 createEntitiesComponents)"}
+  - {id: d:entities-components, group: dependents, match: ['admin/entity/create-entities-components.ts'], relation: "packages/data-service-generator/src/admin/entity/create-entities-components.ts:17 `const components = await createEntityComponents(` in createEntitiesComponents - per-entity loop, hop 3"}
+  - {id: d:entity-components, group: dependents, match: ['admin/entity/create-entity-components.ts'], relation: "packages/data-service-generator/src/admin/entity/create-entity-components.ts:23 `createEntityCreateComponent(` in createEntityComponents - fans out to the list/create/edit/show builders (18, 23, 28, 33), hop 2"}
+  - {id: d:entity-title-components, group: dependents, match: ['admin/entity/create-entity-title-components.ts'], relation: "packages/data-service-generator/src/admin/entity/create-entity-title-components.ts:13 `const titleComponent = await createEntityTitleComponent(` in createEntityTitleComponents - per-entity loop, hop 2"}
+  - {id: d:create-data-service, group: dependents, match: ['data-service-generator/src/create-data-service.ts'], relation: "packages/data-service-generator/src/create-data-service.ts:60 `context.DTOs = await createDTOs(context.entities);` in createDataService - top-level build, hop 4 (server and admin at 75/80 go through the plugin wrapper)"}
+  - {id: d:generate-code, group: dependents, match: ['data-service-generator/src/generate-code.ts'], relation: "packages/data-service-generator/src/generate-code.ts:53 `const modules = await createDataService(` in generateCodeByResourceData - generation entry, hop 5"}
+  - {id: d:create-server, group: dependents, match: ['data-service-generator/src/server/create-server.ts'], relation: "packages/data-service-generator/src/server/create-server.ts:73 `const customModulesModules = await createCustomModulesModules(dtoNameToPath);` in createServerInternal - server assembler, hop 5 (also 67 createResourcesModules)"}
+  - {id: d:create-custom-module, group: dependents, match: ['server/custom-module/create-custom-module.ts'], relation: "packages/data-service-generator/src/server/custom-module/create-custom-module.ts:57 `(await createCustomModuleControllerModules(` in createSingleCustomModuleModules - merges controller/service/resolver/module output (47, 57, 83, 91), hop 3; its caller createCustomModulesModules at 26, hop 4"}
+  - {id: d:create-dtos, group: dependents, match: ['server/resource/create-dtos.ts'], relation: "packages/data-service-generator/src/server/resource/create-dtos.ts:165 `const countArgs = await createCountArgs(entity, createEntityFiles.whereInput);` in createEntityDTOs - hop 2; createDTOs calls it at 86, hop 3"}
+  - {id: d:create-resource, group: dependents, match: ['server/resource/create-resource.ts'], relation: "packages/data-service-generator/src/server/resource/create-resource.ts:49 `const serviceModules = await createServiceModules(` in createResourceModules - merges service/controller/resolver output (49, 63, 91), hop 3; createResourcesModules calls it at 25, hop 4"}
+  - {id: d:custom-action, group: dependents, match: ['resource/service/create-custom-action.ts'], relation: "packages/data-service-generator/src/server/resource/service/create-custom-action.ts:24 `const actionFile = await createActionFile(action);` in createCustomActionMethods - hop 2; the leaf createActionFile in the same file fills the template"}
+  - {id: d:custom-module-module, group: dependents, match: ['custom-module/custom-module/create-module.ts'], relation: "packages/data-service-generator/src/server/custom-module/custom-module/create-module.ts:49 `await createModule({` in createCustomModule - hop 2; the leaf createModule in the same file fills the template at 91"}

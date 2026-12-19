@@ -654,6 +654,8 @@ func TestIsTestPath(t *testing.T) {
 	}{
 		{"internal/foo/foo_test.go", true},
 		{"src/app.test.ts", true},
+		{"src/orders/orders.service.spec.ts", true},
+		{"src/inspec.ts", false},
 		{"test/helpers.rb", true},
 		{"tests/unit/auth.py", true},
 		{"spec/models/user_spec.rb", true},

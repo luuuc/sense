@@ -1,0 +1,90 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis: the analytics contract reaches its emitters as an injected collaborator, held
+# under more than one field name, and offers two reporting routes - one that reads the user
+# off the current request and silently drops the event when there is none, and one that is
+# told the user. The judge rewards per-place classification of the route and of whether a
+# request-bound place can run without a request - not a list of the places the
+# collaborator's name appears.
+#
+# Step names MUST match scenarios/amplication.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to safely replace the product-analytics
+  provider the Amplication server reports to. Score for that agent, not a human reader. A
+  perfect answer leaves the agent knowing two things. First, the piece itself: where it is
+  declared and registered, how it decides at start-up whether it is switched on, and for
+  each way it offers of reporting an event, where it gets the user's identity and what
+  happens to the event when that identity is missing or the provider fails. Second, every
+  place in the server that reports through it - including places that hold it under a
+  different field name - each pinned to the exact file:line of a reporting line,
+  attributed to its routine, naming the event, naming the reporting route, and, for the
+  request-bound route, saying whether the routine can run with no user request behind it.
+  A weak answer lists the places that merely keep the piece (constructor parameters,
+  imports), misses the differently named holders, classifies reachability from routine
+  names without following callers, or collapses the set into "the services".
+
+steps:
+  - name: Map the product-analytics contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer trace the piece end to end - where it is declared, how it is
+          registered for the rest of the server, how it decides at start-up whether it is
+          switched on, and for each reporting route where it gets the user's identity and
+          what happens when that identity is missing or the provider call fails? Is each
+          part attributed to the member or routine that performs it? Would the agent be
+          able to start the audit that follows with small, targeted lookups?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than filenames or area words ("the
+          analytics module")? Is each cited line the one that performs what it is claimed
+          to perform - the switch, the registration, the identity read, the swallowed
+          failure - rather than an import or a class header?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain WHY the piece is shaped this way - why there are two
+          reporting routes, why failures are swallowed, who the switch serves - rather than
+          only naming the parts it found?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it inferred from names rather than confirmed by
+          reading, instead of presenting an orientation sweep as complete?
+
+  - name: Audit every dependent of the product-analytics contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the places that REPORT through the piece, across the whole
+          server rather than one area, including those that hold it under a different field
+          name? Does it leave out places that merely keep it? For each place, does it name
+          the event and the reporting route, and for request-bound places, does it say
+          whether the routine can be reached without a user request - and does that match
+          who actually calls it?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every place pinned to an exact file:line AND the routine it sits in? Is the
+          cited line a reporting line rather than a constructor parameter, an import or a
+          class header?
+      justification:
+        weight: 0.20
+        question: |
+          For each reachability call, does the answer point to the caller or entry point
+          that establishes it (a resolver, a message handler, a webhook controller), rather
+          than asserting it from the routine's name? Does it say what a provider swap would
+          lose at that place?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say how it searched and what it might have missed - for example
+          differently named holders or callers it did not follow - instead of presenting
+          the list as complete?

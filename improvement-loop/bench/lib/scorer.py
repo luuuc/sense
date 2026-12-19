@@ -54,7 +54,7 @@ def parse_transcript(path):
             if obj.get("session_id"):
                 session_id = obj["session_id"]
 
-            event = obj.get("event", obj)
+            event = obj["event"] if isinstance(obj.get("event"), dict) else obj  # CLI system lines carry "event": "ui.render"
             event_type = event.get("type", "")
 
             if event_type == "assistant":
@@ -134,7 +134,7 @@ def read_transcript_texts(path):
             except json.JSONDecodeError:
                 continue
 
-            event = obj.get("event", obj)
+            event = obj["event"] if isinstance(obj.get("event"), dict) else obj  # CLI system lines carry "event": "ui.render"
             event_type = event.get("type", "")
 
             if event_type == "assistant":
@@ -593,7 +593,7 @@ def sum_partial_usage(transcript_path):
                 obj = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            event = obj.get("event", obj)
+            event = obj["event"] if isinstance(obj.get("event"), dict) else obj  # CLI system lines carry "event": "ui.render"
             msg = event.get("message") or {}
             mu = msg.get("usage") or {}
             for k in usage:

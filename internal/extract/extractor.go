@@ -197,6 +197,14 @@ const (
 	// `->middleware('auth')` site emits a calls edge to the prefixed name.
 	// Plumbing, filtered like route:*.
 	PrefixLaravelMiddleware = "laravel-middleware:"
+	// PrefixNestProvider qualifies a synthetic NestJS provider token (e.g.
+	// "nest-provider:APP_INTERCEPTOR"). A literal `{ provide: T, useClass: C }`
+	// emits the symbol plus a calls edge to C; an `@Inject(T)` parameter emits
+	// a calls edge from its class to the prefixed name, so Consumer ->
+	// nest-provider:T -> C is a connected chain. Angular's DI writes the same
+	// `{ provide, useClass }` literal and gets the same edges. Plumbing,
+	// filtered like laravel-binding:*.
+	PrefixNestProvider = "nest-provider:"
 )
 
 // syntheticPrefixes is the canonical set of reserved qualified-name prefixes for
@@ -226,6 +234,7 @@ var syntheticPrefixes = []string{
 	PrefixLaravelBinding,
 	PrefixLaravelListen,
 	PrefixLaravelMiddleware,
+	PrefixNestProvider,
 }
 
 // IsSyntheticQualified reports whether a fully-qualified name belongs to a

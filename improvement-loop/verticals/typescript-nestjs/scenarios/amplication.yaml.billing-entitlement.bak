@@ -1,0 +1,168 @@
+name: Amplication work session - audit the billing-entitlement contract before a rework
+repo: amplication
+contract_symbol: BillingService
+contract_file: packages/amplication-server/src/core/billing/billing.service.ts
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), cycle 1, first
+# draft on this repo. No cycles.jsonl and no minibench on disk, so there is no trajectory to
+# carry. Pinned clone: 7656495d27f0 (commit date 2026-04-02).
+#
+# ------------------------------------------------------------------------------------
+# PREVIOUS AUTHOR ATTEMPT (same repo, no scenario written)
+# ------------------------------------------------------------------------------------
+# The first author run on this repo returned BLOCKED: mcp_probe.py closed stdin before the
+# server answered ("context canceled"), and seam_hunt.py had no TypeScript row. Both are
+# fixed in the working tree this session ran against (mcp_probe holds stdin until every id
+# answers; seam_hunt has a `typescript` LANGS row). Every number below was measured AFTER
+# those fixes, over MCP.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE - BillingService, and the candidates profiled against it
+# ------------------------------------------------------------------------------------
+#   seam_hunt.py <clone> BillingService --propose
+#     app caller files : 15   SCATTER (dirs): 14
+#     GREP-NOISE       : 'BillingService' in 17 app files   PRECISION=0.88
+#     HOLDERS (no call): 0    VERDICT: SCATTERED + grep-clean
+#   Other candidates, same tool, MCP defaults:
+#     ResourceService (--file core/resource/resource.service.ts)  PRECISION=0.29, 6 caller files
+#     BlockService                                                PRECISION=0.35, 8 caller files
+#     SegmentAnalyticsService                                     PRECISION=0.96, 23 caller files
+#     EntityService   (--file core/entity/entity.service.ts)      PRECISION=1.58, 19 caller files
+#     ProjectService                                              PRECISION=3.75, 45 caller files
+#   Why the ranking was not followed to the bottom:
+#     - ResourceService and BlockService rank best but their SHOWN blast cannot carry twelve
+#       files (6 and 8; BlockService's set also includes EntityResolver.lockEntity, a
+#       bare-name `acquireLock` edge on entityService, not on BlockService).
+#     - EntityService and ProjectService sit ABOVE 1.00, which the plan says means false
+#       caller edges. Checked by hand: `grep -n "entityService\|EntityService"` returns
+#       nothing in git.provider, workspace, auth, subscription, user, userAction,
+#       permissions, block and outdatedVersionAlert services, all of which the EntityService
+#       blast lists; ProjectService's list is `findOne` bare-name matches in
+#       plugin-api / gpt-gateway / data-service-generator-catalog bases.
+#     - BillingService is the lowest-precision candidate whose shown set carries >= 12 true
+#       dependent files. 0.88 is near the 0.78 control-tie calibration point; recorded,
+#       not used to kill (`PRECISION RANKS, IT NEVER KILLS`).
+#   Shown blast (mcp_probe.py, sense_blast BillingService, no min_confidence): 40 direct
+#   callers in 15 files, completeness partial (resolved 40, hidden 14). One shown file is a
+#   false edge and is NOT gold: packages/amplication-client/src/Workspaces/hooks/
+#   useAvailableCodeGenerators.ts names `BillingFeature` only, never the service.
+#
+# RING (step 0b): ring_sweep.py --top 12 -> 0 anchors above bar, every one of the twelve
+#   at 0 rows. The "what holds X" kind is off the menu on these anchors.
+# STEP 0c: inverse_frequency.py -> "no scored runs for amplication" - nothing to rank yet.
+#
+# ------------------------------------------------------------------------------------
+# AXIS - the mechanism carrying the dependents
+# ------------------------------------------------------------------------------------
+# The entitlement contract is injected into each consumer, and in three of them it is
+# handed on as an ARGUMENT to a free helper (block.util validateCustomActionsEntitlement)
+# that does the asking for them. Each consumer then decides on its own what an EMPTY answer
+# means: the three getters return undefined whenever billing is switched off or the
+# provider throws (billing.service.ts:178-229), and the consumers variously skip the gate
+# behind the switch, treat empty as allowed, treat empty as denied, or dereference it.
+#
+# ANSWER FORM: "find every place that depends on X" (occurrence list) with a per-place
+# classification attached. Line in verticals/typescript-nestjs/answer-forms.md: NONE -
+# the page is empty, so the form is UNMEASURED in this vertical.
+#
+# THE ANSWER IS NOT ONLY A LIST OF THE PLACES A NAME APPEARS: it is, per consuming place,
+# the gate line, the feature it is keyed to, and what that place does when the answer comes
+# back empty (fail open / fail closed / crash) - which is only readable from the lines
+# AFTER the call. HONEST CAVEAT: the scorer credits a row on `path:line` with any line, so
+# the SCORED part of this answer is still an occurrence list, and every gold file contains
+# the lowercase field name `billingService`. What would make this the banked sort rather
+# than the five cold failures is untested; this is a cold step-2 ask. The run decides.
+#
+# MEMORIZATION: memorization_probe.py BillingService -> closed-book member recall 0.688
+#   (11 of 16 members named: getBooleanEntitlement, getMeteredEntitlement, reportUsage,
+#   ...). Those names are also the public Stigg SDK surface the service wraps, so recall
+#   may be inferred from the SDK rather than recited from this repo; not separated here.
+#   It bears on step 1 (non-scoring anchors). No dependents row is a member name: every
+#   row is a file:line position at the pin, which the probe's own header records nobody
+#   memorizes. Output: scenarios/amplication.memorization.json.
+
+description: >
+  A platform work session on the Amplication server. The team is about to rework how the
+  server decides what a workspace is entitled to - plan limits, metered usage and paid
+  features - and the ticket has two parts: understand the piece itself, then find every
+  place that would behave differently when it changes.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  file:line - a filename on its own, a directory, or an area word is not an answer.
+
+steps:
+  - name: Map the billing-entitlement contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. Find the
+      server-side piece that answers "is this workspace allowed to do this, and how much of
+      it has it used", how it is registered with the application, and how it decides at
+      start-up whether it is switched on at all. Then follow what each way of asking it
+      returns when it is switched off, and when the outside provider it talks to fails. For
+      each of those give the file:line, the member or routine it lives in, and one phrase
+      on what it contributes. A place named without the routine it lives in does not
+      count, and neither does a routine named without the file:line where it is defined.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The contract, its registration and its on/off switch, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the billing-entitlement contract
+    prompt: >
+      Task: this is the core of the ticket. Widen back out from the piece you just mapped
+      and find every place in the server that consults it to decide what the application
+      does. It reaches them as a collaborator handed in when they are built, and in some
+      places it is passed along again as an argument to a plain helper that does the
+      asking on their behalf - so the place that decides is not always the place that asks.
+      Where it is merely kept and never consulted is not the answer. For each place give
+      the file:line of the line that consults it, name the routine that line sits in, name
+      what is being asked about, and say what that place does when the answer comes back
+      empty: lets the action through, refuses it, or fails outright. Reading the name of
+      the routine is not enough to tell which; you have to read what follows the call. A
+      file:line with nothing named around it does not count, and a missed one is a paid
+      limit that silently stops applying - or a self-hosted install that starts failing.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every consulting place, pinned to the consulting line, with its empty-answer behaviour
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: both arms reach these, they do not discriminate ----
+  - {id: contract-class, group: contract, match: ['core/billing/billing.service.ts'], relation: "packages/amplication-server/src/core/billing/billing.service.ts:212 `async getBooleanEntitlement(` - the contract; it and its metered/numeric siblings (178, 195) return undefined unless `this.isBillingEnabled`, and swallow provider errors"}
+  - {id: c:module-registration, group: contract, match: ['core/billing/billing.module.ts'], relation: "packages/amplication-server/src/core/billing/billing.module.ts:7 `providers: [BillingService],` - the Nest registration every consumer is injected from"}
+  - {id: c:feature-enum, group: contract, match: ['billing-types/src/lib/billing-feature.types.ts'], relation: "libs/util/billing-types/src/lib/billing-feature.types.ts:1 `export enum BillingFeature {` - the feature keys every consulting line asks about"}
+
+  # ---- the discriminator: 14 consulting places, one file each, 13 areas ----
+  - {id: d:resource-service, group: dependents, match: ['core/resource/resource.service.ts'], relation: "packages/amplication-server/src/core/resource/resource.service.ts:225 `await this.billingService.getMeteredEntitlement(` in createResource, BillingFeature.Services - behind isBillingEnabled; an empty answer lets the service through (`serviceEntitlement &&` at 238)"}
+  - {id: d:resource-btm, group: dependents, match: ['core/resource/resourceBtm.service.ts'], relation: "packages/amplication-server/src/core/resource/resourceBtm.service.ts:83 `await this.billingService.getBooleanEntitlement(` in checkAccessToBreakTheMonolithWithGpt, RedesignArchitecture - `.hasAccess` read directly, so an empty answer from a failing provider throws a TypeError"}
+  - {id: d:project-service, group: dependents, match: ['core/project/project.service.ts'], relation: "packages/amplication-server/src/core/project/project.service.ts:80 `await this.billingService.getMeteredEntitlement(` in createProject, BillingFeature.Projects - behind isBillingEnabled; empty answer lets the project through (`projectEntitlement &&`)"}
+  - {id: d:subscription-service, group: dependents, match: ['core/subscription/subscription.service.ts'], relation: "packages/amplication-server/src/core/subscription/subscription.service.ts:108 `const featureProjects = await this.billingService.getMeteredEntitlement(` in updateProjectLicensed, Projects - returns early when switched off, but an empty answer then crashes on `featureProjects.usageLimit` (115)"}
+  - {id: d:workspace-service, group: dependents, match: ['core/workspace/workspace.service.ts'], relation: "packages/amplication-server/src/core/workspace/workspace.service.ts:222 `const workspaceMembers = await this.billingService.getMeteredEntitlement(` in canInvite, TeamMembers - switched off returns false, so inviteUser refuses every invite (fails closed)"}
+  - {id: d:module-service, group: dependents, match: ['core/module/module.service.ts'], relation: "packages/amplication-server/src/core/module/module.service.ts:111 `this.billingService,` passed into validateCustomActionsEntitlement in create - only when forceEntitlementValidation is set"}
+  - {id: d:module-action-service, group: dependents, match: ['core/moduleAction/moduleAction.service.ts'], relation: "packages/amplication-server/src/core/moduleAction/moduleAction.service.ts:121 `this.billingService,` passed into validateCustomActionsEntitlement in create - unconditional, so an empty answer reaches the helper's `.hasAccess` and throws"}
+  - {id: d:module-dto-service, group: dependents, match: ['core/moduleDto/moduleDto.service.ts'], relation: "packages/amplication-server/src/core/moduleDto/moduleDto.service.ts:198 `this.billingService,` passed into validateCustomActionsEntitlement in create - same helper, CustomActions entitlement decided on the DTO's behalf"}
+  - {id: d:block-util, group: dependents, match: ['core/block/block.util.ts'], relation: "packages/amplication-server/src/core/block/block.util.ts:54 `customActionEntitlement = await billingService.getBooleanEntitlement(` in validateCustomActionsEntitlement - receives the contract as a parameter; no isBillingEnabled check, so empty answer throws at `.hasAccess` (63)"}
+  - {id: d:entity-service, group: dependents, match: ['core/entity/entity.service.ts'], relation: "packages/amplication-server/src/core/entity/entity.service.ts:288 `this.billingService.getNumericEntitlement(` in checkServiceEntityLicense, EntitiesPerService - returns early when switched off; enabled-but-empty crashes on `.hasAccess` (302)"}
+  - {id: d:assistant-service, group: dependents, match: ['core/assistant/assistant.service.ts'], relation: "packages/amplication-server/src/core/assistant/assistant.service.ts:147 `const usage = await this.billingService.getMeteredEntitlement(` in validateAndReportUsage, JovuRequests - empty answer lets the request through, then usage is reported"}
+  - {id: d:git-provider-service, group: dependents, match: ['core/git/git.provider.service.ts'], relation: "packages/amplication-server/src/core/git/git.provider.service.ts:647 `? await this.billingService.getBooleanEntitlement(` in createGitOrganization, AwsCodeCommit - switched off yields false and the connection is refused (fails closed)"}
+  - {id: d:private-plugin-service, group: dependents, match: ['core/privatePlugin/privatePlugin.service.ts'], relation: "packages/amplication-server/src/core/privatePlugin/privatePlugin.service.ts:230 `const entitlement = await this.billingService.getBooleanEntitlement(` in validateLicense, PrivatePlugins - no switch check; `entitlement &&` lets an empty answer through (fails open)"}
+  - {id: d:user-service, group: dependents, match: ['core/user/user.service.ts'], relation: "packages/amplication-server/src/core/user/user.service.ts:178 `await this.billingService.getBooleanEntitlement(` in setNotificationRegistry, Notification - `?.hasAccess` turns an empty answer into notifications off"}
