@@ -197,7 +197,7 @@ Sense uses tree-sitter for parsing. It ships with extractors for 13 languages ac
 | Language | Framework support |
 |---|---|
 | **Ruby** | Rails (associations, callbacks, routes), Stimulus, Turbo |
-| **TypeScript / JavaScript** | React (JSX component calls) |
+| **TypeScript / JavaScript** | React (JSX component calls), NestJS (guards, interceptors, `useClass`/`@Inject` provider swaps); typed receivers, constructor injection, tsconfig paths, workspaces and barrels |
 | **Go** | - |
 | **ERB** | Stimulus, Turbo (cross-language edges to JS controllers) |
 

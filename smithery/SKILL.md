@@ -77,7 +77,7 @@ Sense doesn't make the model smarter. It gives the model structural understandin
 
 ## Language Support
 
-**Full tier (framework inference):** Ruby + Rails (associations, callbacks, routes, Stimulus, Turbo), TypeScript/JavaScript + React (JSX), Python + Django (models, URLs) + FastAPI (routes, Depends), Go, Rust, ERB.
+**Full tier (framework inference):** Ruby + Rails (associations, callbacks, routes, Stimulus, Turbo), TypeScript/JavaScript + React (JSX) + NestJS (guards, interceptors, provider swaps), Python + Django (models, URLs) + FastAPI (routes, Depends), Go, Rust, ERB.
 
 **Standard tier (symbols + calls + inheritance + imports + blast + search):** Java, Kotlin, C#, C++, C, PHP, Scala.
 
