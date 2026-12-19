@@ -1,6 +1,32 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.17.0] - 2026-12-19
+
+### Bug Fixes
+
+- treat .spec. files as tests and keep app calls out of them
+- type this.m() calls by the enclosing class
+- stop linking JS built-ins to same-named repo symbols
+- stop bare TS/JS calls binding class methods
+
+### Enhancements
+
+- describe TS constructor injection, gate Rails callbacks
+
+### Features
+
+- bind calls through typed receivers, imports and barrels
+- link NestJS guards, interceptors and provider swaps
+
+### Maintenance
+
+- note Angular in nest-provider doc, tidy dead test
+
+### Refactoring
+
+- share the config-file walk behind go.mod collection
+- skip the barrel table write when nothing changed
 ## [1.16.14] - 2026-12-17
 
 ### Bug Fixes
