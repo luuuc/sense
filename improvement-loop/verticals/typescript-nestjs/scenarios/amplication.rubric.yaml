@@ -3,82 +3,218 @@
 # Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
 # / justification 0.20 / uncertainty 0.15.
 #
-# The axis: the code generator fills every template through one routine, called only by the
-# leaf builders. Everything above them depends on it through plain function calls stacked
-# two to five levels deep. The judge rewards the call graph above the leaves, each upstream
-# routine located where it is defined with its chain down to a leaf - not a list of the
-# leaf builders that name the routine.
+# The axis: only some routines of a handful of server services ask the plan-entitlement
+# piece. Everything else it decides reaches it by calling one of those routines - a private
+# helper in the same service, a routine in a service that never holds it, and on up to where
+# work enters. The judge rewards every such operation, the in-between routines as much as
+# the entry points, each located where it is defined with its chain down to the check -
+# not a list of the routines that ask the piece.
+#
+# Seven steps (03-expand). Steps 2 and 4 are carried verbatim from the probe rubric.
 #
 # Step names MUST match scenarios/amplication.yaml exactly (the judge pairs by name).
 
 audience: |
-  An AI coding agent that will use this answer to add regression tests before the
-  template-filling routine in Amplication's code generator starts failing on unfilled
-  placeholders. Score for that agent, not a human reader. A perfect answer leaves the agent
-  knowing two things. First, the routine itself: where it is defined, how a template is
-  loaded into the form it works on, and what it does with each kind of placeholder. Second,
-  every routine ABOVE the leaf builders - the ones that never fill a template themselves but
-  produce generated output through builders that do, up to the generation entry point -
-  each located at the exact file:line where it is defined, with the chain of routines it
-  goes through to reach a template-filling builder. A weak answer lists the leaf builders that call the
-  routine directly (the part the ticket says is already known), stops one level up, names
-  routines without their file:line, or collapses the set into "the server generator".
+  An AI coding agent that will use this answer to add regression tests before the provider
+  behind Amplication's plan entitlements is replaced. Score for that agent, not a human
+  reader. A perfect answer leaves the agent knowing two things. First, the piece itself:
+  where it is defined, which checks it offers (feature allowed, how many, how much used),
+  how usage is charged, and where it is registered for injection. Second, every operation
+  whose outcome it decides without asking it on a line of its own - the routines in
+  between (in the same service or another) as well as where the work enters the server -
+  each located at the exact file:line where it is defined, with the chain of calls it goes
+  through to reach the check. A weak answer lists the routines that ask the piece (the
+  part the ticket says is already known), names only the entry points and skips the
+  routines a chain passes through, names operations without their file:line, or collapses
+  the set into "the resolvers".
 
 steps:
-  - name: Map the code-template contract
+  - name: Orient in the codebase
     criteria:
       map_quality:
         weight: 0.40
         question: |
-          Does the answer locate the filling routine and the template loader, and explain
-          what the filling routine does with each kind of placeholder it understands? Is
-          each part attributed to the routine that performs it? Would the agent be able to
-          start the audit that follows with small, targeted lookups?
+          Does the answer give a real map of this project - what it is, how it splits into
+          deployable parts, where in the server the side that decides what a plan allows sits,
+          and how the server's pieces are handed to one another - rather than a generic
+          description of a web service? Could the next step act from this map with small,
+          targeted lookups instead of exploring again?
       specificity:
         weight: 0.25
         question: |
-          Are the references exact file:line rather than filenames or area words ("the AST
-          utils")? Is each cited line the one that performs what it is claimed to perform,
-          rather than an import or a comment?
+          Are the orientation claims tied to exact file:line references rather than directory
+          names or area words? Is each cited line one that shows what it is claimed to show - a
+          declaration, a registration, an entry point - rather than an import or a config file?
       justification:
         weight: 0.20
         question: |
-          Does the answer explain WHY the routine is shaped this way - why placeholders are
-          plain identifiers, why some are folded into string literals - rather than only
-          naming the parts it found?
+          Does the answer explain WHY the code is organised this way - what the split between
+          the parts buys, why the plan side is a separate piece the rest consults - rather than
+          only listing what it found?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag which parts of the map it inferred from names or folder layout
+          rather than confirmed by reading, instead of presenting a first sweep as settled?
+
+  - name: Map the plan-entitlement contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the entitlement piece, its separate checks (feature
+          allowed, numeric limit, metered usage), how usage is recorded, and where it is
+          registered for injection? Is each part attributed to the routine or declaration
+          that performs it? Would the agent be able to start the audit that follows with
+          small, targeted lookups?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than filenames or area words ("the
+          billing module")? Is each cited line the one that performs what it is claimed to
+          perform, rather than an import or a comment?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain WHY the piece is shaped this way - why checks return an
+          access result rather than throwing, why several checks short-circuit when billing
+          is disabled - rather than only naming the parts it found?
       uncertainty:
         weight: 0.15
         question: |
           Does the answer flag what it inferred from names rather than confirmed by
           reading, instead of presenting an orientation sweep as complete?
 
-  - name: Audit every dependent of the code-template contract
+  - name: Trace the usage write path
     criteria:
       map_quality:
         weight: 0.40
         question: |
-          Does the answer find the routines above the leaf builders across the whole
-          generator - admin output, DTOs, resource and custom-module assembly, the server
-          and admin assemblers, the top-level build and the generation entry - rather than
-          one area or one level? Does it leave out the leaf builders the ticket already
-          has, and routines that do not actually lead to a template?
+          Does the answer trace both directions - where usage is recorded against the plan when
+          something counted is created, where a new workspace is first made known to the
+          provider, and where a change in what the plan allows is written back onto what already
+          exists? Is each stage marked inline (inside the creating request) or out of band
+          (driven by something that arrives on its own), and does it say what a failed or skipped
+          recording does to the books?
       specificity:
         weight: 0.25
         question: |
-          Is every upstream routine located at the exact file:line where it is defined, with
-          the chain of routines it goes through to a template-filling builder? Is each cited
-          line the routine's own definition rather than an import, a comment or a
-          neighbouring routine?
+          Is each stage located at exact file:line with the routine it lives in? Is the cited
+          line the one that records, provisions or writes back, rather than a class header or an
+          import?
       justification:
         weight: 0.20
         question: |
-          Does the answer say how each routine's output reaches a template - which chain of
-          calls connects it to a leaf builder - and what a regression test at that level
-          would cover?
+          Does the answer explain why each stage runs where it does, and what the swap must keep
+          - for example that recording failures are logged rather than thrown, and that the
+          write-back recomputes what is within the limit from scratch?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say which stages it confirmed by reading and which it inferred, and
+          whether there may be other recording or write-back points it did not reach?
+
+  - name: Audit every dependent of the plan-entitlement contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find, across the whole server, every operation the plan decides
+          without asking it itself - the intermediate routines a chain passes through
+          (including private helpers in a service that holds the piece, and routines in
+          services that never hold it) as well as API operations, handlers and flows started
+          from outside - rather than one area, one call up, or only the entry points? Does
+          it leave out the routines that ask the piece directly, and operations that do not
+          actually reach a check?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every operation located at the exact file:line where it is defined, with the
+          chain of calls it goes through to the check? Is each cited line the operation's
+          own definition rather than an import, a decorator-only line or a neighbouring
+          method?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say how each operation's outcome is decided by the plan - which
+          chain of calls connects it to which check - and what a regression test at that
+          operation would cover?
       uncertainty:
         weight: 0.15
         question: |
           Does the answer say how it searched and what it might have missed - levels it did
-          not climb, calls made through a wrapper or a value rather than by name, routines
-          that share a name with one in another package - instead of presenting the chain
-          as complete?
+          not climb, calls through private helpers or a second service, methods whose
+          common names it could not tell apart - instead of presenting the set as complete?
+
+  - name: Trace the guards on the plan answer
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the guards that decide what to do with an unusable answer - where
+          a deployment with billing switched off is told apart, where an empty answer is treated
+          as a refusal and where as permission, and where something already created but no longer
+          within the plan is stopped? Does it point out where two guards read the same answer
+          differently?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every guard located at exact file:line with its enclosing routine, and is the cited
+          line the condition itself rather than the routine header or the thrown error's message?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say what each guard protects the caller from, and what a provider
+          swap that changed the empty or failed answer would do to it?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag guards it may have missed and readings of the answer it inferred
+          rather than confirmed?
+
+  - name: Assess the blast radius of the provider swap
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer rank the dependents found across the session by risk, and separate the
+          ones that would fail loudly on the first request from the ones that would quietly allow
+          or refuse the wrong thing? Does it cover the operations that reach the check through
+          routines in between, not only the routines that ask the piece directly?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each ranked risk tied to exact file:line and the routine that carries it, rather than
+          to a file or an area?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say what drives each ranking - which check, which chain, what a wrong
+          answer would do - rather than asserting an order?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say where its ranking is uncertain and which dependents it did not
+          re-verify?
+
+  - name: Produce the change + verification map
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer give an actionable map - the parts of the piece itself to edit, every
+          dependent to review grouped by area, and the tests to update or add - that a teammate
+          could land the swap from without re-exploring?
+      specificity:
+        weight: 0.25
+        question: |
+          Are edits and dependents given at exact file:line with the enclosing routine, and are
+          existing tests named by file rather than by area?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say why each dependent needs review and what each test must cover?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what the map may be missing and what it did not verify?
