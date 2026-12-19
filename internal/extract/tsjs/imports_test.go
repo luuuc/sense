@@ -166,3 +166,14 @@ func TestReexportSymbolError(t *testing.T) {
 		t.Error("expected error on re-export symbol emit")
 	}
 }
+
+// A named re-export from a path that climbs out of the repo has nothing to
+// bind inside it, so it records no re-export edge.
+func TestReexportOutsideTheRepoRecordsNothing(t *testing.T) {
+	r := parseTS(t, "export { X } from \"../../outside\";\n", "b.ts")
+	for _, e := range r.edges {
+		if e.TargetQualified == "X" {
+			t.Errorf("re-export out of the repo recorded %+v", e)
+		}
+	}
+}

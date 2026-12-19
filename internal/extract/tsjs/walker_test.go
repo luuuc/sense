@@ -100,6 +100,7 @@ export const useLimit = () => {
 };
 
 export class Widget extends Base implements Shape {
+  private store: Store;
   area(): number {
     return this.compute();
   }

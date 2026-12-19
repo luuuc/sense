@@ -213,3 +213,32 @@ class Cache {
 		t.Errorf("an imported Event is the repo's own and keeps its edges; edges: %+v", r.edges)
 	}
 }
+
+// An arrow function's lone bare parameter (`x => ...`) has no parameter list
+// and no type, so a call through it is never bound; the typed form is.
+func TestBareArrowParameterIsUntyped(t *testing.T) {
+	r := parseTS(t, `class Job { go() {} }
+const typed = (x: Job) => { x.go(); };
+const bare = x => { x.go(); };
+`, "run.ts")
+	if findEdg(r, "typed", "Job.go", "calls") == nil {
+		t.Fatalf("control: the typed parameter should bind Job.go; edges: %+v", r.edges)
+	}
+	if findEdg(r, "bare", "Job.go", "calls") != nil {
+		t.Errorf("an untyped parameter bound to Job.go; edges: %+v", r.edges)
+	}
+}
+
+// A well-formed parse never hands these a nil body or a member without its
+// fields; the guards keep a degenerate tree from crashing the walk.
+func TestDegenerateNodesTypeNothing(t *testing.T) {
+	root, source, done := parseEx(t, TypeScript{}, "const a = 1;\n")
+	defer done()
+	w, r := newWalker(root, source, "a.ts")
+	if err := w.walkBodyEdges(nil, "a"); err != nil || len(r.edges) != 0 {
+		t.Errorf("nil body: err %v, edges %+v", err, r.edges)
+	}
+	if got := w.typedTarget(firstNamed(root, "identifier"), receiverTypes{}); got != "" {
+		t.Errorf("a non-member node typed as %q", got)
+	}
+}

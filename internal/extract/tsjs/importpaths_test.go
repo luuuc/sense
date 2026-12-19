@@ -100,3 +100,14 @@ export * from '@app/shared';
 		}
 	}
 }
+
+// `import fs = require("fs")` carries no `from` source, so nothing it binds is
+// annotated with an import path.
+func TestImportRequireIsNotAnnotated(t *testing.T) {
+	r := parseTS(t, "import fs = require(\"fs\");\nexport function f() { fs.readFileSync(\"x\"); }\n", "a.ts")
+	for _, e := range r.edges {
+		if e.TargetImportPath != "" {
+			t.Errorf("edge %s -> %s annotated with %q", e.SourceQualified, e.TargetQualified, e.TargetImportPath)
+		}
+	}
+}

@@ -61,6 +61,11 @@ func TestTypeScriptImportPathMissFallsBack(t *testing.T) {
 	if !ok || !r.Ambiguous {
 		t.Errorf("name not in file: got %+v ok=%v, want the old ambiguous bind", r, ok)
 	}
+	// The class is in the imported file but the member is not: still a miss.
+	r, ok = ix.Resolve(tsImportReq("PaymentsService.refund", "./src/a/payments.service", "PaymentsService.refund"))
+	if ok && r.Confidence == 1.0 {
+		t.Errorf("member not in file: got %+v, want no import-path bind", r)
+	}
 	if !ix.IsTSJSFile(40) || ix.IsTSJSFile(99) {
 		t.Error("IsTSJSFile: want true for the TS source, false for an unknown file")
 	}

@@ -1,6 +1,8 @@
 package scan
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"testing"
@@ -29,7 +31,14 @@ func TestCollectTSModulesReadsTsconfigAndPackages(t *testing.T) {
 		"node_modules/react/package.json": `{"name": "react"}`,
 		"broken/tsconfig.json":            `{ not json`,
 		"broken/package.json":             `{ not json`,
+		// Its own `paths` "*" wins over the baseUrl alias.
+		"apps/own/tsconfig.json": `{"compilerOptions": {"baseUrl": ".", "paths": {"*": ["lib/*"]}}}`,
+		"locked/tsconfig.json":   `{"compilerOptions": {"paths": {"#/*": ["x/*"]}}}`,
 	})
+	// An unreadable config is skipped, not fatal.
+	if err := os.Chmod(filepath.Join(root, "locked/tsconfig.json"), 0); err != nil {
+		t.Fatal(err)
+	}
 	got := modHarness(t, root).collectTSModules()
 
 	// Each alias is scoped to its tsconfig's folder; baseUrl is the `*` alias.
@@ -38,6 +47,7 @@ func TestCollectTSModulesReadsTsconfigAndPackages(t *testing.T) {
 		{Scope: ".", Pattern: "@/*", Targets: []string{"apps/web/src/*"}},
 		{Scope: ".", Pattern: "@app/util", Targets: []string{"libs/util/src/index.ts"}},
 		{Scope: "apps/api", Pattern: "~/*", Targets: []string{"apps/api/src/*"}},
+		{Scope: "apps/own", Pattern: "*", Targets: []string{"apps/own/lib/*"}},
 		{Scope: "apps/web", Pattern: "*", Targets: []string{"apps/web/src/*"}},
 		{Scope: "apps/web", Pattern: "@/*", Targets: []string{"apps/web/src/app/*"}},
 	}
@@ -76,6 +86,8 @@ func TestStripJSONCEdgeCases(t *testing.T) {
 		`[1, /* never closed`:                   `[1, `,
 		`[1,`:                                   `[1,`,
 		`"unterminated`:                         `"unterminated`,
+		`{"a": 1} // no newline after`:          `{"a": 1} `,
+		`[4/2]`:                                 `[4/2]`,
 	}
 	for in, want := range cases {
 		if got := string(stripJSONC([]byte(in))); got != want {
