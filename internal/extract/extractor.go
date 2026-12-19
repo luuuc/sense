@@ -201,8 +201,9 @@ const (
 	// "nest-provider:APP_INTERCEPTOR"). A literal `{ provide: T, useClass: C }`
 	// emits the symbol plus a calls edge to C; an `@Inject(T)` parameter emits
 	// a calls edge from its class to the prefixed name, so Consumer ->
-	// nest-provider:T -> C is a connected chain. Plumbing, filtered like
-	// laravel-binding:*.
+	// nest-provider:T -> C is a connected chain. Angular's DI writes the same
+	// `{ provide, useClass }` literal and gets the same edges. Plumbing,
+	// filtered like laravel-binding:*.
 	PrefixNestProvider = "nest-provider:"
 )
 

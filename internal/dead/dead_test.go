@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -1478,7 +1479,7 @@ export const providers = [{ provide: CLOCK, useClass: RealClock }];
 	}
 	var sawProvider, sawControl bool
 	for _, s := range allSymbols(result) {
-		sawProvider = sawProvider || len(s.Qualified) >= 14 && s.Qualified[:14] == "nest-provider:"
+		sawProvider = sawProvider || strings.HasPrefix(s.Qualified, "nest-provider:")
 		sawControl = sawControl || s.Qualified == "unusedTimeout"
 	}
 	if sawProvider {
