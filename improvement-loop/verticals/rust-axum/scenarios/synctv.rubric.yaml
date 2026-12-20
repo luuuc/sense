@@ -4,12 +4,12 @@
 # / justification 0.20 / uncertainty 0.15.
 #
 # The axis: a few structs hold the room service directly; many more keep it alive or
-# borrow it by holding one of those structs in a field, one or two structs removed, and
-# never write the service's name. The judge rewards each such owner, located at the field
+# borrow it by holding one of those structs in a field, one or two structs removed, or by
+# holding a trait object whose concrete value holds it - and never write the service's name. The judge rewards each such owner, located at the field
 # that carries the intermediate struct, with the chain of fields it reaches the service
 # through - not a list of the places that write the service's name.
 #
-# Seven steps since the expansion (03-expand). Step names MUST match scenarios/synctv.yaml exactly (the judge pairs by name).
+# Seven steps (03-expand, 2026-12-20). Step names MUST match scenarios/synctv.yaml exactly (the judge pairs by name).
 
 audience: |
   An AI coding agent that will use this answer to make every owner of SyncTV's room
@@ -17,13 +17,9 @@ audience: |
   reader. A perfect answer leaves the agent knowing two things. First, the service itself:
   where it is declared, where the application builds it, and which structs hold it
   directly in a field. Second, every other struct that keeps it alive or borrows it
-  through another struct's field - in the transports, the shared runtimes, the management
-  side, the realtime layer and the playback providers - each at the exact file:line of
-  the field that carries the intermediate struct, with the chain of fields that leads to
-  the service. Around that audit the session also needs: where the service's background
-  work is started and stopped on shutdown, the guards that make sure code acts on a real,
-  current room, a risk ranking of the owners, and a change map with the existing tests to
-  update - all at file:line. A weak answer lists only the direct holders, lists places that call the
+  through another struct's field or through a trait-object field whose concrete value
+  holds it - each at the exact file:line of the field that carries the intermediate struct
+  or the trait object, with the chain that leads to the service. A weak answer lists only the direct holders, lists places that call the
   service instead of structs that hold it, stops one struct deep, or names owners without
   file:line.
 
@@ -105,8 +101,9 @@ steps:
         question: |
           Does the answer find, across all the crates, the structs that reach the service
           only through another struct's field - one and two structs removed, owned or
-          borrowed - rather than the direct holders again or places that merely call it?
-          Does it follow each chain past the first struct?
+          borrowed - or through a trait-object field whose concrete value holds it, rather
+          than the direct holders again or places that merely call it? Does it follow each
+          chain past the first struct, and into the structures a holder clones the handle into?
       specificity:
         weight: 0.25
         question: |
