@@ -33,7 +33,22 @@ root (your working directory).
    the gold curation notes mark them as out of gold / shown.
 5. **No hallucinated cites + legit baseline.** Spot-check at least two credited gold deps per
    arm: the credited identifier must actually appear in that run's transcript (the basename
-   false-credit guard). Confirm every run's `scored.json` has `failed: false`.
+   false-credit guard). Confirm no run's `scored.json` has `failed: true` (absent counts as
+   false). "Legit baseline" means the harness's own classifier rates every baseline run valid,
+   and nothing else:
+
+   ```
+   python3 -c "import json,sys,glob; sys.path.insert(0,'bench/lib'); import run_validity as v
+   for d in sorted(glob.glob('<results-root>/baseline/<repo>/run-*/')):
+       print(d, v.classify_run(json.load(open(d+'run_meta.json')), json.load(open(d+'scored.json')), run_dir=d))"
+   ```
+
+   PASS iff every line has `'valid': True`. A baseline that ran out of its wall
+   (`watchdog_kind: hard_cap_timeout`, outcome `never_reached_synthesis` or
+   `truncated_at_ceiling`) is VALID: an arm that cannot finish at its budget is the result the
+   bench measures, and the runner never retries it for that reason. A zero score, a nonzero
+   exit code or a short answer on such a run is not a DoD failure. Only `'valid': False` (the
+   harness voided the run) fails this check.
 
 ## Hard rules
 
