@@ -1,6 +1,17 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.18.0] - 2026-12-20
+
+### Bug Fixes
+
+- keep the file of a dispatch caller from an unloaded file
+- reach callers through the interface a method implements
+
+### Features
+
+- resolve calls through receivers, use paths, crates and Axum
+- describe Rust patterns in Rust terms
 ## [1.17.0] - 2026-12-19
 
 ### Bug Fixes
