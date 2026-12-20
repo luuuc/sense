@@ -409,7 +409,8 @@ func (e *Engine) enrichResults(ctx context.Context, opts Options, fused []Result
 
 // finalizeResults applies the min_score filter and limit, dropping synthetic
 // plumbing symbols (ruby-core:Struct / ruby-core:Data, route helpers,
-// django-related:* accessors, laravel-binding:* and nest-provider:* bindings,
+// django-related:* accessors, laravel-binding:*, nest-provider:* and
+// mediator:* bindings,
 // emitted only so edges resolve) here - the
 // single chokepoint every retrieval leg funnels through, so they are never
 // user-facing. Deliberately NOT the full IsSyntheticQualified set: i18n:*
@@ -426,7 +427,8 @@ func finalizeResults(opts Options, fused []Result) []Result {
 			strings.HasPrefix(r.Qualified, extract.PrefixLaravelBinding) ||
 			strings.HasPrefix(r.Qualified, extract.PrefixLaravelListen) ||
 			strings.HasPrefix(r.Qualified, extract.PrefixLaravelMiddleware) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixNestProvider) {
+			strings.HasPrefix(r.Qualified, extract.PrefixNestProvider) ||
+			strings.HasPrefix(r.Qualified, extract.PrefixMediator) {
 			continue
 		}
 		results = append(results, r)

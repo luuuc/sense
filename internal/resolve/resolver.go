@@ -197,6 +197,10 @@ type Request struct {
 	// walks it, the target becomes Type::method (rust.go); otherwise Target's
 	// surface text resolves as before.
 	FieldChain string
+	// Usings mirrors extract.EmittedEdge.Usings: the C# source file's using
+	// directives, which the namespace lane (csharp.go) binds written names
+	// through after the enclosing scopes.
+	Usings []extract.Using
 }
 
 // Result is the output of a successful resolution. Ambiguous is set
@@ -293,6 +297,7 @@ func (ix *Index) resolve(req Request) (Result, bool) {
 			req.Target = t
 		}
 	}
+	req.Target = ix.csharpTarget(req)
 	target := rewriteReceiver(req.Target, req.SourceQualified, req.SourceParentQualified)
 	gatedKind := req.Kind == model.EdgeCalls || req.Kind == model.EdgeTests || req.Kind == model.EdgeReferences
 
@@ -620,6 +625,9 @@ func (ix *Index) resolveByLeaf(target string, req Request) (Result, bool) {
 	// narrow on it.
 	if strings.HasPrefix(target, "self.") || strings.HasPrefix(target, "Self::") {
 		sep = ""
+	}
+	if ix.csharpLeafRefused(name, sep, req) {
+		return Result{}, false
 	}
 	matches := ix.byName[name]
 	matches = filterByLanguage(matches, ix.fileLang[req.SourceFileID])

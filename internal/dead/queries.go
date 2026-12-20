@@ -28,7 +28,8 @@ func countSymbols(ctx context.Context, db *sql.DB, opts Options) (int, error) {
 		AND s.qualified NOT LIKE '` + laravelBindingPrefixPattern + `'
 		AND s.qualified NOT LIKE '` + laravelListenPrefixPattern + `'
 		AND s.qualified NOT LIKE '` + laravelMiddlewarePrefixPattern + `'
-		AND s.qualified NOT LIKE '` + nestProviderPrefixPattern + `'`
+		AND s.qualified NOT LIKE '` + nestProviderPrefixPattern + `'
+		AND s.qualified NOT LIKE '` + mediatorPrefixPattern + `'`
 	var args []any
 
 	if opts.Language != "" {
@@ -94,6 +95,7 @@ func queryCandidates(ctx context.Context, db *sql.DB, opts Options) ([]Symbol, e
 		AND s.qualified NOT LIKE '` + laravelListenPrefixPattern + `'
 		AND s.qualified NOT LIKE '` + laravelMiddlewarePrefixPattern + `'
 		AND s.qualified NOT LIKE '` + nestProviderPrefixPattern + `'
+		AND s.qualified NOT LIKE '` + mediatorPrefixPattern + `'
 		AND f.path NOT LIKE '%.d.ts'`
 	var args []any
 

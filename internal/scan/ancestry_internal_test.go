@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/resolve"
 )
 
 func TestBuildAncestry(t *testing.T) {
@@ -25,7 +26,7 @@ func TestBuildAncestry(t *testing.T) {
 		},
 	}
 
-	got := h.buildAncestry()
+	got := h.buildAncestry(resolve.NewIndex(nil))
 	want := map[string][]string{
 		"Sub":  {"Base", "OtherBase"},
 		"Sub2": {"Base"},
@@ -37,7 +38,7 @@ func TestBuildAncestry(t *testing.T) {
 
 func TestBuildAncestryEmpty(t *testing.T) {
 	h := &harness{}
-	if got := h.buildAncestry(); len(got) != 0 {
+	if got := h.buildAncestry(resolve.NewIndex(nil)); len(got) != 0 {
 		t.Errorf("buildAncestry() on no edges = %#v, want empty", got)
 	}
 }

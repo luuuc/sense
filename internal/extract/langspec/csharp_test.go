@@ -159,3 +159,70 @@ func TestCSharpHarvestsMentionsForwardsTheSpec(t *testing.T) {
 		t.Error("a spec declaring MentionKinds must report itself as harvesting")
 	}
 }
+
+// A file-scoped namespace qualifies what BOTH passes emit, as nesting does for
+// a block namespace, and every edge carries the file's usings.
+func TestCSharpRegisteredExtractorQualifiesFileScopedNamespace(t *testing.T) {
+	src := `using Shop.Services;
+
+namespace Shop.Api;
+
+public class OrdersController : Controller
+{
+    private readonly IOrderService _orders;
+
+    public void Get()
+    {
+        _orders.Find();
+    }
+}`
+	em := &edgeEmitter{}
+	runReal(t, "csharp", ".cs", src, em)
+
+	var names []string
+	for _, s := range em.symbols {
+		names = append(names, s.Qualified)
+	}
+	for _, want := range []string{"Shop.Api.OrdersController", "Shop.Api.OrdersController.Get"} {
+		if !contains(names, want) {
+			t.Errorf("missing symbol %q, got %v", want, names)
+		}
+	}
+	for _, w := range []extract.EmittedEdge{
+		{SourceQualified: "Shop.Api.OrdersController", TargetQualified: "Controller", Kind: model.EdgeInherits},
+		{SourceQualified: "Shop.Api.OrdersController", TargetQualified: "IOrderService", Kind: model.EdgeComposes},
+		{SourceQualified: "Shop.Api.OrdersController.Get", TargetQualified: "IOrderService.Find", Kind: model.EdgeCalls},
+	} {
+		if !hasEdge(em.edges, w) {
+			t.Errorf("missing %s edge %q -> %q in %v", w.Kind, w.SourceQualified, w.TargetQualified, em.edges)
+		}
+	}
+	for _, e := range em.edges {
+		if len(e.Usings) != 1 || e.Usings[0] != (extract.Using{Target: "Shop.Services"}) {
+			t.Errorf("edge %q -> %q Usings = %v", e.SourceQualified, e.TargetQualified, e.Usings)
+		}
+	}
+}
+
+// A qualified or generic base is one base, written as the resolver needs it:
+// the qualifier kept for the namespace lane, the type arguments dropped.
+// Split, `Tokens.ExpiringTokenable` named two bases, and `IScene<Request,
+// Result>` made its type arguments bases of the class.
+func TestCSharpQualifiedAndGenericBaseIsOneBase(t *testing.T) {
+	src := `namespace Bit.Core.Auth;
+
+public class OrgDeleteTokenable : Tokens.ExpiringTokenable, IScene<Request, Result>
+{
+}`
+	em := &edgeEmitter{}
+	runReal(t, "csharp", ".cs", src, em)
+	var bases []string
+	for _, e := range em.edges {
+		if e.Kind == model.EdgeInherits {
+			bases = append(bases, e.TargetQualified)
+		}
+	}
+	if len(bases) != 2 || bases[0] != "Tokens.ExpiringTokenable" || bases[1] != "IScene" {
+		t.Errorf("bases = %v, want [Tokens.ExpiringTokenable IScene]", bases)
+	}
+}

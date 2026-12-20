@@ -93,11 +93,12 @@ func declaratorNames(decl *sitter.Node, source []byte) []string {
 	return names
 }
 
-// typeName reduces a written type to the simple name a symbol is indexed
-// under: `IFoo?`, `List<IFoo>` and `IFoo[]` all name their base type, and
-// `System.Guid` names Guid. A predefined type (int, string, void) or an
-// inferred one (var) names nothing and returns "" — a primitive is not a
-// relationship.
+// typeName reduces a written type to the name the resolver binds: `IFoo?`,
+// `List<IFoo>` and `IFoo[]` all name their base type, and a qualified type
+// keeps its qualifier as written (`OrderModel.Line`, `Core.Settings.Global`),
+// which the namespace lane resolves from the file's scopes. A predefined type
+// (int, string, void) or an inferred one (var) names nothing and returns "":
+// a primitive is not a relationship.
 func typeName(n *sitter.Node, source []byte) string {
 	if n == nil {
 		return ""
@@ -108,7 +109,11 @@ func typeName(n *sitter.Node, source []byte) string {
 	case "generic_name", "nullable_type", "array_type":
 		return typeName(n.NamedChild(0), source)
 	case "qualified_name":
-		return typeName(n.ChildByFieldName("name"), source)
+		name := typeName(n.ChildByFieldName("name"), source)
+		if q := typeName(n.ChildByFieldName("qualifier"), source); q != "" && name != "" {
+			return q + "." + name
+		}
+		return name
 	}
 	return ""
 }

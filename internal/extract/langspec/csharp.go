@@ -39,11 +39,19 @@ func (e csharpExtractor) HarvestsMentions() bool {
 	return ok && mh.HarvestsMentions()
 }
 
+// Extract runs both passes through the file's scope (csharp.Scope): a
+// file-scoped namespace qualifies what they emit, and every edge carries the
+// file's usings for the resolver's namespace lane.
 func (e csharpExtractor) Extract(tree *sitter.Tree, source []byte, path string, emit extract.Emitter) error {
+	var scope csharp.Scope
+	if tree != nil {
+		scope = csharp.FileScope(tree.RootNode(), source)
+		emit = scope.Emitter(emit)
+	}
 	if err := e.generic.Extract(tree, source, path, emit); err != nil {
 		return err
 	}
-	return e.walker.Extract(tree, source, path, emit)
+	return e.walker.ExtractIn(scope, tree, source, path, emit)
 }
 
 func init() {

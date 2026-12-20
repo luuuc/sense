@@ -59,9 +59,11 @@ public class Svc
 	em.edge(t, model.EdgeCalls, "Svc.Run", "IFoo.Two")
 }
 
-// The written type is reduced to the simple name a symbol is indexed under.
-// A primitive names nothing: `int` is not a relationship, and a class holding
-// its own type is not one either.
+// The written type is reduced to the name the resolver binds: wrappers fall
+// away, and a qualified type keeps its qualifier for the namespace lane
+// (`System.Guid` binds no repo symbol; `Models.Line` binds a nested or
+// namespaced one). A primitive names nothing: `int` is not a relationship,
+// and a class holding its own type is not one either.
 func TestDeclaredTypesReduceToTheIndexedName(t *testing.T) {
 	em := mustRun(t, `
 public class Holder
@@ -75,7 +77,7 @@ public class Holder
     public string Name { get; set; }
 }
 `)
-	for _, typ := range []string{"List", "IBar", "IBaz", "Guid"} {
+	for _, typ := range []string{"List", "IBar", "IBaz", "System.Guid"} {
 		em.edge(t, model.EdgeComposes, "Holder", typ)
 	}
 	for _, typ := range []string{"int", "string", "Holder"} {

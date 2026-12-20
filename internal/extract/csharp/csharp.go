@@ -48,19 +48,36 @@ func (Extractor) Tier() extract.Tier { return extract.TierStandard }
 // Extract walks one parsed C# file and streams the composes and calls edges
 // this lane owns to emit. Symbols, inheritance and imports come from the
 // langspec pass that runs before it.
-func (Extractor) Extract(tree *sitter.Tree, source []byte, _ string, emit extract.Emitter) error {
+func (e Extractor) Extract(tree *sitter.Tree, source []byte, path string, emit extract.Emitter) error {
 	if tree == nil {
 		return nil
 	}
-	w := &walker{source: source, emit: emit}
+	return e.ExtractIn(FileScope(tree.RootNode(), source), tree, source, path, emit)
+}
+
+// ExtractIn is Extract for a caller that already read the file's scope (the
+// langspec wrapper, which scopes the generic pass with it too).
+func (Extractor) ExtractIn(scope Scope, tree *sitter.Tree, source []byte, _ string, emit extract.Emitter) error {
+	if tree == nil {
+		return nil
+	}
+	w := &walker{
+		source: source, emit: emit,
+		namespace:  scope.Namespace,
+		synthetics: map[string]bool{},
+	}
 	return w.walk(tree.RootNode(), nil, nil)
 }
 
 // walker carries the per-file state: the source bytes every node text is read
-// from, and the emitter edges stream to.
+// from, the emitter edges stream to, the file-scoped namespace (which a
+// synthetic's edge spells out, since no scope qualifies it) and the synthetics
+// already emitted.
 type walker struct {
-	source []byte
-	emit   extract.Emitter
+	source     []byte
+	emit       extract.Emitter
+	namespace  string
+	synthetics map[string]bool
 }
 
 // classKinds are the declarations that open a naming scope, matching the
@@ -123,6 +140,9 @@ func (w *walker) walkClass(n *sitter.Node, scope []string, members map[string]st
 	if err != nil {
 		return err
 	}
+	if err := w.emitHandledMessages(n, qualify(inner)); err != nil {
+		return err
+	}
 	return w.walkChildren(n, inner, own)
 }
 
@@ -130,5 +150,5 @@ func (w *walker) walkClass(n *sitter.Node, scope []string, members map[string]st
 // declarations are not descended into: langspec's call walk stops at them too.
 func (w *walker) walkFunc(n *sitter.Node, scope []string, members map[string]string) error {
 	inner := append(append([]string{}, scope...), nodeName(n, w.source))
-	return w.walkCalls(n, qualify(inner), members)
+	return w.walkCalls(n, qualify(inner), withParameters(n, members, w.source))
 }
