@@ -348,9 +348,9 @@ impl Account {
     }
 }
 `)
-	// A non-self method call resolves to its surface text.
-	if findEdge(r, "Account::run", "other.assist", "calls") == nil {
-		t.Error("missing calls edge for non-self method call other.assist")
+	// A non-self method call on a typed parameter binds through its type.
+	if findEdge(r, "Account::run", "Helper::assist", "calls") == nil {
+		t.Error("missing calls edge for typed-parameter call Helper::assist")
 	}
 	// A scoped-path call resolves to its full path text.
 	if findEdge(r, "Account::run", "helpers::log", "calls") == nil {
@@ -383,7 +383,7 @@ func TestEmitCallNilFunction(t *testing.T) {
 	defer done()
 	leaf := firstNamed(root, "integer_literal")
 	w, r := newRustWalker(source)
-	if err := w.emitCall(leaf, "S", ""); err != nil {
+	if err := w.emitCall(leaf, "S", "", nil); err != nil {
 		t.Errorf("emitCall(leaf) = %v, want nil", err)
 	}
 	if len(r.edges) != 0 {

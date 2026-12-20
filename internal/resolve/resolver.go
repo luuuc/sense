@@ -75,6 +75,17 @@ type Index struct {
 	tsModules TSModules
 	// tsReexports is the barrel table by file id; see WithTSReexports.
 	tsReexports map[int64][]TSReexport
+	// fieldTypes is the struct-field table (struct → field → held type) that
+	// FieldChain requests walk; see WithFieldTypes (rust.go).
+	fieldTypes map[string]map[string]string
+	// rustFiles maps a Rust file's repo-relative path to its id and
+	// rustFilePath the reverse, for the use-path lane's module tree (rust.go);
+	// rustCrates is the workspace's crate table (WithRustCrates).
+	rustFiles    map[string]int64
+	rustFilePath map[int64]string
+	rustCrates   []RustCrate
+	rustDeps     map[string]bool
+	rustSymbols  map[int64]bool // every Rust symbol id → is it a trait (rustInheritsMismatch)
 }
 
 // NewIndex builds an Index from the bulk SymbolRefs output. The input
@@ -90,6 +101,9 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		fileDir:         make(map[int64]string),
 		dirGoPackages:   make(map[string]map[string]bool),
 		tsFiles:         make(map[string]int64),
+		rustFiles:       make(map[string]int64),
+		rustFilePath:    make(map[int64]string),
+		rustSymbols:     make(map[int64]bool),
 	}
 	for _, r := range refs {
 		ix.byQualified[r.Qualified] = append(ix.byQualified[r.Qualified], r)
@@ -121,6 +135,13 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		if isTSJSLanguage(r.Language) && r.Path != "" {
 			ix.tsFiles[filepath.ToSlash(r.Path)] = r.FileID
 		}
+		if r.Language == "rust" && r.Path != "" {
+			ix.rustFiles[filepath.ToSlash(r.Path)] = r.FileID
+			ix.rustFilePath[r.FileID] = filepath.ToSlash(r.Path)
+		}
+		if r.Language == "rust" {
+			ix.rustSymbols[r.ID] = r.Kind == model.KindInterface
+		}
 	}
 	return ix
 }
@@ -128,6 +149,10 @@ func NewIndex(refs []model.SymbolRef) *Index {
 // IsTSJSFile reports whether an indexed file is TypeScript or JavaScript, so
 // scan can tell a TS/JS import annotation from a Go one.
 func (ix *Index) IsTSJSFile(fileID int64) bool { return isTSJSLanguage(ix.fileLang[fileID]) }
+
+// IsRustFile reports whether an indexed file is Rust, so scan can route a Rust
+// use-path annotation to its lane (rust.go).
+func (ix *Index) IsRustFile(fileID int64) bool { return ix.fileLang[fileID] == "rust" }
 
 // WithInheritance attaches a class-ancestry map (child qualified name → direct
 // superclass qualified names, as written on `inherits` edges) and returns the
@@ -167,6 +192,11 @@ type Request struct {
 	// the legacy text so a diverted request degrades to old behavior.
 	TargetImportPath string
 	TargetInPackage  string
+	// FieldChain mirrors extract.EmittedEdge.FieldChain: a typed root and the
+	// fields a call's receiver walks ("AppState.orders"). When the field table
+	// walks it, the target becomes Type::method (rust.go); otherwise Target's
+	// surface text resolves as before.
+	FieldChain string
 }
 
 // Result is the output of a successful resolution. Ambiguous is set
@@ -242,12 +272,27 @@ const nameCollisionConfidence = extract.ConfidenceNameCollision
 //
 //  4. No match ⇒ ok=false.
 func (ix *Index) Resolve(req Request) (Result, bool) {
+	r, ok := ix.resolve(req)
+	if ok && ix.rustInheritsMismatch(req, r) {
+		return Result{}, false
+	}
+	return r, ok
+}
+
+// resolve runs the lanes in order; Resolve applies the per-language checks
+// on what they bind.
+func (ix *Index) resolve(req Request) (Result, bool) {
 	// Import-path lanes (golang.go, typescript.go) run first; a terminal
 	// answer there never reaches the name-keyed lookups below.
 	if r, ok, handled := ix.resolveImportPath(&req); handled {
 		return r, ok
 	}
 
+	if req.FieldChain != "" {
+		if t := ix.rustChainTarget(req); t != "" {
+			req.Target = t
+		}
+	}
 	target := rewriteReceiver(req.Target, req.SourceQualified, req.SourceParentQualified)
 	gatedKind := req.Kind == model.EdgeCalls || req.Kind == model.EdgeTests || req.Kind == model.EdgeReferences
 
@@ -306,6 +351,10 @@ func (ix *Index) resolveImportPath(req *Request) (Result, bool, bool) {
 	if isTSJSLanguage(lang) {
 		// TS/JS (typescript.go): binds inside the imported file, or declines.
 		return ix.resolveTSImportPath(*req)
+	}
+	if lang == "rust" {
+		// Rust (rust.go): walks the crate's module tree, or declines.
+		return ix.resolveRustImportPath(*req)
 	}
 	if lang != "go" {
 		return Result{}, false, false

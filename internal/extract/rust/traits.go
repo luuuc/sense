@@ -49,6 +49,15 @@ func (w *walker) collectTraitMethods(n *sitter.Node, scope []string) {
 	w.traitMethods[traitName] = methods
 }
 
+// implLink is an `impl Trait for Type` seen by preCollect. Linking waits until
+// every trait in the file is known, so an impl written above its trait's
+// module still finds it.
+type implLink struct {
+	typeName  string
+	traitNode *sitter.Node
+	scope     []string
+}
+
 func (w *walker) collectImplTraits(n *sitter.Node, scope []string) {
 	implType := n.ChildByFieldName("type")
 	traitNode := n.ChildByFieldName("trait")
@@ -56,16 +65,59 @@ func (w *walker) collectImplTraits(n *sitter.Node, scope []string) {
 		return
 	}
 	typeName := unwrapTypeName(implType, w.source)
-	traitName := unwrapTypeName(traitNode, w.source)
-	if typeName == "" || traitName == "" {
+	if typeName == "" {
 		return
 	}
 	if len(scope) > 0 {
-		prefix := strings.Join(scope, "::")
-		typeName = prefix + "::" + typeName
-		traitName = prefix + "::" + traitName
+		typeName = strings.Join(scope, "::") + "::" + typeName
 	}
-	w.typeTraits[typeName] = append(w.typeTraits[typeName], traitName)
+	w.implLinks = append(w.implLinks, implLink{typeName, traitNode, scope})
+}
+
+// linkImplTraits records each collected impl's trait. A bare trait name is
+// read relative to the impl's module; a written path already says where it is.
+func (w *walker) linkImplTraits() {
+	for _, l := range w.implLinks {
+		traitName := w.traitRef(l.traitNode)
+		if traitName == "" {
+			continue
+		}
+		if len(l.scope) > 0 && !strings.Contains(traitName, "::") {
+			traitName = strings.Join(l.scope, "::") + "::" + traitName
+		}
+		w.typeTraits[l.typeName] = append(w.typeTraits[l.typeName], traitName)
+	}
+}
+
+// pathRoots are leading path segments that say where a path starts, not what
+// it names.
+var pathRoots = map[string]bool{"crate": true, "self": true, "super": true}
+
+// writtenPath returns a type's path as written, without crate/self/super and
+// generic arguments: `crate::shapes::Draw<T>` gives "shapes::Draw".
+func writtenPath(t *sitter.Node, source []byte) string {
+	if t != nil && t.Kind() == "generic_type" {
+		t = t.ChildByFieldName("type")
+	}
+	if t == nil || t.Kind() != "scoped_type_identifier" {
+		return unwrapTypeName(t, source)
+	}
+	segs := strings.Split(extract.Text(t, source), "::")
+	for len(segs) > 1 && pathRoots[segs[0]] {
+		segs = segs[1:]
+	}
+	return strings.Join(segs, "::")
+}
+
+// traitRef names a trait the way this file can resolve it: the written path
+// when it names a trait declared in one of this file's inline modules
+// (`impl shapes::Draw for C`), else the trailing name, which resolves across
+// files exactly as before. Cross-file paths are the use-path lane's job.
+func (w *walker) traitRef(t *sitter.Node) string {
+	if p := writtenPath(t, w.source); w.traitMethods[p] != nil {
+		return p
+	}
+	return unwrapTypeName(t, w.source)
 }
 
 func (w *walker) collectDeriveTraits(n *sitter.Node, scope []string) {
@@ -203,7 +255,7 @@ func (w *walker) emitImplTraitEdge(n *sitter.Node, typeQualified string) error {
 	if traitNode == nil {
 		return nil
 	}
-	traitName := unwrapTypeName(traitNode, w.source)
+	traitName := w.traitRef(traitNode)
 	if traitName == "" {
 		return nil
 	}
@@ -246,8 +298,9 @@ func (w *walker) emitImplMethods(body *sitter.Node, typeQualified string) error 
 		}); err != nil {
 			return err
 		}
+		locals := w.functionLocals(child)
 		if err := extract.WalkNamedDescendants(child.ChildByFieldName("body"), "call_expression", func(c *sitter.Node) error {
-			return w.emitCall(c, methodQualified, typeQualified)
+			return w.emitCall(c, methodQualified, typeQualified, locals)
 		}); err != nil {
 			return err
 		}

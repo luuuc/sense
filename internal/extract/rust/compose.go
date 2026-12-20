@@ -110,6 +110,7 @@ func (w *walker) emitStructFieldCompositions(list *sitter.Node, qualified string
 		if typeNode == nil {
 			continue
 		}
+		name := extract.Text(field.ChildByFieldName("name"), w.source)
 		for _, target := range w.resolveComposeTargets(typeNode) {
 			line := extract.Line(field.StartPosition())
 			if err := w.emit.Edge(extract.EmittedEdge{
@@ -118,6 +119,7 @@ func (w *walker) emitStructFieldCompositions(list *sitter.Node, qualified string
 				Kind:            model.EdgeComposes,
 				Line:            &line,
 				Confidence:      extract.ConfidenceStatic,
+				Field:           name,
 			}); err != nil {
 				return err
 			}
@@ -145,6 +147,10 @@ func (w *walker) resolveComposeTargets(typeNode *sitter.Node) []string {
 		return w.resolveGenericComposeTargets(typeNode)
 	case "reference_type":
 		return w.resolveComposeTargets(typeNode.ChildByFieldName("type"))
+	case "dynamic_type": // `dyn Trait` holds the trait
+		return w.resolveComposeTargets(typeNode.ChildByFieldName("trait"))
+	case "bounded_type": // `dyn Trait + Send`: the first bound
+		return w.resolveComposeTargets(typeNode.NamedChild(0))
 	case "tuple_type":
 		var targets []string
 		for i := uint(0); i < typeNode.NamedChildCount(); i++ {
