@@ -97,40 +97,60 @@ while IFS='|' read -r key url isfw stars pushed; do
         --api-only $facts --stack "$STACK_MARKER" --lang "$LANG" --json "$CELLS/$key.json" 2>&1 |
       grep -oE 'SCREEN: [A-Z-]+')
   case "$v" in
-    "SCREEN: CLONE-ME") SURVIVORS="$SURVIVORS $key|$url" ;;
+    # Sort key = compose.py's picking order: listed first, then stars.
+    "SCREEN: CLONE-ME")
+      lrank=1; [ "$isfw" = "listed" ] && lrank=0
+      SURVIVORS="$SURVIVORS $lrank|$(( 999999999 - ${stars:-0} ))|$key|$url" ;;
     *) printf '   %-22s %s\n' "$key" "${v:-SCREEN FAILED}" ;;
   esac
 done < "$POOL"
+SURVIVORS=$(printf '%s\n' $SURVIVORS | sort | cut -d'|' -f3- | tr '\n' ' ')
 n_surv=$(echo $SURVIVORS | wc -w | tr -d ' ')
 echo "   $n_surv candidate(s) survive to the clone"
 
-echo "## [clone] both arms, survivors only"
-for pair in $SURVIVORS; do
-  key="${pair%%|*}"; url="${pair#*|}"
-  for arm_root in "$CLONES" "$BASELINE"; do
-    if [ ! -d "$arm_root/$key" ]; then
-      echo "   clone $key -> $(basename "$arm_root")"
-      git clone --depth 1 -q "$url" "$arm_root/$key" || echo "   CLONE FAILED: $key"
-    fi
-  done
-done
-
-echo "## [screen 2/2] all four facts on the clone"
+# --- phase 2: clone and screen ONE AT A TIME, in compose's own order ---------
+# compose.py fills 4 slots and 1 backup each, best cell first, so walking the
+# survivors in that same order and stopping once a dry-run compose is full
+# admits exactly what cloning the whole list would. Cloning all survivors first
+# (rust-axum: 104) cost tens of gigabytes to admit 8. The baseline arm is cloned
+# only for a repo the screen admits.
+echo "## [clone + screen 2/2] in pick order, until the slate is full"
 api_flag=""; [ -n "${NO_API:-}" ] && api_flag="--no-api"
 ADMITTED=""
 for pair in $SURVIVORS; do
   key="${pair%%|*}"; url="${pair#*|}"
-  [ -d "$CLONES/$key" ] || continue
+  fresh=""
+  if [ ! -d "$CLONES/$key" ]; then
+    echo "   clone $key -> $(basename "$CLONES")"
+    git clone --depth 1 -q "$url" "$CLONES/$key" || { echo "   CLONE FAILED: $key"; continue; }
+    fresh=1
+  fi
   decl=""
   case ",$frameworks," in *",$key,"*) decl="--declared" ;; esac
   case ",$listed_repos," in *",$key,"*) decl="--listed" ;; esac
-  # shellcheck disable=SC2086
   # shellcheck disable=SC2086
   v=$(python3 bench/bootstrap/screen.py "$CLONES/$key" --key "$key" --url "$url" \
         --stack "$STACK_MARKER" --lang "$LANG" --json "$CELLS/$key.json" $api_flag $decl 2>&1 |
       grep -oE 'SCREEN: [A-Z]+')
   printf '   %-22s %s\n' "$key" "${v:-SCREEN FAILED}"
-  [ "$v" = "SCREEN: ADMIT" ] && ADMITTED="$ADMITTED $key"
+  # A rejected clone made by THIS run has done its job (its screen cell is
+  # written), so drop it. The clone root is shared: never touch an older one.
+  if [ "$v" != "SCREEN: ADMIT" ]; then
+    [ -n "$fresh" ] && rm -rf "${CLONES:?}/$key"
+    continue
+  fi
+  ADMITTED="$ADMITTED $key"
+  if [ ! -d "$BASELINE/$key" ]; then
+    echo "   clone $key -> $(basename "$BASELINE")"
+    git clone --depth 1 -q "$url" "$BASELINE/$key" || echo "   CLONE FAILED: $key"
+  fi
+  # Full = a §7.0 layout (exit 0) with every slot backed.
+  if out=$(python3 bench/bootstrap/compose.py "$VERTICAL" --cells "$CELLS" --clones "$CLONES" \
+             --frameworks "${frameworks#,}" --listed "${listed_repos#,}") &&
+     ! printf '%s' "$out" | grep -q MISSING; then
+    echo "   slate full - the remaining survivors are not cloned"
+    break
+  fi
 done
 [ -z "$ADMITTED" ] && { echo "no repo cleared the screens - widen pool.txt (try-harder law)" >&2; exit 1; }
 
