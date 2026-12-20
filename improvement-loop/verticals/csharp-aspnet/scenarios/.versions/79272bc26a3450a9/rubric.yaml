@@ -1,0 +1,86 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# WHY map_quality carries the most weight: the axis is a DISPATCH CHAIN. The places that
+# matter never name the recalculation; they hand a different message to an in-process
+# mediator, and which message leads to the recalculation is stated only inside that
+# message's handler. What separates a good answer is the chain, not the matched line.
+#
+# Step names MUST match scenarios/grandnode2.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to safely rework the routine that recalculates
+  an order's overall status after a payment or shipping change. Score for that agent, not a
+  human reader. A perfect answer leaves the agent knowing two things. First, the routine, the
+  message that asks for it, and how the in-process dispatcher finds a handler for a message
+  and learns about handlers at start-up, each located at file:line and attributed to its
+  member. Second, every place outside the order-processing core whose effect ends in that
+  routine: pinned to the file:line of the hand-off that starts the chain, attributed to its
+  type and member, with the chain of messages from there to the recalculation spelled out,
+  and - where a chain crosses an abstraction bound at start-up - the file:line of the binding
+  that actually sits on the chain. The places that send the recalculation's message directly
+  are NOT the answer. A weak answer lists those direct senders and stops; names entry points
+  without the chain that connects them; cites a binding for an abstraction name without
+  checking it is the one on the chain; or collapses a set into "the controllers".
+
+steps:
+  - name: Map the order-status re-evaluation contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the recalculation routine, the message type that asks for
+          it, and the dispatcher's path from a message to its handler, including how
+          handlers become known at start-up? Does it make clear that a sender never names the
+          handler, which is the fact the next step turns on? Could the next step act from
+          this map with targeted lookups instead of exploring again?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each of those pieces tied to an exact file:line and the member or routine it
+          lives in, rather than a file name or a description?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say what a rework of the recalculation would have to preserve, and
+          ground that in what the routine actually does with payment and shipping state
+          rather than in generic advice?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it did not verify - for example whether any handler is
+          registered by a route other than the start-up scan - rather than presenting the
+          map as complete without checking?
+
+  - name: Audit every dependent of the order-status re-evaluation contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the places outside the order-processing core whose effect ends
+          in the recalculation, one and two message hops beyond the direct senders, including
+          chains that cross an abstraction bound at start-up? Does it spell out, for each, the
+          chain of messages that connects it, rather than only naming the place? Does it
+          avoid presenting the direct senders as the answer?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each entry pinned to the file:line of the hand-off that starts the chain, with
+          its type and member named, and is each crossed binding pinned to the file:line of
+          the registration that is actually on the chain?
+      justification:
+        weight: 0.20
+        question: |
+          For each entry, is the chain justified hop by hop - which message is handed off,
+          which handler receives it, and where that handler sends the next message - rather
+          than asserted? Where an abstraction name is bound more than once, does the answer
+          say why the cited binding is the one on the chain?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say where its search could have missed a chain - messages built in
+          one place and sent in another, handlers reached only through a start-up binding,
+          or plug-ins outside the main application - rather than claiming completeness it
+          did not check?

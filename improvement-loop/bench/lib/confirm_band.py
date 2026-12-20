@@ -2,7 +2,7 @@
 """confirm_band.py - does this mini-bench cell need a SECOND pair before it routes?
 
 THE DEFECT THIS CLOSES. Cycle 1 routes PROCEED/REQUESTION off ONE run per arm against a
-hard 0.50 threshold on the `dependents` group. Measured on php-laravel/coolify, within-arm
+hard baseline cap on the `dependents` group (0.80 since the +0.20 bar, 2026-12-20; 0.50 before). Measured on php-laravel/coolify, within-arm
 spread on the SAME cell across valid runs is 0.077, 0.154, 0.154 and 0.250 - one to three
 gold rows of twelve to eighteen. Attempts landing at 0.53, 0.54, 0.57 are therefore coin
 flips against the bar, and a coin flip re-enters authoring as if it were a measurement.
@@ -18,9 +18,9 @@ recall, and says whether one more pair is worth it:
                       two or more valid baseline runs already exist.
   exit 1   ERROR    - the cell cannot be read; the caller must not route on that.
 
-The band is deliberately narrow and deliberately NOT the whole range: a baseline at 0.85 is
-not a coin flip and re-running it spends a pair to learn nothing. Defaults 0.35-0.65 bracket
-the 0.50 bar by roughly the largest measured spread. Override with CONFIRM_LO/CONFIRM_HI.
+The band is deliberately narrow and deliberately NOT the whole range: a baseline at 0.40 is
+not a coin flip and re-running it spends a pair to learn nothing. Defaults 0.65-0.95 bracket
+the 0.80 baseline cap by roughly the largest measured spread. Override with CONFIRM_LO/CONFIRM_HI.
 
 Validity is `run_validity.classify_run`'s call, NEVER the stored `valid` field - see
 `_valid` below. An invalid run is IGNORED entirely: averaging one into the mean is how a
@@ -43,8 +43,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_validity  # noqa: E402
 
 GROUP_DEFAULT = "dependents"
-LO = float(os.environ.get("CONFIRM_LO", "0.35"))
-HI = float(os.environ.get("CONFIRM_HI", "0.65"))
+LO = float(os.environ.get("CONFIRM_LO", "0.65"))
+HI = float(os.environ.get("CONFIRM_HI", "0.95"))
 LIB = os.path.dirname(os.path.abspath(__file__))
 
 

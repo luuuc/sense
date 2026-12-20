@@ -31,7 +31,7 @@ A change to Sense proves it helps the AI when, on a bench the change targets, me
 
 **Primary signal - reach at token parity:**
 
-- **Cited-recall margin ≥ +0.50** (favored +0.80) on the **discriminator group**: the ~16 heterogeneous,
+- **Cited-recall margin ≥ +0.20** (favored +0.80; the floor was +0.50 until 2026-12-20) on the **discriminator group**: the ~16 heterogeneous,
   non-obvious, scattered dependents that no single grep or directory walk collects (curated from `sense_blast` at
   DEFAULT `min_confidence 0.7`). This floor is non-negotiable. Other groups (`contract`, `context`, `surface`)
   park the obvious/memorized pieces both arms get and do not count toward the margin (`pergroup.py`).
@@ -111,6 +111,6 @@ the baseline's, and the bench can prove it on the hard, scattered, non-memorized
   manifesto §9.
 - Tri-state grounding (`covered`/`related`/`contradicted`), efficiency-only-at-parity reporting: judging contract.
 - Discriminator-group spec (~16 heterogeneous deps at default `min_confidence 0.7`): manifesto §4.
-- Definition-of-Done thresholds (≥ +0.50 floor, +0.80 favored, ×2 on the headline arm - the settled run count): manifesto §5/§14.
+- Definition-of-Done thresholds (≥ +0.20 floor, +0.80 favored, ×2 on the headline arm - the settled run count): manifesto §5/§14.
 - The bench-gate principle this definition serves (nothing ships without a value-proving bench):
   `goal.md`.

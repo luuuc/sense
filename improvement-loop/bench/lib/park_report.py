@@ -35,8 +35,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_validity  # noqa: E402
 
-WIN_BASE = 0.50
-WIN_DELTA = 0.50
+WIN_BASE = 0.80
+WIN_DELTA = 0.20
 
 
 def attempts_for(vdir, repo):

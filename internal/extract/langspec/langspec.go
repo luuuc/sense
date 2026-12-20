@@ -387,7 +387,10 @@ func isTypeKind(kind string) bool {
 	case "type_identifier", "identifier", "scoped_identifier",
 		"generic_type", "scoped_type_identifier", "member_expression",
 		"qualified_identifier", "simple_type", "user_type",
-		"simple_identifier", "name":
+		"simple_identifier", "name",
+		// C#: a base written `Tokens.ExpiringTokenable` or `IScene<Req, Res>`
+		// is ONE base; split, its pieces and type arguments became bases.
+		"qualified_name", "generic_name":
 		return true
 	}
 	return false

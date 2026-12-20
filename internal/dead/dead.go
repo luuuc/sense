@@ -55,6 +55,9 @@ const laravelMiddlewarePrefixPattern = extract.PrefixLaravelMiddleware + "%"
 // laravel-binding.
 const nestProviderPrefixPattern = extract.PrefixNestProvider + "%"
 
+// mediatorPrefixPattern matches the synthetic mediator:* message symbols.
+const mediatorPrefixPattern = extract.PrefixMediator + "%"
+
 type Options struct {
 	Language        string
 	Domain          string

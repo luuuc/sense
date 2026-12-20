@@ -47,7 +47,7 @@ import mechanism_table
 import run_validity
 import sense_build
 
-THRESHOLD = 0.50
+THRESHOLD = 0.20
 VERSION_DIR = re.compile(r"^[0-9a-f]{16}$")
 
 

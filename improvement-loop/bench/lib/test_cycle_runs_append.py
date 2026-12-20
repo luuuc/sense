@@ -135,7 +135,13 @@ class WipeTest(unittest.TestCase):
         that changed nothing about the behaviour - which is exactly what it did.
         """
         text = driver_code()
-        self.assertEqual(text.count("KEEP_RUNS=1"), 2)
+        # Every unscored launch appends: the minibench pair, its confirm pair, and
+        # the validation pair. Pinned per launch, not as a count of sites.
+        launches = [l for l in text.splitlines()
+                    if l.lstrip().startswith(("BENCH_MINIBENCH=1", "BENCH_VALIDATION=1"))]
+        self.assertGreaterEqual(len(launches), 2)
+        for line in launches:
+            self.assertIn("KEEP_RUNS=1", line)
         self.assertIn('START_RUN="$(next_run "$MINIBENCH_DIR")"', text)
         self.assertIn('next_run "$VALIDATION_DIR"', text)
         self.assertIn('START_RUN="$start_run"', text)

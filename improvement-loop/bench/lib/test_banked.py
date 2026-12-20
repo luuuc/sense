@@ -63,10 +63,10 @@ def test_the_banked_win_shape(tmp_path):
 
 def test_a_cell_under_the_floor_is_not_a_win(tmp_path):
     root = str(tmp_path)
-    write_run(root, "baseline", "r", {"dependents": (8, 12)})
-    write_run(root, "sense", "r", {"dependents": (11, 12)})
+    write_run(root, "baseline", "r", {"dependents": (9, 12)})
+    write_run(root, "sense", "r", {"dependents": (10, 12)})
     row = banked.build_row(root, "r")
-    assert row["best_group_delta"] == 0.25
+    assert row["best_group_delta"] == 0.0833
     assert row["verdict"] == "NOT-YET"
 
 

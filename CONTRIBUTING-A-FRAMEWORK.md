@@ -26,7 +26,7 @@ dead is half-done. This guide covers both, in that order.
 > bespoke package), because the idioms require more than the table-driven
 > standard tier can express. If your target language is standard-tier today, read
 > the full-tier section of [`CONTRIBUTING-A-LANGUAGE.md`](CONTRIBUTING-A-LANGUAGE.md)
-> first. If it is already full-tier (Go, Ruby, Python, TypeScript/JS, Rust), you
+> first. If it is already full-tier (Go, Ruby, Python, TypeScript/JS, Rust, C#, PHP), you
 > are in the right place.
 
 > **Maintainer note.** The normative dead-code spec and the per-language

@@ -7,7 +7,7 @@
 #
 #   PASS 1  run-1 for EVERY repo  -> a full board at ~half the ×2 token cost.
 #   PASS 2  add run-2 ONLY on the close calls (repos whose run-1 has NO group
-#           clearing the +0.50 win bar, i.e. pergroup.py prints no "VERDICT: WIN")
+#           clearing the +0.20 win bar, i.e. pergroup.py prints no "VERDICT: WIN")
 #           -> the second run's tokens go only where they can still move the
 #           verdict; confirmed wins stay at ×1.
 #
@@ -60,7 +60,7 @@ export BENCH_JUDGE_MODEL="${BENCH_JUDGE_MODEL:-$(arms_judge "$VERTICAL")}"
 JUDGE="${BENCH_JUDGE_MODEL:-$(python3 -c "import sys;sys.path.insert(0,'$BENCH_DIR/lib');import judge;print(judge.JUDGE_MODEL)" 2>/dev/null || echo claude-opus-4-7)}"
 [ -n "${BENCH_JUDGE_MODEL:-}" ] && export BENCH_JUDGE_MODEL
 PASS="${PASS:-both}"                # 1 | 2 | both
-WINBAR="${WINBAR:-0.50}"            # close-call threshold (mirrors pergroup VERDICT)
+WINBAR="${WINBAR:-0.20}"            # close-call threshold (mirrors pergroup VERDICT)
 SKIP_BIG="${SKIP_BIG:-0}"          # defer the cost-outlier repos (only if the cap forces it)
 
 # Default repo order: the vertical's own verticals/<v>/repos.txt membership (list

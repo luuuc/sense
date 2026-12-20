@@ -81,10 +81,10 @@ Work from `improvement-loop/`.
 **Both arms must pass, and the bar is arithmetic.** Quote the `dependents` group figures from
 the credit table and compare them in writing:
 
-- `PROCEED` - the baseline holds **at or below 0.50** of `dependents` AND the sense arm beats
-  it by **at least +0.50**. Both conditions, quoted. This is the shape of every banked win on
+- `PROCEED` - the baseline holds **at or below 0.80** of `dependents` AND the sense arm beats
+  it by **at least +0.20** (owner ruling 2026-12-20; the bar was +0.50). Both conditions, quoted. This is the shape of every banked win on
   the record: a mini run at baseline 0/5 against sense 5/5 preceded a +1.00 cell.
-- `REQUESTION` - the baseline holds **above 0.50**. The question does not discriminate however
+- `REQUESTION` - the baseline holds **above 0.80**, or sense leads by less than +0.20. The question does not discriminate however
   clean the scenario looks, because recall caps at 1.00 and a baseline at B caps the delta at
   `1.00 - B`. The lever is the QUESTION, not the anchor: name, in your artifact, the rows the
   baseline took and the route it used, so the next draft can ask something that route cannot
@@ -110,7 +110,7 @@ Write `$VDIR/results/loop/$REPO/minibench.md`, five headings:
 
     # Verdict              PROCEED, REQUESTION or NO-ANCHOR, and the sentence that decides it
     # Credit table         quoted, with the sense-only rows, the shared rows, the neither rows
-    # The two numbers      baseline dependents recall vs 0.50, and the delta vs +0.50
+    # The two numbers      baseline dependents recall vs 0.80, and the delta vs +0.20
     # Baseline route       how it assembled the set, quoted from baseline_route.py
     # If REQUESTION        the rows the baseline took, and what the next question must defeat
 
@@ -128,8 +128,8 @@ Then write `$VDIR/results/loop/$REPO/minibench.verdict.json`:
 
 - Both arms' transcripts were read from disk, not inferred from an exit code.
 - The credit table output is quoted in `minibench.md`.
-- The baseline's `dependents` recall is stated as a number and compared to 0.50 in writing.
-- The delta is stated as a number and compared to +0.50 in writing.
+- The baseline's `dependents` recall is stated as a number and compared to 0.80 in writing.
+- The delta is stated as a number and compared to +0.20 in writing.
 - Arm health is quoted per arm, and no floored score is believed without it.
 - On `REQUESTION`, every row the baseline cited is listed by id.
 - The verdict JSON exists and parses.

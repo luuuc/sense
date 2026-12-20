@@ -886,6 +886,44 @@ func TestBuildBlastResponseIndirectSpansNewFiles(t *testing.T) {
 	}
 }
 
+// A synthetic plumbing hop (mediator:M sits in its handler's file) never
+// claims a file or a slot ahead of a real dependent: grandnode2's 17 senders
+// of CheckOrderStatusCommand were all pushed past the cap by the mediator:*
+// symbol in each sender's own file.
+func TestBuildBlastResponseSyntheticHopsGoLast(t *testing.T) {
+	r := blast.Result{
+		Symbol:        model.Symbol{ID: 0, Qualified: "Handler.Handle"},
+		Risk:          blast.RiskLow,
+		RiskReasons:   []string{"x"},
+		DirectCallers: []model.Symbol{{ID: 1, Qualified: "mediator:Check", FileID: 1}},
+		AffectedTests: []string{},
+	}
+	for i := int64(10); i < 32; i++ {
+		r.IndirectCallers = append(r.IndirectCallers, blast.CallerHop{
+			Symbol: model.Symbol{ID: i, Qualified: fmt.Sprintf("mediator:Msg%d", i), FileID: i},
+			Via:    model.Symbol{ID: 100 + i, Qualified: fmt.Sprintf("Sender%d.Handle", i)},
+			Hops:   3,
+		})
+	}
+	for i := int64(10); i < 15; i++ {
+		r.IndirectCallers = append(r.IndirectCallers, blast.CallerHop{
+			Symbol: model.Symbol{ID: 100 + i, Qualified: fmt.Sprintf("Sender%d.Handle", i), FileID: i},
+			Via:    model.Symbol{ID: 1, Qualified: "mediator:Check"},
+			Hops:   2,
+		})
+	}
+	r.TotalAffected = len(r.IndirectCallers) + 1
+	files := func(id int64) (string, bool) { return fmt.Sprintf("f%d.cs", id), true }
+
+	resp := BuildBlastResponse(context.Background(), r, files, nil)
+
+	for i, h := range resp.IndirectCallers[:5] {
+		if want := fmt.Sprintf("Sender%d.Handle", 10+i); h.Symbol != want {
+			t.Errorf("indirect[%d] = %s, want %s (real senders before plumbing)", i, h.Symbol, want)
+		}
+	}
+}
+
 // The span pass must reorder ONLY tier-1 hops: tier-2 indirect hops still
 // flow to references untouched and never consume indirect enumeration slots,
 // regardless of their file. And a zero FileID (unknown file) always counts as

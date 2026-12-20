@@ -758,6 +758,9 @@ type pendingEdge struct {
 	// composes edge, and a call's receiver field chain (buildFieldTypes).
 	Field      string
 	FieldChain string
+	// Usings mirrors extract.EmittedEdge.Usings: the C# file's using
+	// directives, which the resolver's namespace lane binds written names through.
+	Usings []extract.Using
 }
 
 func (h *harness) closeParsers() {
@@ -1231,6 +1234,7 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 			TargetInPackage:       e.TargetInPackage,
 			Field:                 e.Field,
 			FieldChain:            e.FieldChain,
+			Usings:                e.Usings,
 		})
 	}
 
@@ -1297,11 +1301,13 @@ func (h *harness) removeStaleFiles() error {
 // resolver can bind an inherited-method call (`Sub#m` with no own `Sub#m`) to
 // the nearest `Ancestor#m`. Built from the in-memory edge buffer — no DB round
 // trip — and keyed by the same qualified names the targets carry.
-func (h *harness) buildAncestry() map[string][]string {
+func (h *harness) buildAncestry(ix *resolve.Index) map[string][]string {
 	ancestry := make(map[string][]string)
 	for _, pe := range h.pendingEdges {
 		if pe.Kind == model.EdgeInherits && pe.SourceQualified != "" && pe.TargetName != "" {
-			ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], pe.TargetName)
+			// A C# base is written by its simple name; the walk needs it namespaced.
+			base := ix.CSharpBaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
+			ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], base)
 		}
 	}
 	return ancestry
@@ -1543,7 +1549,7 @@ func (h *harness) dbGoEmbeddings(qualByID map[int64]string) (map[string][]string
 // resolveOnePending resolves and writes one pending edge, returning the
 // bound target symbol id (0 when the edge dropped).
 func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64, error) {
-	r, ok := st.resolver.Resolve(resolve.Request{
+	req := resolve.Request{
 		Target:                pe.TargetName,
 		Kind:                  pe.Kind,
 		SourceFileID:          pe.FileID,
@@ -1553,7 +1559,18 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 		TargetImportPath:      pe.TargetImportPath,
 		TargetInPackage:       pe.TargetInPackage,
 		FieldChain:            pe.FieldChain,
-	})
+		Usings:                pe.Usings,
+	}
+	// A mediator send reaches every handler's copy of its message symbol.
+	if refs := st.resolver.MediatorTargets(req); len(refs) > 0 {
+		for _, ref := range refs {
+			if err := h.writeResolvedEdge(st, pe, ref.ID, pe.Confidence); err != nil {
+				return 0, err
+			}
+		}
+		return refs[0].ID, nil
+	}
+	r, ok := st.resolver.Resolve(req)
 	if !ok {
 		st.drops.record(r.External)
 		return 0, nil
@@ -1564,25 +1581,30 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 	// Bucket the edge for mixin expansion (model -> macro / macro ->
 	// collaborator), both keyed by the macro's symbol ID.
 	recordMixinEdge(pe.SourceID, r.SymbolID, pe.SourceQualified, st.qualByID, st.macroCallers, st.macroCollaborators)
+	return r.SymbolID, h.writeResolvedEdge(st, pe, r.SymbolID, r.Confidence)
+}
+
+// writeResolvedEdge persists one resolved edge of pe.
+func (h *harness) writeResolvedEdge(st *edgeResolveState, pe pendingEdge, targetID int64, confidence float64) error {
 	edge := &model.Edge{
 		SourceID:   int64Ptr(pe.SourceID),
-		TargetID:   r.SymbolID,
+		TargetID:   targetID,
 		Kind:       pe.Kind,
 		FileID:     pe.FileID,
 		Line:       pe.Line,
-		Confidence: r.Confidence,
+		Confidence: confidence,
 	}
 	if edge.SourceID != nil {
 		if _, werr := sqlite.ExecEdgeStmt(h.ctx, st.edgeStmt, edge); werr != nil {
-			return 0, fmt.Errorf("write edge source=%d target=%s: %w", pe.SourceID, pe.TargetName, werr)
+			return fmt.Errorf("write edge source=%d target=%s: %w", pe.SourceID, pe.TargetName, werr)
 		}
 	} else {
 		if _, werr := h.idx.WriteEdge(h.ctx, edge); werr != nil {
-			return 0, fmt.Errorf("write edge source=%d target=%s: %w", pe.SourceID, pe.TargetName, werr)
+			return fmt.Errorf("write edge source=%d target=%s: %w", pe.SourceID, pe.TargetName, werr)
 		}
 	}
 	st.written++
-	return r.SymbolID, nil
+	return nil
 }
 
 // dropCounts separates the two ok=false outcomes of Resolve: a name that
@@ -1605,7 +1627,8 @@ func (d *dropCounts) record(external bool) {
 // import-path annotation, the go.mod module table and/or the TS/JS module table
 // (each disk walk is skipped entirely when no edge of its language needs it).
 func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables) *resolve.Index {
-	resolver := resolve.NewIndex(refs).WithInheritance(h.buildAncestry())
+	resolver := resolve.NewIndex(refs)
+	resolver.WithInheritance(h.buildAncestry(resolver))
 	h.goLaneActive = false
 	tsLane, rustLane := false, false
 	for i := range h.pendingEdges {

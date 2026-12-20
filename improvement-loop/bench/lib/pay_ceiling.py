@@ -9,7 +9,7 @@ pair cannot return WIN however well the sense arm does - the cell is dead before
 This is the arithmetic killer, run against the unscored validation pair, where it costs
 nothing. It is deliberately mechanical: the judgment phase that reads this run was
 answering "does it discriminate?" (which it did, +0.31) and had no reason to ask "can
-it clear +0.50?" (which it cannot, ceiling +0.375). A floor is not a judgment call, so
+it clear the bar?" (the bar was +0.50 then; that cell's ceiling was +0.375). A floor is not a judgment call, so
 it does not belong to an agent.
 
   RESULTS_DIR=<validation root> python3 pay_ceiling.py <repo> [floor]
@@ -23,7 +23,7 @@ import json
 import os
 import sys
 
-DEFAULT_FLOOR = 0.50
+DEFAULT_FLOOR = 0.20
 
 
 def _runs(root, arm, repo):

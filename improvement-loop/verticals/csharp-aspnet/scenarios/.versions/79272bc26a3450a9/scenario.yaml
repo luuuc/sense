@@ -1,0 +1,158 @@
+name: GrandNode work session - audit what ends in the order-status re-evaluation before a rework
+repo: grandnode2
+contract_symbol: CheckOrderStatusCommandHandler
+contract_file: src/Business/Grand.Business.Checkout/Commands/Handlers/Orders/CheckOrderStatusCommandHandler.cs
+# ------------------------------------------------------------------------------------
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), cycle 1,
+# attempt 1 on this repo. No cycles.jsonl, no minibench on disk: a first draft, not a
+# re-question. Crafted for pitch 33-03 (LEDGER `ruling/grandnode2-for-dispatch-seams`):
+# the scenario where the agent alone fails on a mediator `Send` / DI registration seam.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE (seam_hunt.py --propose, MCP defaults, pinned 78ddbed)
+# ------------------------------------------------------------------------------------
+#   CheckOrderStatusCommandHandler  app caller files 0  SCATTER 0  grep files 1
+#                                   PRECISION 0.00  VERDICT colocated(0dir) + RESOLVER-GAP?
+#   CheckOrderStatusCommand         app caller files 17 SCATTER 2  grep files 19
+#                                   PRECISION 0.89  VERDICT colocated(2dir) + grep-clean
+#   IOrderService                   app caller files 0  holders 69  grep files 80
+#                                   PRECISION 0.00  VERDICT HELD-NOT-CALLED(69)
+#   Chosen: CheckOrderStatusCommandHandler (precision 0.00, the lowest; the 0 is the
+#   resolver gap the pitch builds, not darkness - Handle's only caller in the index is its
+#   own test, sense_graph callers on CheckOrderStatusCommandHandler.Handle).
+#   ring_sweep.py --top 12: zero rings on all twelve anchors -> the "what HOLDS X" kind is
+#   off the menu on this repo.
+#   What a grep prints (recorded, decides nothing): `new CheckOrderStatusCommand` hits 17
+#   prod files, all in Grand.Business.Checkout/Commands/Handlers/{Orders,Shipping}; the 12
+#   gold files contain neither the handler's nor the command's name.
+#
+# ------------------------------------------------------------------------------------
+# AXIS
+# ------------------------------------------------------------------------------------
+# MECHANISM: an in-process mediator. A handler is found by the generic request interface
+# it implements (Grand.Mediator AddGrandMediator scans assemblies), so `Send(new X)` never
+# names its handler, and the handler never names its senders. The dependents sit one and
+# two message hops OUTSIDE the seventeen direct senders, and two of the chains also cross a
+# DI registration (`AddScoped<I, T>`) - one of them on an interface name declared twice in
+# the repo (Grand.Web.Vendor and Grand.Web.AdminShared each declare IOrderViewModelService),
+# where only the AdminShared binding is on the chain.
+#
+# WHAT THE ANSWER IS, THAT IS NOT A LIST OF THE PLACES A NAME APPEARS: the set of entry
+# points whose effect ends in the status re-evaluation, each with the CHAIN of messages
+# (and, where crossed, the start-up binding) that connects it. No gold line names the
+# re-evaluation, its message or its handler; each gold line names a DIFFERENT message, and
+# which message leads to the contract is a fact stated only inside that message's handler.
+#
+# ANSWER FORM: "every entry point that reaches X through dispatch hops" - UNMEASURED in
+# this vertical (answer-forms.md: nothing measured yet, all three sections empty). The
+# nearest measured kind is the occurrence list ("find everything that uses X"); what makes
+# this one different is that the occurrence list (the 17 direct senders) is explicitly NOT
+# the answer, and the answer is reached only by resolving 17 message types to their
+# handlers and then their senders, i.e. the plain arm must run 2+ rounds of grep and open
+# the hop-1 handlers to learn which message each one is.
+#
+# ------------------------------------------------------------------------------------
+# KNOWN GATE CONFLICT - READ BEFORE THE MINI-BENCH
+# ------------------------------------------------------------------------------------
+# `gold_confidence_check.py --group dependents` EXITS 1 on this gold, against both the
+# handler and the command symbol. That is the pitch's red-first design, not a curation
+# miss: at the current index, sense_blast on the handler shows production_affected 0, and
+# on the command it stops at the 17 direct senders (indirect callers are tests only),
+# because no `Send(new X)` -> X-handler edge exists yet. The gold becomes servable only
+# when pitch 33-03's "MediatR dispatch" card (and, for two rows, "DI registration
+# dispatch") lands. Until then a mini-bench measures a sense arm with no reach on these
+# rows. Flagged in author.verdict.json; this phase does not route around the gate.
+#
+# Memorization: memorization_probe.py -> not applicable (2 declared members < 5). Every
+# gold row is a line-level Send/binding site on a pin dated 2026-08-12.
+# ------------------------------------------------------------------------------------
+description: >
+  Before reworking the routine that re-evaluates an order's overall status after a payment
+  or shipping change, find everything outside the order-processing core whose effect ends
+  in that routine. The routine is reached only through an in-process mediator, so no
+  caller names it, and the places that matter are one or two message hops further out,
+  sometimes across a start-up binding.
+
+steps:
+  - name: Map the order-status re-evaluation contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. This
+      application recalculates an order's overall status after its payment or shipping
+      state changes. Find the routine that does that recalculation, the message type that
+      asks for it, and how the application's in-process dispatcher gets from a message to
+      the routine that handles it - including how handlers are made known to the
+      dispatcher at start-up. For each give the file:line, the name of the member or
+      routine it lives in, and one phrase on what it contributes. Then say, in a few
+      sentences, what a rework of that recalculation would have to preserve. A place named
+      without the routine it lives in does not count, and neither does a routine named
+      without the file:line where it is defined.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The recalculation routine, its message, and the dispatcher's lookup, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the order-status re-evaluation contract
+    prompt: >
+      Task: this is the core of the ticket. Widen back out from the routine you just
+      mapped. The places that send its message directly are not what you owe: they sit
+      inside the order-processing core, they say the message's name out loud, and they are
+      one lookup away. What you owe is what sets THOSE in motion - every place where a
+      request from outside the order-processing core starts a chain that ends in the
+      recalculation. The tie is made by dispatch, not by naming: such a place hands a
+      different message to the dispatcher, and the routine handling that message is the
+      one that sends the recalculation's message - so nothing on the place's own lines
+      mentions the recalculation, its message, or its routine. Some chains are two message
+      hops long, and some pass through an abstraction whose implementation is chosen only
+      at start-up; an abstraction's name may be bound more than once in this codebase, and
+      only the binding that actually sits on the chain counts. Find every such place. For
+      each one give the file:line of the hand-off that starts the chain, name the type and
+      member it sits in, and spell out the chain of messages from there to the
+      recalculation. Where a chain crosses an abstraction, also give the file:line where
+      that abstraction is bound to the implementation on the chain. One entry per file is
+      enough; a file:line with nothing named around it does not count, a chain you cannot
+      spell out does not count, and a missed one is an order left in the wrong state that
+      nobody predicted.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every entry point whose effect ends in the recalculation, pinned to its hand-off
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: the contract itself and its dispatch wiring ----
+  - {id: contract-handler, group: contract, match: ['Orders/CheckOrderStatusCommandHandler.cs'], relation: "src/Business/Grand.Business.Checkout/Commands/Handlers/Orders/CheckOrderStatusCommandHandler.cs:26 `public async Task<bool> Handle(CheckOrderStatusCommand request, CancellationToken cancellationToken)` - the recalculation itself; class declared at :10 as `IRequestHandler<CheckOrderStatusCommand, bool>`"}
+  - {id: contract-command, group: contract, match: ['Orders/CheckOrderStatusCommand.cs'], relation: "src/Business/Grand.Business.Core/Commands/Checkout/Orders/CheckOrderStatusCommand.cs:6 `public class CheckOrderStatusCommand : IRequest<bool>` - the message that asks for it"}
+  - {id: contract-dispatch, group: contract, match: ['Grand.Mediator/MediatorServiceCollectionExtensions.cs'], relation: "src/Core/Grand.Mediator/MediatorServiceCollectionExtensions.cs:9 `RequestHandlerTypes = [typeof(IRequestHandler<,>), typeof(IRequestHandler<>)]` - handlers registered by generic interface in AddGrandMediator (:19), never by name"}
+
+  # ---- dependents: one and two dispatch hops outside the 17 direct senders ----
+  - {id: d:stripe-webhook-service, group: dependents, match: ['Services/StripeCheckoutService.cs'], relation: "src/Plugins/Payments.StripeCheckout/Services/StripeCheckoutService.cs:81 `await _mediator.Send(new MarkAsPaidCommand { PaymentTransaction = paymentTransaction });` - in private CreatePaymentTransaction; MarkAsPaidCommandHandler.cs:58 sends CheckOrderStatusCommand"}
+  - {id: d:stripe-webhook-controller, group: dependents, match: ['Controllers/PaymentStripeCheckoutController.cs'], relation: "src/Plugins/Payments.StripeCheckout/Controllers/PaymentStripeCheckoutController.cs:47 `await _stripeCheckoutService.WebHookProcessPayment(Request.Headers[\"Stripe-Signature\"], json);` - WebHook action; through IStripeCheckoutService -> WebHookProcessPayment -> CreatePaymentTransaction -> MarkAsPaidCommand -> CheckOrderStatusCommand"}
+  - {id: d:stripe-binding, group: dependents, match: ['Payments.StripeCheckout/StartupApplication.cs'], relation: "src/Plugins/Payments.StripeCheckout/StartupApplication.cs:16 `services.AddScoped<IStripeCheckoutService, StripeCheckoutService>();` - the only binding that puts the webhook chain's implementation behind the controller's interface field"}
+  - {id: d:vendor-shipment, group: dependents, match: ['Grand.Web.Vendor/Controllers/ShipmentController.cs'], relation: "src/Web/Grand.Web.Vendor/Controllers/ShipmentController.cs:267 `await _mediator.Send(new ShipCommand { Shipment = shipment, NotifyCustomer = true });` - vendor marks shipped; ShipCommandHandler.cs:72 sends CheckOrderStatusCommand (also Delivery at :317, bulk at :457/:484)"}
+  - {id: d:storefront-checkout, group: dependents, match: ['Grand.Web/Controllers/CheckoutController.cs'], relation: "src/Web/Grand.Web/Controllers/CheckoutController.cs:717 `var placeOrderResult = await _mediator.Send(new PlaceOrderCommand());` - customer places order; PlaceOrderCommandHandler.cs:183 sends CheckOrderStatusCommand"}
+  - {id: d:admin-order, group: dependents, match: ['Grand.Web.Admin/Controllers/OrderController.cs'], relation: "src/Web/Grand.Web.Admin/Controllers/OrderController.cs:514 `await mediator.Send(new UpdateOrderItemCommand { Order = order, OrderItem = orderItem });` - admin edits an order line; UpdateOrderItemCommandHandler.cs:72 sends CheckOrderStatusCommand (also Delete :532, Cancel :552, AddProductToOrderDetails :735 via the view-model service)"}
+  - {id: d:admin-shipment, group: dependents, match: ['Grand.Web.Admin/Controllers/ShipmentController.cs'], relation: "src/Web/Grand.Web.Admin/Controllers/ShipmentController.cs:284 `await _mediator.Send(new ShipCommand { Shipment = shipment, NotifyCustomer = true });` - admin marks shipped; ShipCommandHandler -> CheckOrderStatusCommand (also Delivery :340, bulk :494/:514)"}
+  - {id: d:admin-payment-tx, group: dependents, match: ['Grand.Web.Admin/Controllers/PaymentTransactionController.cs'], relation: "src/Web/Grand.Web.Admin/Controllers/PaymentTransactionController.cs:218 `var errors = await _mediator.Send(new CaptureCommand { PaymentTransaction = paymentTransaction });` - admin capture; CaptureCommandHandler.cs:71 sends CheckOrderStatusCommand (also MarkAsPaid :243, Refund :264, RefundOffline :288, Void :309, VoidOffline :333, PartiallyRefund :380/:382, PartiallyPaidOffline :439)"}
+  - {id: d:store-order, group: dependents, match: ['Grand.Web.Store/Controllers/OrderController.cs'], relation: "src/Web/Grand.Web.Store/Controllers/OrderController.cs:466 `await mediator.Send(new UpdateOrderItemCommand { Order = order, OrderItem = orderItem });` - store-manager edits an order line; UpdateOrderItemCommandHandler -> CheckOrderStatusCommand (also Delete :487, Cancel :510, AddProductToOrderDetails :718)"}
+  - {id: d:store-shipment, group: dependents, match: ['Grand.Web.Store/Controllers/ShipmentController.cs'], relation: "src/Web/Grand.Web.Store/Controllers/ShipmentController.cs:311 `await _mediator.Send(new ShipCommand { Shipment = shipment, NotifyCustomer = true });` - store-manager marks shipped; ShipCommandHandler -> CheckOrderStatusCommand (also Delivery :373, bulk :541/:563)"}
+  - {id: d:store-payment-tx, group: dependents, match: ['Grand.Web.Store/Controllers/PaymentTransactionController.cs'], relation: "src/Web/Grand.Web.Store/Controllers/PaymentTransactionController.cs:238 `var errors = await _mediator.Send(new CaptureCommand { PaymentTransaction = paymentTransaction });` - store-manager capture; CaptureCommandHandler -> CheckOrderStatusCommand (also :266 :290 :317 :341 :368 :421 :424 :488)"}
+  - {id: d:order-vm-service, group: dependents, match: ['Grand.Web.AdminShared/Services/OrderViewModelService.cs'], relation: "src/Web/Grand.Web.AdminShared/Services/OrderViewModelService.cs:1146 `await _mediator.Send(new InsertOrderItemCommand { Order = order, OrderItem = orderItem, Product = product });` - inside AddProductToOrderDetails (:1014); InsertOrderItemCommandHandler.cs:59 sends CheckOrderStatusCommand"}
+  - {id: d:order-vm-binding, group: dependents, match: ['Grand.Web.AdminShared/Startup/StartupApplication.cs'], relation: "src/Web/Grand.Web.AdminShared/Startup/StartupApplication.cs:48 `services.AddScoped<IOrderViewModelService, OrderViewModelService>();` - binds the AdminShared interface the Admin/Store OrderControllers inject; the same-named Grand.Web.Vendor binding (Vendor/Startup/StartupApplication.cs:16) is NOT on the chain - Vendor's OrderViewModelService sends no InsertOrderItemCommand"}

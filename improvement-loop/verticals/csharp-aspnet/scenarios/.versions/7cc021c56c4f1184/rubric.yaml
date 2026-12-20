@@ -1,0 +1,214 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# WHY map_quality carries the most weight: the axis is RETENTION BEHIND AN ABSTRACTION.
+# The places that matter never name the order-storage service; they hold a different
+# abstraction whose implementation holds it. What separates a good answer is that link,
+# not the matched line.
+#
+# Expanded to the seven-step session (03-expand). The contract and dependents step
+# criteria are carried over unchanged from the probe rubric.
+#
+# Step names MUST match scenarios/grandnode2.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to safely rework the service through which
+  orders are stored, searched and loaded - its surface and its lifetime. Score for that
+  agent, not a human reader. A perfect answer leaves the agent knowing two things. First,
+  the abstraction the service is published as, its implementation, and the start-up
+  registration that binds them and sets the lifetime, each at file:line and attributed to
+  its type. Second, every place outside the business layer that keeps a handle on the
+  service: the ones that take it directly, and - the ones that matter most - the ones that
+  hold a different abstraction whose implementation holds the service, each pinned to the
+  field or property that holds the handle, with the abstraction and the carrying
+  implementation named. A weak answer lists only the places that name the service; names a
+  holder without the abstraction and implementation that connect it; trusts an abstraction
+  name that is declared more than once without checking which implementation is bound; or
+  collapses a set into "the admin controllers".
+
+steps:
+  - name: Orient in the codebase
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer give the application's shape, how the source is split into projects
+          and deployable parts, and where the checkout and order logic sits relative to the web
+          front ends and the add-on modules? Does it say how services are registered at start-up
+          and injected, which is what the later steps turn on?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each claim anchored to a file:line - a project, a start-up registration, a
+          representative service - rather than to a folder name or a description?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain why the layout matters for the ticket, rather than listing
+          folders?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag what it assumed about the layout without checking, rather than presenting
+          a guess as the map?
+
+  - name: Map the order-storage service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the service's abstraction, its implementation, and the
+          start-up registration that binds them and fixes the lifetime? Does it make clear
+          that consumers receive the service by injection through the abstraction, which is
+          the fact the next step turns on? Could the next step act from this map with
+          targeted lookups instead of exploring again?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each of those pieces tied to an exact file:line and the type it lives in,
+          rather than a file name or a description?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say what a rework of the service's surface or lifetime would have
+          to preserve, grounded in what the service actually exposes and how it is
+          registered rather than in generic advice?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it did not verify - for example whether the service is
+          registered anywhere besides the one binding it found - rather than presenting the
+          map as complete without checking?
+
+  - name: Trace the write path
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer follow an order from where a placed order is handed to the service,
+          through the work that runs right after it in the same request, the status write-back,
+          cancellation and deletion? Does it say that deletion only marks the order rather than
+          removing it, and mark each stage inline or asynchronous, including work nobody awaits?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each stage tied to the file:line of the call into the service and the routine it
+          lives in?
+      justification:
+        weight: 0.20
+        question: |
+          Is each inline/asynchronous label grounded in the code - an awaited call, a background
+          job, a discarded task - rather than asserted?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say which stages it did not trace to the end, for example handlers
+          reached through events, rather than presenting the path as complete?
+
+  - name: Audit every dependent of the order-storage service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the places outside the business layer that keep a handle on
+          the service, including the ones that never name it because they hold a different
+          abstraction whose implementation holds it? Does it connect each indirect holder to
+          the abstraction it holds and the implementation that carries the handle, rather
+          than only naming the place? Does it avoid presenting the direct holders as the
+          whole answer?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each entry pinned to the file:line of the field or property that holds the
+          handle, with its type named, and is each carrying implementation pinned to the
+          file:line where it holds the service?
+      justification:
+        weight: 0.20
+        question: |
+          For each indirect holder, is the link justified step by step - which abstraction
+          is held, which implementation is bound or chosen behind it, and where that
+          implementation holds the service - rather than asserted? Where an abstraction name
+          is declared more than once, does the answer say why the implementation it cites is
+          the one behind the field?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say where its search could have missed a holder - implementations
+          chosen at runtime, properties on request objects, plug-ins with their own
+          registrations - rather than claiming completeness it did not check?
+
+  - name: Trace the guards on a live order
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find where a loaded order is refused because it is absent or marked
+          deleted, where listings filter such orders out, and where the check also decides who may
+          see the order? Does it notice that the lookup by identifier returns deleted orders, so
+          each caller must check, and where two guards decide the same question differently?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each guard pinned to the file:line of the check and named by its enclosing
+          routine?
+      justification:
+        weight: 0.20
+        question: |
+          Does it say in one phrase what each guard protects against, grounded in the
+          condition on that line?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say how far it searched for guards and which kinds of caller it did not
+          check, rather than claiming every lookup is guarded?
+
+  - name: Assess the blast radius of reworking the order-storage service
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer rank holders and dependents by risk, separating the ones that would fail
+          loudly at start-up or on the first request from the ones that would keep running against a
+          stale or wrongly scoped instance? Does it carry the indirect holders found in the audit
+          into the ranking rather than ranking only the places that name the service?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each risk tied to the file:line and the type or routine that carries it, rather than
+          to a file or an area?
+      justification:
+        weight: 0.20
+        question: |
+          Is each ranking justified by how that dependent reaches the service and what it does
+          with it, rather than by intuition?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say which dependents it could not rank with confidence and what it
+          would check to settle them?
+
+  - name: Produce the change + verification map
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Is this a map a teammate could land the change from: the edits to the service and its
+          registration, every holder and dependent grouped by area, and the existing tests that must
+          change? Does it carry the indirect holders, not only the direct ones?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every edit, dependent and test at a file:line with its enclosing type or routine,
+          and each test at its class or the shared setup that builds its fixtures?
+      justification:
+        weight: 0.20
+        question: |
+          Does it say why each test must change - which behaviour it pins that moves - rather
+          than listing every test that mentions orders?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag behaviour that no existing test covers, rather than implying the listed
+          tests are enough?

@@ -554,12 +554,14 @@ the dead report. Start there rather than here once your language is full-tier.
 **Full tier (dedicated extractors):** Go (`golang/`, no framework, ~785 LOC);
 Ruby (`ruby/`, Rails associations/callbacks/routes/Stimulus/Turbo, ~910);
 Python (`python/`, Django + FastAPI, ~380 + `framework.go` ~550); TypeScript/JS
-(`tsjs/`, React JSX, ~1085); Rust (`rust/`, none, ~860); ERB (`erb/`, Stimulus/
+(`tsjs/`, React JSX, ~1085); Rust (`rust/`, Axum, ~2125); PHP (`php/`, Laravel,
+~1790); C# (`csharp/`, a walker for namespaces, typed receivers, MediatR and DI
+registrations, ~840, run on top of its `langspec` config); ERB (`erb/`, Stimulus/
 Turbo/Importmap cross-language, ~250).
 
 **Standard tier (langSpec configs):** Java, Kotlin (custom `CallNameFn`), C#
-(`InheritKinds` for `base_list`), C++ (`::` separator), C (functions/structs
-only), PHP (`\` separator), Scala (field-based inheritance). Read the simplest
+(`InheritKinds` for `base_list`, plus the `csharp/` walker above), C++ (`::`
+separator), C (functions/structs only), Scala (field-based inheritance). Read the simplest
 (`c.go`) first to learn the pattern, then `java.go` for a fuller example with
 inheritance fields.
 

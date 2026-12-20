@@ -1,0 +1,174 @@
+name: GrandNode work session - audit what keeps the order-storage service alive before a rework
+repo: grandnode2
+contract_symbol: IOrderService
+contract_file: src/Business/Grand.Business.Core/Interfaces/Checkout/Orders/IOrderService.cs
+# ------------------------------------------------------------------------------------
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), RE-QUESTION.
+# Previous yaml kept as grandnode2.yaml.dispatch-chain.bak.
+#
+# ------------------------------------------------------------------------------------
+# TRAJECTORY (every cycle on disk: results/loop/grandnode2/cycles.jsonl, minibench.md)
+# ------------------------------------------------------------------------------------
+#   cycle 1  minibench  CheckOrderStatusCommandHandler, "entry points one/two mediator
+#            hops out"   baseline 1.00 (13/13), sense 1.00, delta +0.00
+#            -> ABOVE the window on the baseline side (baseline > 0.50). The plain arm
+#            built a regex `Send(new X)` -> `IRequestHandler<X` graph in two scripts and
+#            closed every row at path:line, 435 s of a 496 s wall.
+#   cycle 2  author     NO-ANCHOR, no measurement -> no side.
+#   This draft corrects FROM THE HIGH SIDE (baseline 1.00) and aims at a baseline near
+#   0.33: four of twelve rows are direct holders a grep prints, eight are not.
+#
+# SUPERSEDED QUESTION: "every place outside the order-processing core whose request
+# starts a mediator chain that ends in the order-status recalculation" - killed by
+# baseline 1.00 / sense 1.00 at n=1.
+#
+# WHY THE ANCHOR MOVED (the RE-QUESTION law says keep it; the gate could not be met):
+# with the mediator edge now indexed, sense_blast at MCP defaults on
+# CheckOrderStatusCommandHandler shows production_affected 21 but only 3 files outside
+# Grand.Business.Checkout (StripeCheckoutService.cs, Grand.Web CheckoutController.cs,
+# Grand.Web.Admin OrderController.cs); the 20-row indirect cap fills with the 17 core
+# handlers and their tests. Same on mediator:CheckOrderStatusCommand (37 affected, same 3
+# outside files) and on the CheckOrderStatusCommand class. No question on that anchor can
+# hold twelve shown dependent files across six areas; gold_confidence_check on the old
+# gold: "gold rows: 13 shown: 1 missing: 12". The new anchor is the service that same
+# handler holds (CheckOrderStatusCommandHandler.cs:13 `private readonly IOrderService
+# _orderService;`) and writes through (:34 `_orderService.UpdateOrder`) - the next
+# contract in, not a re-scout.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE (seam_hunt.py --propose, MCP defaults, pinned 78ddbed)
+# ------------------------------------------------------------------------------------
+#   IOrderService                   app caller files 0  holders 69  grep files 80
+#                                   PRECISION 0.00  SCATTER 0 (callers)
+#                                   VERDICT colocated(0dir) + GREP-NOISY + HELD-NOT-CALLED(69)
+#     The 0.00 is "no call edges land on the interface type itself", not darkness: the
+#     holder figure is 69 of 80 grep files (0.86). Ranks, never kills.
+#   CheckOrderStatusCommandHandler  app caller files 1  SCATTER 1  grep files 1
+#                                   PRECISION 1.00  VERDICT colocated(1dir) + grep-clean
+#   IShipmentService                app caller files 0  holders 19  grep files 25
+#                                   PRECISION 0.00  VERDICT HELD-NOT-CALLED(19)
+#   Shown blast on IOrderService (mcp_probe, defaults): production_affected 89,
+#   affected_via_composition 68, retained_via_interfaces 8 ("complete and not counted
+#   above"); 77 prod files across 10 areas (Grand.Business.Checkout 29, Grand.Web 13,
+#   Grand.Web.Admin 12, AdminShared 6, Store 6, Vendor 6, Payments.StripeCheckout 2,
+#   Module.ScheduledTasks 1, Widgets.FacebookPixel 1, DiscountRules.Standard 1).
+#   ring_sweep.py --top 12: zero rings on its twelve anchors - IOrderService was not
+#   among them. Its own blast carries an 8-row ring, so the "what HOLDS X" kind is on
+#   the menu for THIS anchor.
+#   What a grep prints (recorded, decides nothing): `IOrderService` in 80 app files; the
+#   8 ring files contain `OrderService` zero times each (grep -c, per file).
+#
+# ------------------------------------------------------------------------------------
+# AXIS
+# ------------------------------------------------------------------------------------
+# MECHANISM: a narrowed interface retained in a field. A controller (or a request object)
+# holds a DIFFERENT abstraction - a view-model service or a payment provider - and the
+# start-up binding (`AddScoped<IXViewModelService, XViewModelService>`) or the runtime
+# choice puts behind it an implementation whose constructor takes the order-storage
+# service. The holder's file never names the contract; the link is established in two
+# files it never mentions (the binding and the implementation).
+#
+# WHAT THE ANSWER IS, THAT IS NOT A LIST OF THE PLACES A NAME APPEARS: the set of holders
+# that keep the order-storage service alive one interface indirection away, each with the
+# abstraction it holds and the implementation that carries the handle. Eight of the twelve
+# gold files never contain the contract's name; the four that do are direct holders kept
+# as the scattered periphery outside the web projects.
+#
+# ANSWER FORM: "what HOLDS X, including behind an interface-typed field" - UNMEASURED in
+# this vertical (answer-forms.md: all three sections still "nothing measured yet"). It is
+# the bench's strongest measured kind elsewhere (+0.58..+1.00 on four Go cells), and it
+# is available here only because this anchor's shown blast has a non-empty ring. It is
+# not the form cycle 1 failed on (a mediator call chain, which a regex graph closed).
+#
+# WINDOW ARITHMETIC: if the plain arm takes all four direct holders from its first grep
+# and none of the ring, it sits at 4/12 = 0.33; it stays at or below 0.50 while it finds
+# at most two of the eight ring rows. Sense needs >= 0.83 (10/12) for +0.50; one
+# sense_blast on the contract shows all twelve files.
+#
+# Memorization: memorization_probe.py IOrderService -> "only 0 member(s) declared (< 5) -
+# too few to score recitation, bar inapplicable". Every gold row is a line-level field
+# declaration on the 2026-08-12 pin.
+# ------------------------------------------------------------------------------------
+description: >
+  Before reworking the service that stores and looks up orders - its surface and its
+  lifetime - find everything outside the business layer that keeps a handle on it. Most
+  of the places that matter never name it: they hold a different abstraction whose
+  implementation, chosen at start-up or at runtime, holds the order-storage service.
+
+steps:
+  - name: Map the order-storage service contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. This
+      application has one service through which orders are stored, searched and loaded.
+      Find the abstraction that service is published as, the implementation behind it,
+      and the start-up registration that binds the two and sets its lifetime. For each
+      give the file:line, the name of the type or member it lives in, and one phrase on
+      what it contributes. Then say, in a few sentences, what a rework of that service's
+      surface or lifetime would have to preserve. A place named without the type it lives
+      in does not count, and neither does a type named without the file:line where it is
+      defined.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The service abstraction, its implementation, and its start-up binding, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the order-storage service contract
+    prompt: >
+      Task: this is the core of the ticket. Find everything outside the business layer
+      that keeps a handle on the service you just mapped, so that a change to its surface
+      or its lifetime surprises nobody. Places that take it straight into their own
+      constructor are the easy half. The half I am worried about never mentions it at
+      all: such a place holds a different abstraction in a field or a property, and the
+      implementation that ends up behind that abstraction - bound at start-up, or picked
+      at runtime - is what takes the order-storage service. The handle is established in
+      files the holder itself never names. For every such place give the file:line of the field or property through which it
+      holds the handle and name the type it sits in. For the indirect ones also name the
+      abstraction it holds and the implementation that carries the handle, with the
+      file:line where that implementation holds the service. One entry per file is
+      enough; a file:line with nothing named around it does not count, and a holder you
+      missed is a disposed or half-migrated service that nobody predicted.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every holder of the order-storage service, direct and one abstraction away, pinned to its field
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: the contract, its implementation, its binding ----
+  - {id: contract-interface, group: contract, match: ['Checkout/Orders/IOrderService.cs'], relation: "src/Business/Grand.Business.Core/Interfaces/Checkout/Orders/IOrderService.cs:11 `public interface IOrderService` - the published contract"}
+  - {id: contract-impl, group: contract, match: ['Services/Orders/OrderService.cs'], relation: "src/Business/Grand.Business.Checkout/Services/Orders/OrderService.cs:18 `public class OrderService : IOrderService` - the only implementation"}
+  - {id: contract-binding, group: contract, match: ['Grand.Business.Checkout/Startup/StartupApplication.cs'], relation: "src/Business/Grand.Business.Checkout/Startup/StartupApplication.cs:45 `serviceCollection.AddScoped<IOrderService, OrderService>();` - binding and lifetime"}
+
+  # ---- dependents: one interface indirection away (the ring; file never names the contract) ----
+  - {id: d:admin-affiliate, group: dependents, match: ['Grand.Web.Admin/Controllers/AffiliateController.cs'], relation: "src/Web/Grand.Web.Admin/Controllers/AffiliateController.cs:35 `private readonly IAffiliateViewModelService _affiliateViewModelService;` - bound at AdminShared/Startup/StartupApplication.cs:25 to AffiliateViewModelService, which holds IOrderService at AffiliateViewModelService.cs:29 and calls SearchOrders at :188"}
+  - {id: d:admin-discount, group: dependents, match: ['Grand.Web.Admin/Controllers/DiscountController.cs'], relation: "src/Web/Grand.Web.Admin/Controllers/DiscountController.cs:56 `private readonly IDiscountViewModelService _discountViewModelService;` - bound at AdminShared Startup :40 to DiscountViewModelService, which holds IOrderService at DiscountViewModelService.cs:81 (GetOrderById at :424)"}
+  - {id: d:admin-document, group: dependents, match: ['Grand.Web.Admin/Controllers/DocumentController.cs'], relation: "src/Web/Grand.Web.Admin/Controllers/DocumentController.cs:21 `private readonly IDocumentViewModelService _documentViewModelService;` - bound at AdminShared Startup :41 to DocumentViewModelService, which holds IOrderService at DocumentViewModelService.cs:29 (GetOrderById at :104, :167)"}
+  - {id: d:admin-giftvoucher, group: dependents, match: ['Grand.Web.Admin/Controllers/GiftVoucherController.cs'], relation: "src/Web/Grand.Web.Admin/Controllers/GiftVoucherController.cs:32 `private readonly IGiftVoucherViewModelService _giftVoucherViewModelService;` - bound at AdminShared Startup :43 to GiftVoucherViewModelService, which holds IOrderService at GiftVoucherViewModelService.cs:232 (GetOrderByOrderItemId at :129)"}
+  - {id: d:store-discount, group: dependents, match: ['Grand.Web.Store/Controllers/DiscountController.cs'], relation: "src/Web/Grand.Web.Store/Controllers/DiscountController.cs:50 `private readonly IDiscountViewModelService _discountViewModelService;` - same AdminShared binding (:40) to DiscountViewModelService, which holds IOrderService at :81"}
+  - {id: d:store-giftvoucher, group: dependents, match: ['Grand.Web.Store/Controllers/GiftVoucherController.cs'], relation: "src/Web/Grand.Web.Store/Controllers/GiftVoucherController.cs:18 `private readonly IGiftVoucherViewModelService _giftVoucherViewModelService;` - same AdminShared binding (:43) to GiftVoucherViewModelService, which holds IOrderService at :232"}
+  - {id: d:vendor-merchandise-return, group: dependents, match: ['Grand.Web.Vendor/Controllers/MerchandiseReturnController.cs'], relation: "src/Web/Grand.Web.Vendor/Controllers/MerchandiseReturnController.cs:39 `private readonly IMerchandiseReturnViewModelService _merchandiseReturnViewModelService;` - bound at Vendor/Startup/StartupApplication.cs:18 to the Vendor MerchandiseReturnViewModelService, which holds IOrderService at Vendor/Services/MerchandiseReturnViewModelService.cs:29; the interface is the Vendor one (using Grand.Web.Vendor.Interfaces at :12), not the same-named AdminShared one bound at AdminShared Startup :51"}
+  - {id: d:storefront-payment-info, group: dependents, match: ['Features/Models/Checkout/GetPaymentInfo.cs'], relation: "src/Web/Grand.Web/Features/Models/Checkout/GetPaymentInfo.cs:9 `public IPaymentProvider PaymentMethod { get; set; }` - request object filled at CheckoutController.cs:651/:1008 with the runtime-selected provider; of three IPaymentProvider implementations, StripeCheckoutPaymentProvider holds IOrderService (:16)"}
+
+  # ---- dependents: direct holders outside the web projects (name the contract) ----
+  - {id: d:scheduled-cancel, group: dependents, match: ['BackgroundServices/CancelOrderScheduledTask.cs'], relation: "src/Modules/Grand.Module.ScheduledTasks/BackgroundServices/CancelOrderScheduledTask.cs:9 `private readonly IOrderService _orderService;` - background task, CancelExpiredOrders at :26"}
+  - {id: d:discount-rule-spent, group: dependents, match: ['Providers/HadSpentAmountDiscountRule.cs'], relation: "src/Plugins/DiscountRules.Standard/Providers/HadSpentAmountDiscountRule.cs:11 `private readonly IOrderService _orderService;` - discount-rule plug-in, SearchOrders at :47"}
+  - {id: d:fb-pixel-widget, group: dependents, match: ['Components/WidgetsFacebookPixelViewComponent.cs'], relation: "src/Plugins/Widgets.FacebookPixel/Components/WidgetsFacebookPixelViewComponent.cs:16 `private readonly IOrderService _orderService;` - widget view component, GetOrderById at :85"}
+  - {id: d:stripe-provider, group: dependents, match: ['Payments.StripeCheckout/StripeCheckoutPaymentProvider.cs'], relation: "src/Plugins/Payments.StripeCheckout/StripeCheckoutPaymentProvider.cs:16 `private readonly IOrderService _orderService;` - payment plug-in provider, GetOrderByGuid at :84; also the carrier behind GetPaymentInfo's provider property"}

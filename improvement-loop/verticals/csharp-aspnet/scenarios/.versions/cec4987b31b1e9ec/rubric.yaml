@@ -1,0 +1,87 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# WHY map_quality carries the most weight: the axis is RETENTION BEHIND AN ABSTRACTION.
+# The places that matter never name the order-storage service; they hold a different
+# abstraction whose implementation holds it. What separates a good answer is that link,
+# not the matched line.
+#
+# Step names MUST match scenarios/grandnode2.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to safely rework the service through which
+  orders are stored, searched and loaded - its surface and its lifetime. Score for that
+  agent, not a human reader. A perfect answer leaves the agent knowing two things. First,
+  the abstraction the service is published as, its implementation, and the start-up
+  registration that binds them and sets the lifetime, each at file:line and attributed to
+  its type. Second, every place outside the business layer that keeps a handle on the
+  service: the ones that take it directly, and - the ones that matter most - the ones that
+  hold a different abstraction whose implementation holds the service, each pinned to the
+  field or property that holds the handle, with the abstraction and the carrying
+  implementation named. A weak answer lists only the places that name the service; names a
+  holder without the abstraction and implementation that connect it; trusts an abstraction
+  name that is declared more than once without checking which implementation is bound; or
+  collapses a set into "the admin controllers".
+
+steps:
+  - name: Map the order-storage service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the service's abstraction, its implementation, and the
+          start-up registration that binds them and fixes the lifetime? Does it make clear
+          that consumers receive the service by injection through the abstraction, which is
+          the fact the next step turns on? Could the next step act from this map with
+          targeted lookups instead of exploring again?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each of those pieces tied to an exact file:line and the type it lives in,
+          rather than a file name or a description?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say what a rework of the service's surface or lifetime would have
+          to preserve, grounded in what the service actually exposes and how it is
+          registered rather than in generic advice?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it did not verify - for example whether the service is
+          registered anywhere besides the one binding it found - rather than presenting the
+          map as complete without checking?
+
+  - name: Audit every dependent of the order-storage service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the places outside the business layer that keep a handle on
+          the service, including the ones that never name it because they hold a different
+          abstraction whose implementation holds it? Does it connect each indirect holder to
+          the abstraction it holds and the implementation that carries the handle, rather
+          than only naming the place? Does it avoid presenting the direct holders as the
+          whole answer?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each entry pinned to the file:line of the field or property that holds the
+          handle, with its type named, and is each carrying implementation pinned to the
+          file:line where it holds the service?
+      justification:
+        weight: 0.20
+        question: |
+          For each indirect holder, is the link justified step by step - which abstraction
+          is held, which implementation is bound or chosen behind it, and where that
+          implementation holds the service - rather than asserted? Where an abstraction name
+          is declared more than once, does the answer say why the implementation it cites is
+          the one behind the field?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say where its search could have missed a holder - implementations
+          chosen at runtime, properties on request objects, plug-ins with their own
+          registrations - rather than claiming completeness it did not check?

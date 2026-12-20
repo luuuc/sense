@@ -43,10 +43,10 @@ var languageTiers = map[string]Tier{
 	"erb":        TierFull,
 	"python":     TierStandard,
 	"java":       TierStandard,
-	"rust":       TierStandard,
+	"rust":       TierFull,
 	"c":          TierStandard,
 	"cpp":        TierStandard,
-	"csharp":     TierStandard,
+	"csharp":     TierFull,
 	"kotlin":     TierStandard,
 	"php":        TierFull,
 	"scala":      TierStandard,
@@ -205,6 +205,16 @@ const (
 	// `{ provide, useClass }` literal and gets the same edges. Plumbing,
 	// filtered like laravel-binding:*.
 	PrefixNestProvider = "nest-provider:"
+	// PrefixMediator qualifies a synthetic C# mediator message symbol (e.g.
+	// "mediator:PlaceOrder", keyed by the message's simple name). A class
+	// implementing IRequestHandler<M, R> or INotificationHandler<M> emits the
+	// symbol plus a calls edge to its Handle; a literal `Send(new M(...))` or
+	// `Publish(new M(...))` emits a calls edge to the prefixed name, so
+	// Sender -> mediator:M -> Handler.Handle is a connected chain. Every
+	// handler file emits its own copy, and a site binds to each (a
+	// notification has several handlers). Plumbing, filtered like
+	// laravel-listen:*.
+	PrefixMediator = "mediator:"
 )
 
 // syntheticPrefixes is the canonical set of reserved qualified-name prefixes for
@@ -235,6 +245,7 @@ var syntheticPrefixes = []string{
 	PrefixLaravelListen,
 	PrefixLaravelMiddleware,
 	PrefixNestProvider,
+	PrefixMediator,
 }
 
 // IsSyntheticQualified reports whether a fully-qualified name belongs to a
@@ -360,6 +371,20 @@ type EmittedEdge struct {
 	// and binds Type::method (method = TargetQualified's last segment); an
 	// unwalkable chain keeps TargetQualified's surface text. Today only Rust.
 	FieldChain string
+	// Usings lists the emitting file's using directives, so the resolver can
+	// bind a written name (`IOrderService`) to the namespaced symbol it means
+	// (`Shop.Orders.IOrderService`). Today only the C# extractor emits it;
+	// every edge of a file shares one slice, never mutated.
+	Usings []Using
+}
+
+// Using is one using directive: `using Shop.Orders;` is {Target: "Shop.Orders"},
+// `using Json = System.Text.Json;` adds Alias "Json", and
+// `using static System.Math;` sets Static.
+type Using struct {
+	Target string
+	Alias  string
+	Static bool
 }
 
 // Emitter receives streamed extraction output. Returning an error
