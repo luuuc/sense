@@ -96,9 +96,10 @@ func declaratorNames(decl *sitter.Node, source []byte) []string {
 // typeName reduces a written type to the name the resolver binds: `IFoo?`,
 // `List<IFoo>` and `IFoo[]` all name their base type, and a qualified type
 // keeps its qualifier as written (`OrderModel.Line`, `Core.Settings.Global`),
-// which the namespace lane resolves from the file's scopes. A predefined type
-// (int, string, void) or an inferred one (var) names nothing and returns "":
-// a primitive is not a relationship.
+// which the namespace lane resolves from the file's scopes. `global::` (or an
+// extern alias) only says where the name starts, so `global::Shop.Clock` is
+// `Shop.Clock`. A predefined type (int, string, void) or an inferred one (var)
+// names nothing and returns "": a primitive is not a relationship.
 func typeName(n *sitter.Node, source []byte) string {
 	if n == nil {
 		return ""
@@ -108,12 +109,10 @@ func typeName(n *sitter.Node, source []byte) string {
 		return extract.Text(n, source)
 	case "generic_name", "nullable_type", "array_type":
 		return typeName(n.NamedChild(0), source)
+	case "alias_qualified_name":
+		return typeName(n.ChildByFieldName("name"), source)
 	case "qualified_name":
-		name := typeName(n.ChildByFieldName("name"), source)
-		if q := typeName(n.ChildByFieldName("qualifier"), source); q != "" && name != "" {
-			return q + "." + name
-		}
-		return name
+		return typeName(n.ChildByFieldName("qualifier"), source) + "." + typeName(n.ChildByFieldName("name"), source)
 	}
 	return ""
 }

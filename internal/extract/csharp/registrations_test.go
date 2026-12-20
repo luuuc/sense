@@ -22,18 +22,20 @@ public class Startup
         services.AddHostedService<CleanupWorker>();
         services.AddDbContext<Shop.Data.ShopContext>(o => o.UseSqlServer());
         services.AddScoped<List<int>>();
+        services.AddSingleton<global::Shop.Billing.Invoicer>();
+        services.AddSingleton<string>("tenant");
         var all = items.Select<Order, int>(o => o.Id);
         services.AddScoped(typeof(IFoo), typeof(Foo));
     }
 }
 `)
-	for _, typ := range []string{"IOrderService", "OrderService", "Clock", "CleanupWorker", "Shop.Data.ShopContext", "List"} {
+	for _, typ := range []string{"IOrderService", "OrderService", "Clock", "CleanupWorker", "Shop.Data.ShopContext", "List", "Shop.Billing.Invoicer"} {
 		e := em.edge(t, model.EdgeReferences, "Startup.ConfigureServices", typ)
 		if e.Confidence != extract.ConfidenceStatic {
 			t.Errorf("%s confidence = %v, want %v", typ, e.Confidence, extract.ConfidenceStatic)
 		}
 	}
-	for _, typ := range []string{"Order", "int", "IFoo", "Foo"} {
+	for _, typ := range []string{"Order", "int", "string", "", "IFoo", "Foo", "Billing.Invoicer"} {
 		em.noEdge(t, model.EdgeReferences, "Startup.ConfigureServices", typ)
 	}
 }
