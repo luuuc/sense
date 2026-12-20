@@ -302,6 +302,16 @@ _log() { echo "[$(timestamp)] [sense-local] $*" >&2; }
 # CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 in the session env so nothing reads or
 # writes it. repo_dir is always under $SENSE_BENCH_ROOT, so this can never
 # touch a real project's memory.
+# clean_new_untracked <repo_dir> <snapshot> <removed_log>: delete untracked files
+# that are not in the snapshot (never .sense/), and list them in removed_log.
+clean_new_untracked() {
+  git -C "$1" ls-files --others --exclude-standard | sort \
+    | comm -13 "$2" - | grep -v '^\.sense/' > "$3" || true
+  while IFS= read -r f; do rm -f "$1/$f"; done < "$3"
+  [[ -s "$3" ]] && _log "  removed $(wc -l < "$3" | tr -d ' ') file(s) the arm left in the clone (see $3)"
+  return 0
+}
+
 session_memory_dir() {
   local repo_dir="$1"
   printf '%s/.claude/projects/%s/memory' "$HOME" "$(printf '%s' "$repo_dir" | sed 's#[/._]#-#g')"
@@ -679,6 +689,16 @@ PY
         rm -rf "$mem_dir"
       fi
 
+      # Untracked-leftover guard (the rust-axum/synctv contamination, ported from
+      # opencode-run.sh): an arm can write its answer into the clone under a name it
+      # chose (ROOM_SERVICE_DEPENDENTS.txt), and the NEXT draw on that clone reads it
+      # as a head start. Snapshot the untracked set now, after setup (the sense
+      # surface and .sense/ are already in place, so they are preserved), and delete
+      # anything NEW once the arm is finished, survey turn included. The names
+      # removed are kept in the run dir so a leftover is visible, not silent.
+      untracked_snap="$result_dir/untracked-snapshot.txt"
+      git -C "$repo_dir" ls-files --others --exclude-standard | sort > "$untracked_snap"
+
       timestamp_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
       start=$(date +%s)
       set +e
@@ -887,6 +907,7 @@ print('true' if d.get('valid') is not False else 'false')
           _log "  WARN: no session_id in transcript.json - survey skipped"
         fi
       fi
+      clean_new_untracked "$repo_dir" "$untracked_snap" "$result_dir/untracked-removed.txt"
     done
     done
   done
