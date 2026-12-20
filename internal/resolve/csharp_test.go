@@ -181,6 +181,11 @@ func TestCSharpAliasBeatsAPlainUsing(t *testing.T) {
 	mustBind(t, ix, csharpCall("GlobalSettings", "Bit.Core.Billing.PricingClient.Run", 5, usings...), 1)
 	// An alias for a namespace rewrites the qualifier.
 	mustBind(t, ix, csharpCall("Cfg.GlobalSettings", "Bit.Core.Billing.PricingClient.Run", 5, "Cfg=Bit.Core.Settings"), 1)
+	// An alias names a namespace without importing it: a bare type from it
+	// stays unbound, as the C# compiler would leave it.
+	if r, ok := ix.Resolve(csharpCall("GlobalSettings", "Bit.Core.Billing.PricingClient.Run", 5, "Cfg=Bit.Core.Settings")); ok && r.Confidence == 1.0 {
+		t.Errorf("an alias imported its namespace: bound id=%d", r.SymbolID)
+	}
 }
 
 // `using static` makes a type's methods callable bare.

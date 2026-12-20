@@ -73,6 +73,7 @@ public class Report
 
     public void Count(int audit) { audit.Record(); }
     public void Each(IList items) { items.ForAll(audit => audit.Flush()); }
+    public void Pair(IList items) { items.Zip((audit, i) => audit.Mark()); }
     public void Keep() { audit.Close(); }
     public void Later() { Defer(delegate { audit.Open(); }); }
 }
@@ -82,5 +83,7 @@ public class Report
 	em.edge(t, model.EdgeCalls, "Report.Count", "audit.Record")
 	em.noEdge(t, model.EdgeCalls, "Report.Each", "IAudit.Flush")
 	em.edge(t, model.EdgeCalls, "Report.Each", "audit.Flush")
+	em.noEdge(t, model.EdgeCalls, "Report.Pair", "IAudit.Mark") // `(audit, i) =>` hides without typing
+	em.edge(t, model.EdgeCalls, "Report.Pair", "audit.Mark")
 	em.edge(t, model.EdgeCalls, "Report.Keep", "IAudit.Close")
 }
