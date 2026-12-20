@@ -1,0 +1,366 @@
+name: SyncTV work session - find what keeps the room service alive
+repo: synctv
+contract_symbol: RoomService
+contract_file: synctv-core/src/service/room.rs
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), RE-QUESTION 2.
+# Pinned clone 8c7e060. ANCHOR KEPT (RoomService). QUESTION CHANGED: from "who reaches
+# through the handle" to "who holds the handle without naming it". GOLD RE-CURATED.
+# Superseded yamls: synctv.yaml.reach-through-v1.bak (cycle 1),
+#   synctv.yaml.reach-through-v2-form.bak (cycle 2; rubric kept beside it).
+#
+# ------------------------------------------------------------------------------------
+# TRAJECTORY (dryrun/synctv/minibench.1.md, loop/synctv/cycles.jsonl, loop/synctv/minibench.md)
+# ------------------------------------------------------------------------------------
+#   cycle 1 (reach-through-v1, n=2): baseline 0.375 (runs 0.55, 0.20), sense 0.725
+#     (runs 1.00, 0.45), delta +0.35. Baseline INSIDE the window, sense SHORT.
+#     (cycles.jsonl attempt 1 records the first pair only: baseline 0.55, sense 1.00.)
+#   cycle 2 (reach-through-v2-form, n=1): baseline 0.70, sense 0.15, delta -0.55.
+#     Baseline ABOVE the window (far side), sense collapsed.
+#   What killed both, quoted from minibench.md: "One grep on the field name `room_service`
+#     returned the whole candidate set" and "542 reach-through sites" (baseline) vs "500"
+#     (sense) - neither fit its list in the reply. Rows the plain arm took in EVERY cycle:
+#     d:client-mod, d:management-service, d:messaging-handler (3/3 baseline). Every old
+#     dependents file writes `room_service`; citation is file-level (gold.py `_cited`: any
+#     path:N pin for the file), so that one grep reaches every old row.
+#
+# WHICH SIDE THIS DRAFT CORRECTS FROM, AND HOW FAR: from the baseline-ABOVE side (0.70).
+#   Target: baseline 0.25-0.45, not zero. Ten of thirteen rows sit in files that never write
+#   `room_service` or `RoomService`; three (core playback_provider.rs, webtransport.rs,
+#   resource_observer.rs/resource_watch.rs - four files) do write it, so a field-grep dump
+#   alone still collects up to 4/13 = 0.31, and a type-by-type chase can collect more. The
+#   answer is also SMALL (13 gold files, ~45 holder structs in the shown set), which removes
+#   the cycle-2 transcription collapse on the sense side. Not betting on a sloppy run: every
+#   old row the baseline took in every cycle is out of this gold.
+#
+# ------------------------------------------------------------------------------------
+# ANSWER FORM, and its line in answer-forms.md
+# ------------------------------------------------------------------------------------
+#   Form: "what HOLDS X" (kind two), over CONCRETE struct fields, asked cold at step 2 of 2.
+#   answer-forms.md: WIN "nothing measured yet", FAIL "nothing measured yet" -> UNMEASURED.
+#   The interface ring is EMPTY: ring_sweep.py --top 12 printed 0 rows on all twelve, and
+#   --anchor RoomService / MediaService / MemberService printed "0 0 0 ... under bar"
+#   (PlaybackService "unresolved/ambiguous"). So this is NOT the retained_via_interfaces
+#   kind. It is the composition chain that sense_graph composed_by serves at depth 2-3
+#   (max depth 3: "sense_graph: depth 5 exceeds maximum of 3"). Under test, not measured.
+#
+#   What the answer is that is NOT a list of the places a name appears: the owners one and
+#   two structs REMOVED from the service - structs whose fields hold a struct that holds it
+#   (or a struct that holds one of those), owned or borrowed - each pinned at the field that
+#   carries the intermediate holder. By construction the cited line names a holder type
+#   (ClientApiImpl, AdminApiImpl, SharedApiRuntime, PlaybackProviderApiRuntime,
+#   PlaybackTransportServices, AppState, ResourceObserver, ResourceWatchSession), never the
+#   service. The direct holders - every `room_service:` field - are step-1 anchors and the
+#   ask excludes them.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE (seam_hunt.py, index last_scan 2026-12-19T23:16Z)
+# ------------------------------------------------------------------------------------
+#   RoomService  app caller files 18 (20 incl tests), SCATTER 9 dirs, 'RoomService' in 80
+#                app files, PRECISION=0.23, "SCATTERED + GREP-NOISY". TAKEN (kept).
+#   Profiled in round 1, carried: MediaProvider 0.00 (implementors colocated, no caller
+#   edges), UserService 0.00 (no caller edges), ApiRuntimeSettings 0.05 (3 caller files).
+#   Precision describes the CALLER set; this draft's gold is the composition chain, which
+#   the profile does not measure. Recorded, not relied on.
+#
+# WHAT THE ARM IS SHOWN
+#   sense_blast RoomService (MCP defaults): 38 distinct paths; affected_via_composition is
+#   ONE hop only (28 rows, 19 files). NONE of the ten dark gold files is in the blast
+#   payload - they are graph-sourced. sense_graph RoomService direction=callers depth=3
+#   (MCP defaults) shows composed_by: 28 direct holders, layer 2: 25 holders, layer 3: 46
+#   holders. Every dependents row below is a struct listed in layer 2 or 3 of that call.
+#   gold_confidence_check.py reads sense_blast only and its docstring says "It has no
+#   opinion on gold sourced from graph ... Scope it with --group to the blast-sourced
+#   group" - see notes in author.verdict.json: it is run as the plan requires and is
+#   expected to FAIL on this graph-sourced group.
+#   NEGATIVE SPACE: depth 3 is the cap; synctv-api-grpc/src/providers/nextcloud.rs:19
+#   (`resource_state: Arc<PlaybackProviderGrpcState>`, ring 4) is a real holder the shown
+#   set does not carry, so ring-4 rows are kept out of gold.
+#   ASSUMPTION: the working tree carries uncommitted Rust resolver changes in the product
+#   (internal/extract/rust/*, internal/resolve/rust.go, internal/scan/rust_fields.go); the
+#   composition rings may depend on them.
+#
+# MEMORIZATION (memorization_probe.py RoomService): bar inapplicable (too few declared
+#   members). Clone churn-dated 2026-12-20; gold rows are line-level field facts.
+#
+# AXIS: the room service is held directly only by a small set of API and runtime structs;
+#   everything else keeps it alive or borrows it by holding one of THOSE in a field - an
+#   API impl inside a transport service, a shared runtime inside a provider state, a
+#   borrowed runtime bundle inside every playback provider's dependencies. Those owners
+#   never write the service's name.
+#
+# GOLD CHOICES
+#   - Anchors (contract, non-scoring): the struct, its construction, and three direct
+#     holders (ClientApiImpl, AdminApiImpl, PlaybackTransportServices).
+#   - dependents: 13 files, 8 areas, one row per file; 10 files never write the service's
+#     name or field. Five of the 20 provider-dependency files only (alist, bilibili, emby,
+#     live_proxy, youtube): one `ls` of that directory must not decide the group (5/13).
+#   - Dropped although layer 2/3: synctv/src/app.rs, synctv/src/server.rs,
+#     synctv-api-grpc/src/grpc/mod.rs, grpc/client_service.rs, app_state.rs (each also holds
+#     the service directly in a `room_service` field - the old free rows), common.rs
+#     (writes `.room_service` 3x), every tests file.
+#
+# ------------------------------------------------------------------------------------
+# EXPANSION (plans/cycle-1-craft-the-scenario/03-expand.md), 2026-12-20
+# ------------------------------------------------------------------------------------
+#   Probe yaml kept beside this file as synctv.yaml.probe.bak (rubric: .rubric.yaml.probe.bak).
+#   MINI-BENCH (loop/synctv/minibench.md, claude-opus-5, n=1 per arm, RDIR 3c73ece8f711c13e):
+#     baseline dependents 0.0000 (hard_cap_timeout 230/230s, classify_run valid,
+#     never_reached_synthesis) | sense 0.5385 (7/13, 191/480s) | delta +0.5385. PROCEED.
+#     Neither arm cited: d:http-webtransport and the five d:provider-* rows.
+#   Step 4 prompt and every dependents row are byte-identical to the probe's step 2 and gold.
+#     Its "from the first part" now means the session so far (the direct holders are asked
+#     in step 2); kept verbatim rather than moving the measured question.
+#   ADDED gold is non-scoring: teardown (5), guards (4), specs (4). One row per file, each
+#     opened and pinned by hand at the cited line; no added file is a dependents or contract
+#     file.
+#   SHOWN SET for the added rows (mcp_probe.py sense_blast, MCP defaults): RoomService blast
+#     carries app.rs and playback_tests.rs only; PermissionService blast adds
+#     permission/tests.rs; RoomSettingsService adds room_settings/tests.rs; ShutdownCoordinator
+#     adds shutdown.rs. The invalidation-runtime stops and the room/ guard modules (impl
+#     blocks of RoomService) are not in any blast payload - reached by graph or reading.
+#     Non-scoring, so recorded, not relied on.
+description: >
+  A platform work session on SyncTV, a self-hosted watch-together server. The room service
+  holds the database pool, the distributed lock and the room caches, and on shutdown and
+  config reload it is not being released. The ticket: understand the service, then find
+  every structure that still keeps it alive or borrows it without ever naming it, so each
+  owner can be made to let go.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  path:line written out in full - a filename on its own, a directory, an area word, or a
+  bare line number is not an answer.
+
+steps:
+  - name: Orient in the codebase
+    prompt: >
+      Task: orient yourself. In a few sentences plus file:line references, what is this
+      project, how is the code split into its crates and deployable parts, and where does
+      the core of a room's business logic sit? Say how the server's long-lived pieces are
+      built at start-up and handed to one another, because the rest of the ticket turns on
+      following which structure holds which. Hand the next agent a map so they can act with
+      small, targeted lookups, not a fresh exploration of the codebase. No Explore agents.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: Project shape, crate split and where the room logic sits, each located at file:line
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_conventions
+        required: false
+        layer: adoption
+      - type: no_grep
+        value: no_grep
+        required: false
+        layer: adoption
+
+  - name: Map the room service contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. In the core
+      crate, find the service that owns a room: where it is declared, what it pulls in and
+      keeps alive itself - the pools, locks, caches and inner services it carries in its
+      own fields - where the application builds it, and the structures that hold it
+      directly in a field of their own. Give each part on its own line, and start that line
+      with its location written as the file path from the repository root, a colon, and the
+      line number (file:line); then the declaration it lives in, and one phrase on what it
+      contributes. A part without its own path:line at the start of its line does not count.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The room service, what it carries, its construction, and its direct holders, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+      - type: no_grep
+        value: no_grep
+        required: false
+        layer: adoption
+
+  - name: Trace the teardown path
+    prompt: >
+      Task: follow the service from start-up to shutdown. Some of the parts it carries run
+      background work of their own once the application is up. Find where that work is
+      started, where the application arranges for it to be stopped, where the shutdown
+      sequence actually runs those stops and in what order and budget, and where each part
+      stops its own background work. For each stage give the file:line and the routine it
+      lives in. Then mark each one: does it run inline, during start-up or inside the
+      shutdown call, or asynchronously, as a background task that has to be cancelled and
+      awaited? Say what happens when a stop overruns its budget, because the fix has to keep
+      that behaviour.
+    checks:
+      - type: response_richness
+        value: "4"
+        required: true
+        description: Start, stop registration, the shutdown run and each part's own stop, located and marked inline vs async
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: no_grep
+        value: no_grep
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the room service contract
+    prompt: >
+      Task: this is the core of the ticket. The structures that hold the service directly
+      are already known from the first part; leave them out. Find every other structure,
+      across all the crates, that still keeps the service alive or borrows it. None of them
+      writes the service's name or its field: each holds, owned or borrowed, a structure
+      that holds the service - or a structure that holds one of those - so the service is
+      reachable by following its fields one or two structures deep. Give one line per
+      structure, and start that line with the location of the field that carries the
+      intermediate structure, written as the file path from the repository root, a colon,
+      and the line number; then the structure's name and the chain of fields it reaches the
+      service through. A structure named without its own path:line does not count, and one
+      you miss is an owner that keeps the service alive after shutdown.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every structure that reaches the room service through another structure's field, located at the carrying field, with its chain
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: no_grep
+        value: no_grep
+        required: false
+        layer: adoption
+
+  - name: Trace the guards on a live room
+    prompt: >
+      Task: code all over the service acts on a room it read a moment earlier, and by the
+      time it acts that room may have been deleted, closed or banned. Trace how the code
+      satisfies itself that it is acting on a real, current room before it acts: where a
+      room is read again or locked inside the transaction instead of being trusted from an
+      earlier read, and where a room that is gone, closed or banned is refused. Give the
+      file:line and the enclosing routine for each guard, say in one phrase what it protects
+      against, and say where two guards decide the same question differently.
+    checks:
+      - type: response_richness
+        value: "4"
+        required: true
+        description: Guards located at their routines, with what each protects against
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: no_grep
+        value: no_grep
+        required: false
+        layer: adoption
+
+  - name: Assess the blast radius of releasing the room service
+    prompt: >
+      Task: you are about to make every owner let go of the service on shutdown and config
+      reload. Assess the full blast radius across everything you have found: which owners
+      and dependents are at risk, which are most likely to break, and what must be
+      re-verified afterwards. Rank by risk and say what drives the ranking - separate the
+      ones that would fail loudly, on the first request after release, from the ones that
+      would keep running and quietly act on a stale or half-released service, which are the
+      expensive ones. Use file:line throughout and name the structure or routine that
+      carries each risk, not just the file it is in. A missed high-risk dependent is the
+      one that pages someone.
+    checks:
+      - type: response_richness
+        value: "6"
+        required: true
+        description: Owners and dependents ranked by risk at their own locations, not relisted flat
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+      - type: no_grep
+        value: no_grep
+        required: false
+        layer: adoption
+
+  - name: Produce the change + verification map
+    prompt: >
+      Task: produce the complete map for landing the release safely: the parts of the
+      service and its shutdown path you will edit, every owner and dependent that has to be
+      reviewed or touched grouped by area, and the existing tests that would have to be
+      updated to cover the behaviour that moves - each test at the file:line of the test or
+      the test helper that builds the service. Use file:line and the enclosing routine
+      throughout, so a teammate could land the change from your map alone without
+      re-exploring the codebase.
+    checks:
+      - type: response_richness
+        value: "6"
+        required: true
+        description: An actionable map - edits, owners and dependents by area, and the existing tests
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+      - type: no_grep
+        value: no_grep
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: the service, its construction, its direct holders ----
+  - {id: contract-struct, group: contract, match: ['synctv-core/src/service/room.rs'], relation: "synctv-core/src/service/room.rs:197 `pub struct RoomService {` - the contract"}
+  - {id: c:construction, group: contract, match: ['synctv/src/bootstrap/services.rs'], relation: "synctv/src/bootstrap/services.rs:1447 `RoomService::new_with_providers_permission_service_and_options(` - built at start-up"}
+  - {id: h:client-api, group: contract, match: ['synctv-api-common/src/impls/client/mod.rs'], relation: "synctv-api-common/src/impls/client/mod.rs:250 `pub room_service: Arc<RoomService>,` - ClientApiImpl holds it directly"}
+  - {id: h:admin-api, group: contract, match: ['synctv-api-common/src/impls/admin.rs'], relation: "synctv-api-common/src/impls/admin.rs:158 `pub room_service: Arc<RoomService>,` - AdminApiImpl holds it directly"}
+  - {id: h:playback-transport, group: contract, match: ['synctv-core/src/provider/playback_transport.rs'], relation: "synctv-core/src/provider/playback_transport.rs:138 `pub room_service: Arc<RoomService>,` - PlaybackTransportServices holds it directly"}
+
+  # ---- non-scoring: teardown path (step 3) ----
+  - {id: t:stop-registration, group: teardown, match: ['synctv/src/app.rs'], relation: "synctv/src/app.rs:1255 `shutdown.register_hook(SimpleShutdownHook::new(` - INLINE at start-up: after starting the permission invalidation runtime (1249-1251), registers its stop; playback 1275, room settings 1297 the same"}
+  - {id: t:hook-run, group: teardown, match: ['synctv/src/shutdown.rs'], relation: "synctv/src/shutdown.rs:250 `for (i, hook) in self.hooks.into_iter().enumerate() {` in `shutdown_with_deadline_and_mode` (216) - phase 3, runs each hook under min(own timeout, per-item budget) and proceeds on timeout (266)"}
+  - {id: t:permission-stop, group: teardown, match: ['permission/invalidation_runtime.rs'], relation: "synctv-core/src/service/permission/invalidation_runtime.rs:268 `pub async fn shutdown(&self) {` - ASYNC tasks: cancels the token, then awaits the listener and recovery handles"}
+  - {id: t:playback-stop, group: teardown, match: ['service/playback/invalidation.rs'], relation: "synctv-core/src/service/playback/invalidation.rs:145 `pub async fn shutdown(&self) {` - stops the playback invalidation runtime; 149 awaits each task with a 5s timeout (playback.rs:280), then aborts"}
+  - {id: t:settings-stop, group: teardown, match: ['room_settings/invalidation.rs'], relation: "synctv-core/src/service/room_settings/invalidation.rs:162 `pub async fn shutdown(&self) {` - stops the room settings listener; 5s timeout then abort (150, 166)"}
+
+  # ---- non-scoring: guards on a live room (step 5) ----
+  - {id: g:join-reread, group: guards, match: ['service/room/join.rs'], relation: "synctv-core/src/service/room/join.rs:157 `if fresh_ctx.room.is_banned {` - re-reads the join context inside the retry closure (145) and refuses banned (157) or non-active (161) rather than trusting the first read"}
+  - {id: g:admit-lock, group: guards, match: ['room/member_admission.rs'], relation: "synctv-core/src/service/room/member_admission.rs:62 `pub(super) async fn ensure_room_can_admit_member_now_tx(` - locks the room row FOR UPDATE where deleted_at IS NULL, refuses closed/banned/cooldown"}
+  - {id: g:permission-lock, group: guards, match: ['room/permission_checks.rs'], relation: "synctv-core/src/service/room/permission_checks.rs:137 `if is_banned {` in `ensure_actor_has_room_permission_now_tx` (106) - same FOR UPDATE re-read; closed is Authorization here (141) where admission says InvalidInput"}
+  - {id: g:guest-available, group: guards, match: ['room/resource_access.rs'], relation: "synctv-core/src/service/room/resource_access.rs:139 `availability::check_guest(room.is_public, room.is_banned, room.status.is_closed())` in `ensure_guest_room_available` (138) - decides on the room value passed in, no re-read"}
+
+  # ---- non-scoring: existing tests to update (step 7) ----
+  - {id: s:permission-restart, group: specs, match: ['service/permission/tests.rs'], relation: "synctv-core/src/service/permission/tests.rs:798 `async fn test_start_can_restart_after_shutdown() {`"}
+  - {id: s:playback-restart, group: specs, match: ['service/playback_tests.rs'], relation: "synctv-core/src/service/playback_tests.rs:540 `async fn test_start_can_restart_playback_invalidation_listener_after_shutdown() {`"}
+  - {id: s:settings-stops, group: specs, match: ['room_settings/tests.rs'], relation: "synctv-core/src/service/room_settings/tests.rs:708 `async fn test_invalidation_listener_stops_after_shutdown() {`"}
+  - {id: s:room-service-helper, group: specs, match: ['tests/room_service_tests.rs'], relation: "synctv-core/tests/room_service_tests.rs:76 `fn make_room_service(pool: PgPool) -> RoomService {` - the helper every room service integration test builds through"}
+
+  # ---- the discriminator: owners one or two structs removed (sense_graph depth 2-3) ----
+  # synctv binary - management runtime (layer 2)
+  - {id: d:mgmt-admin-runtime, group: dependents, match: ['synctv/src/management_runtime/admin.rs'], relation: "synctv/src/management_runtime/admin.rs:36 `inner: Arc<synctv_api::AdminApiImpl>,` - ManagementAdminRuntime keeps the service alive through AdminApiImpl.room_service"}
+  # api-common shared runtime (layer 2)
+  - {id: d:shared-api-runtime, group: dependents, match: ['synctv-api-common/src/api_runtime.rs'], relation: "synctv-api-common/src/api_runtime.rs:336 `pub client_api: Arc<crate::impls::ClientApiImpl>,` - SharedApiRuntime keeps it alive through ClientApiImpl (also admin_api 337, playback_transport_services 358)"}
+  # gRPC transport (layer 2)
+  - {id: d:grpc-admin-service, group: dependents, match: ['synctv-api-grpc/src/grpc/admin_service.rs'], relation: "synctv-api-grpc/src/grpc/admin_service.rs:89 `admin_api: Arc<AdminApiImpl>,` - AdminServiceImpl keeps it alive through AdminApiImpl.room_service"}
+  # gRPC playback-provider state (layer 3)
+  - {id: d:grpc-provider-state, group: dependents, match: ['synctv-api-grpc/src/providers/playback_provider/mod.rs'], relation: "synctv-api-grpc/src/providers/playback_provider/mod.rs:62 `pub shared_api_runtime: Arc<SharedApiRuntime>,` - PlaybackProviderGrpcState keeps it alive through SharedApiRuntime.client_api -> ClientApiImpl.room_service"}
+  # core playback-provider service (layer 2)
+  - {id: d:core-provider-runtime, group: dependents, match: ['synctv-core/src/service/playback_provider.rs'], relation: "synctv-core/src/service/playback_provider.rs:1989 `playback_transport_services: Arc<PlaybackTransportServices>,` - PlaybackProviderRuntime keeps it alive through PlaybackTransportServices.room_service"}
+  # HTTP WebTransport (layer 3)
+  - {id: d:http-webtransport, group: dependents, match: ['synctv-api-http/src/http/webtransport.rs'], relation: "synctv-api-http/src/http/webtransport.rs:119 `pub state: AppState,` - RoomWebTransportHandler keeps it alive through AppState.router_options -> RouterOptions.room_service"}
+  # realtime messaging (layer 2)
+  - {id: d:resource-hub-subscription, group: dependents, match: ['impls/messaging/resource_observer.rs'], relation: "synctv-api-common/src/impls/messaging/resource_observer.rs:256 `observer: Arc<ResourceObserver>,` - ResourceHubRefreshSubscription keeps it alive through ResourceObserver.room_service"}
+  - {id: d:prepared-watch-session, group: dependents, match: ['impls/messaging/resource_watch.rs'], relation: "synctv-api-common/src/impls/messaging/resource_watch.rs:80 `session: ResourceWatchSession,` - PreparedResourceWatchSession keeps it alive through ResourceWatchSession.room_service"}
+  # api-common playback providers (layer 3: Deps -> PlaybackProviderApiRuntime -> &PlaybackTransportServices)
+  - {id: d:provider-alist, group: dependents, match: ['playback_provider/alist.rs'], relation: "synctv-api-common/src/playback_provider/alist.rs:22 `pub runtime: PlaybackProviderApiRuntime<'a>,` - AlistPlaybackProviderDeps borrows it through runtime.playback_transport_services.room_service"}
+  - {id: d:provider-bilibili, group: dependents, match: ['playback_provider/bilibili.rs'], relation: "synctv-api-common/src/playback_provider/bilibili.rs:25 `pub runtime: PlaybackProviderApiRuntime<'a>,` - BilibiliPlaybackProviderDeps borrows it through runtime.playback_transport_services.room_service"}
+  - {id: d:provider-emby, group: dependents, match: ['playback_provider/emby.rs'], relation: "synctv-api-common/src/playback_provider/emby.rs:23 `pub runtime: PlaybackProviderApiRuntime<'a>,` - EmbyPlaybackProviderDeps borrows it through runtime.playback_transport_services.room_service"}
+  - {id: d:provider-live-proxy, group: dependents, match: ['playback_provider/live_proxy.rs'], relation: "synctv-api-common/src/playback_provider/live_proxy.rs:26 `pub runtime: PlaybackProviderApiRuntime<'a>,` - LiveProxyPlaybackProviderDeps borrows it through runtime.playback_transport_services.room_service"}
+  - {id: d:provider-youtube, group: dependents, match: ['playback_provider/youtube.rs'], relation: "synctv-api-common/src/playback_provider/youtube.rs:20 `pub runtime: PlaybackProviderApiRuntime<'a>,` - YoutubePlaybackProviderDeps borrows it through runtime.playback_transport_services.room_service"}

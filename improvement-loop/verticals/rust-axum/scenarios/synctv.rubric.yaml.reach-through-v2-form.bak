@@ -1,0 +1,82 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis: every layer keeps a handle on the room service in a field (or borrows it as a
+# parameter) and reaches through it - to the room's own operations, or to an inner service
+# the room service hands out. The judge rewards every such dependent, located at the line
+# that reaches through the handle, with the capability it reaches - not a list of the
+# files that write the type's name.
+#
+# Step names MUST match scenarios/synctv.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to split SyncTV's room service into the
+  pieces its callers actually need. Score for that agent, not a human reader. A perfect
+  answer leaves the agent knowing two things. First, the service itself: where it is
+  declared, which inner services it holds and hands out, and where the application builds
+  and wires it. Second, every place outside the service's own module that reaches through
+  a handle on it - in the admin and client APIs, the realtime messaging layer, other core
+  services, the management API and the stream-publishing side - each at the exact
+  file:line of the reaching line, with which capability it reaches (the room's own
+  operation, or which inner service). A weak answer lists files that merely mention the
+  type, stops at one layer, names dependents without file:line, or does not say what each
+  one reaches.
+
+steps:
+  - name: Map the room service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the room service, the inner services it holds and hands out
+          to callers, and where the application builds and wires it? Is each part attributed
+          to the declaration or routine that provides it? Would the agent be able to start
+          the audit that follows with small, targeted lookups?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than filenames or area words ("the core
+          crate")? Is each cited line the one that does what it is claimed to do - the
+          declaration, the accessor, the construction - rather than an import or a comment?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain WHY the service is shaped this way - why it hands out inner
+          services rather than wrapping them, what holding one handle buys the callers -
+          rather than only naming the parts it found?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it inferred from names rather than confirmed by reading,
+          instead of presenting an orientation sweep as complete?
+
+  - name: Audit every dependent of the room service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find, across all the crates, every place outside the service's own
+          module that reaches through a handle on it - held in a field or borrowed as a
+          parameter - rather than one layer or only the files that write the type's name?
+          Does it leave out the declaration and the start-up wiring, and places that hold
+          the handle only to pass it on?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every dependent located at the exact file:line of the line that reaches through
+          the handle, with the routine it sits in? Is each cited line the reaching line
+          rather than a struct field declaration, an import or the routine header?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer say, for each dependent, which capability it reaches - the room's
+          own operation or which inner service - so the split knows what each caller should
+          hold instead?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say how it searched and what it might have missed - handles held
+          under another field name, borrowed parameters, crates it did not sweep - instead
+          of presenting the set as complete?

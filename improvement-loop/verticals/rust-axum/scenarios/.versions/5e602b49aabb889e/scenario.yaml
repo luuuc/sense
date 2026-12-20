@@ -1,0 +1,212 @@
+name: SyncTV work session - find what keeps the room service alive
+repo: synctv
+contract_symbol: RoomService
+contract_file: synctv-core/src/service/room.rs
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), RE-QUESTION 4.
+# Pinned clone 8c7e060. ANCHOR KEPT (RoomService). QUESTION WIDENED: the holder-chain ask
+# now also names the trait-object mechanism (retained_via_interfaces). GOLD RE-CURATED.
+# Superseded yaml: synctv.yaml.holder-chain-clean.bak (+ .rubric), killed by cycle 4 below.
+# Older: reach-through-v1.bak, reach-through-v2-form.bak, retention-session-7step.bak, probe.bak.
+#
+# ------------------------------------------------------------------------------------
+# TRAJECTORY, every cycle (cycles.jsonl, dryrun/minibench.{1,2,3}.md, loop/minibench.md)
+# ------------------------------------------------------------------------------------
+#   attempt 1 reach-through-v1, n=2, clean: baseline 0.375, sense 0.725, +0.35.
+#     Baseline INSIDE the window, sense SHORT.
+#   attempt 2 reach-through-v2-form, n=1, clean: baseline 0.70, sense 0.15, -0.55.
+#     Baseline ABOVE (far side). Killed by one `room_service` field grep.
+#   dryrun probe of holder-chain, n=1, CONTAMINATED (leftover answer files): 0.00 / 0.54.
+#   attempt 3 validate 7-step of holder-chain, n=1, CONTAMINATED: 0.46 / 0.31. Not re-gold
+#     input (LEDGER ruling/dirty-clone-guard, 2026-12-20).
+#   attempt 4 holder-chain probe, n=1, CLEAN (RDIR a9a98c7799ca1119): baseline 0.00
+#     (hard_cap_timeout at 206 s, no answer written), sense 0.4615 (6/13), +0.46.
+#     Baseline INSIDE, sense SHORT by one row (7/13 needed).
+#   Rows the plain arm took in EVERY clean cycle of the current question: none (0/1).
+#
+# WHICH SIDE THIS DRAFT CORRECTS FROM, AND HOW FAR: from the SENSE-SHORT side, a small step.
+#   The baseline's route (type-by-type holder chase, out of wall) is untouched: the seven
+#   concrete-chain rows it missed are kept verbatim. What moves is the sense side:
+#   - CUT the six rows no Sense response in attempt 4 carried and no run ever cited
+#     (plan DECIDE 6b; minibench.md "returned in calls: NONE"): d:http-webtransport,
+#     d:provider-alist, d:provider-emby, d:provider-live-proxy, d:provider-youtube, and
+#     d:provider-bilibili (0/2 cited, absent from the sense_blast payload).
+#   - ADD five rows from the retained_via_interfaces ring that `sense_blast RoomService`
+#     now prints at MCP defaults (8 rows; the ring_sweep of the earlier draft printed 0 -
+#     the index was rebuilt 2026-12-20T10:28Z on the working-tree Rust extractor).
+#   Arithmetic: sense repeating its 6 kept rows = 6/12 = 0.50; one ring row more clears
+#   +0.50 at baseline 0. Far-side risk, named: a baseline that finds the trait-object
+#   wiring can collect the five ring rows with one type grep, which caps it at 5/12 = 0.42
+#   on those alone - still inside the window. Target: baseline <= 0.25, sense >= 0.67.
+#
+# ------------------------------------------------------------------------------------
+# ANSWER FORM, and its line in answer-forms.md
+# ------------------------------------------------------------------------------------
+#   Form: "what HOLDS X" (kind two), concrete field chains PLUS trait-object retention,
+#   asked cold at step 2 of 2. answer-forms.md: WIN, FAIL and KILLED are all "nothing
+#   measured yet" -> UNMEASURED. The ring is now NON-EMPTY: ring_sweep.py --top 12 lists
+#   RedisConnectionRuntime and SsrfGuard above bar; sense_blast RoomService lists 8 ring
+#   rows via AuthCallback (6), AdminRuntime (1), RoomSettingsSnapshotService (1).
+#
+#   What the answer is that is NOT a list of the places a name appears: the owners that
+#   keep the service alive one or two structs removed, or behind a trait object whose
+#   concrete value is wired in another crate - each pinned at the field carrying the
+#   intermediate struct or the trait object. No gold line names the service or its field;
+#   the five ring files contain neither `room_service` nor `RoomService` (grep -c = 0 each),
+#   and their link to the service is established in synctv/src/bootstrap/livestream.rs,
+#   a file none of them mentions.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE (seam_hunt.py RoomService --file synctv-core/src/service/room.rs, index
+# last_scan 2026-12-20T10:28Z)
+# ------------------------------------------------------------------------------------
+#   app caller files 19 (22 incl tests), SCATTER 8 dirs, 'RoomService' in 80 app files,
+#   PRECISION=0.24, "SCATTERED + GREP-NOISY". (Earlier index: 0.23, scatter 9.)
+#   Profiled in round 1, carried: MediaProvider 0.00, UserService 0.00, ApiRuntimeSettings
+#   0.05. anchor_rank --top 20 does not list RoomService (a listing, not a gate).
+#   Precision describes the CALLER set; this gold is the holder set. Recorded, not relied on.
+#
+# WHAT THE ARM IS SHOWN (mcp_probe.py sense_blast RoomService, MCP defaults)
+#   affected_via_composition: 28 one-hop holders. retained_via_interfaces: 8 rows, each with
+#   ref + carrier + chain, e.g. {"symbol":"RtmpServer","ref":"synctv-xiu/src/rtmp/server.rs:16",
+#   "via":"AuthCallback","carrier":"SyncTvRtmpAuth","chain":"SyncTvRtmpAuth > RoomService"}.
+#   The ref is the struct header; gold pins the `auth:` field 2-14 lines below it (file-level
+#   credit, so any path:N for the file scores). Ring rows NOT golded: ManagementApiHandles
+#   (synctv/src/server.rs, writes room_service 23x - free), StreamMessageHandlerRuntime
+#   (impls/messaging.rs, writes it 18x - the old free d:messaging-handler row).
+#   gold_confidence_check.py --group dependents: "gold rows: 12 shown: 9 missing: 3", exit 1.
+#   The 3 missing (d:shared-api-runtime, d:grpc-admin-service, d:grpc-provider-state) are
+#   GRAPH-sourced, which that script's docstring says it has no opinion on. Today
+#   sense_graph RoomService callers prints composed_by 28 (one hop) at depth 2 AND 3, so the
+#   earlier header's "layer 2: 25, layer 3: 46" no longer holds on this index. They are shown
+#   one call later on holders the blast payload lists (mcp_probe, MCP defaults):
+#   sense_graph AdminApiImpl -> "ManagementAdminRuntime ...admin.rs:35", "AdminServiceImpl
+#   synctv-api-grpc/src/grpc/admin_service.rs:88"; ClientApiImpl / AdminApiImpl ->
+#   "SharedApiRuntime synctv-api-common/src/api_runtime.rs:325"; SharedApiRuntime ->
+#   "PlaybackProviderGrpcState synctv-api-grpc/src/providers/playback_provider/mod.rs:61".
+#   Attempt 4's sense arm took exactly that route and cited all three; KEPT as the measured
+#   discriminators. Why not swap them for blast-shown files: scoring is file-level over the
+#   whole answer (gold.py _cited), so any blast-shown file that also holds the service
+#   directly (server.rs, messaging.rs, app_state.rs) is credited by step 1's direct-holder
+#   list, and messaging.rs was taken by the plain arm in every earlier cycle.
+#
+# CHAIN AUDIT for the ring rows, at the construction site (opened by hand):
+#   synctv/src/rtmp_auth/mod.rs:285 `room_service: Arc<RoomService>,` (SyncTvRtmpAuth);
+#   synctv/src/bootstrap/livestream.rs:278 `let rtmp_auth: Arc<dyn ...AuthCallback> =
+#   Arc::new(rtmp_auth_impl);` then :282 `.with_auth(rtmp_auth)` -> LivestreamServer.auth;
+#   livestream/server.rs:983-985 WebRtcSessionManager::new(.., self.auth.clone()),
+#   :1173-1177 RtmpServer::new(.., rtmp_auth.clone()), :1198-1202 SrtServer::new(..);
+#   xiu rtmp/server.rs:114-118 ServerSession::new(.., self.auth.clone());
+#   xiu srt/server.rs:205-213 Listener { .. auth: self.auth.clone() }. Production path.
+#
+# MEMORIZATION (memorization_probe.py RoomService): applicable false, truth_n 4. Clone
+#   churn-dated 2026-12-20; gold rows are line-level field facts.
+#
+# AXIS: the room service is held directly only by a small set of API, runtime and auth
+#   structs; everything else keeps it alive by holding one of THOSE in a field - an API impl
+#   inside a transport service, a shared runtime inside a provider state - or by holding a
+#   trait object whose concrete value, built in the bootstrap, holds the service and is
+#   cloned into every media server and session that accepts it. Those owners never write
+#   the service's name.
+#
+# GOLD CHOICES
+#   - Anchors (contract, non-scoring): the struct, its construction, three direct holders.
+#   - dependents: 12 files, 9 areas, one row per file: 7 concrete chains, 5 trait-object
+#     retentions. srt/server.rs carries two holders (SrtServer :82, Listener :234); one row.
+description: >
+  A platform work session on SyncTV, a self-hosted watch-together server. The room service
+  holds the database pool, the distributed lock and the room caches, and on shutdown and
+  config reload it is not being released. The ticket: understand the service, then find
+  every structure that still keeps it alive or borrows it without ever naming it, so each
+  owner can be made to let go.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  path:line written out in full - a filename on its own, a directory, an area word, or a
+  bare line number is not an answer.
+
+steps:
+  - name: Map the room service contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. In the core
+      crate, find the service that owns a room: where it is declared, where the application
+      builds it, and the structures that hold it directly in a field of their own. Give each
+      part on its own line, and start that line with its location written as the file path
+      from the repository root, a colon, and the line number; then the declaration it lives
+      in, and one phrase on what it contributes. A part without its own path:line at the
+      start of its line does not count.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The room service, its construction, and its direct holders, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the room service contract
+    prompt: >
+      Task: this is the core of the ticket. The structures that hold the service directly
+      are already known from the first part; leave them out. Find every other structure,
+      across all the crates, that still keeps the service alive or borrows it. None of them
+      writes the service's name or its field, and they hide in two ways. Some hold, owned or
+      borrowed, a structure that holds the service - or a structure that holds one of
+      those - so the service is reachable by following concrete fields one or two
+      structures deep. Others hold only an abstraction: a field typed as a shared trait
+      object, whose concrete value is built and handed in somewhere else, and that concrete
+      value holds the service; such a structure names no type that leads to the service,
+      and it clones the handle into the structures it creates, which keep it too. Give one
+      line per structure, and start that line with the location of the field that carries
+      the intermediate structure or the abstraction, written as the file path from the
+      repository root, a colon, and the line number; then the structure's name and the
+      chain it reaches the service through. A structure named without its own path:line
+      does not count, and one you miss is an owner that keeps the service alive after
+      shutdown.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every structure that reaches the room service through another structure's field or a trait-object field, located at the carrying field, with its chain
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: the service, its construction, its direct holders ----
+  - {id: contract-struct, group: contract, match: ['synctv-core/src/service/room.rs'], relation: "synctv-core/src/service/room.rs:197 `pub struct RoomService {` - the contract"}
+  - {id: c:construction, group: contract, match: ['synctv/src/bootstrap/services.rs'], relation: "synctv/src/bootstrap/services.rs:1447 `RoomService::new_with_providers_permission_service_and_options(` - built at start-up"}
+  - {id: h:client-api, group: contract, match: ['synctv-api-common/src/impls/client/mod.rs'], relation: "synctv-api-common/src/impls/client/mod.rs:250 `pub room_service: Arc<RoomService>,` - ClientApiImpl holds it directly"}
+  - {id: h:admin-api, group: contract, match: ['synctv-api-common/src/impls/admin.rs'], relation: "synctv-api-common/src/impls/admin.rs:158 `pub room_service: Arc<RoomService>,` - AdminApiImpl holds it directly"}
+  - {id: h:playback-transport, group: contract, match: ['synctv-core/src/provider/playback_transport.rs'], relation: "synctv-core/src/provider/playback_transport.rs:138 `pub room_service: Arc<RoomService>,` - PlaybackTransportServices holds it directly"}
+
+  # ---- the discriminator, part 1: concrete field chains, one or two structs removed ----
+  - {id: d:mgmt-admin-runtime, group: dependents, match: ['synctv/src/management_runtime/admin.rs'], relation: "synctv/src/management_runtime/admin.rs:36 `inner: Arc<synctv_api::AdminApiImpl>,` - ManagementAdminRuntime keeps the service alive through AdminApiImpl.room_service"}
+  - {id: d:shared-api-runtime, group: dependents, match: ['synctv-api-common/src/api_runtime.rs'], relation: "synctv-api-common/src/api_runtime.rs:336 `pub client_api: Arc<crate::impls::ClientApiImpl>,` - SharedApiRuntime keeps it alive through ClientApiImpl (also admin_api 337, playback_transport_services 358)"}
+  - {id: d:grpc-admin-service, group: dependents, match: ['synctv-api-grpc/src/grpc/admin_service.rs'], relation: "synctv-api-grpc/src/grpc/admin_service.rs:89 `admin_api: Arc<AdminApiImpl>,` - AdminServiceImpl keeps it alive through AdminApiImpl.room_service"}
+  - {id: d:grpc-provider-state, group: dependents, match: ['synctv-api-grpc/src/providers/playback_provider/mod.rs'], relation: "synctv-api-grpc/src/providers/playback_provider/mod.rs:62 `pub shared_api_runtime: Arc<SharedApiRuntime>,` - PlaybackProviderGrpcState keeps it alive through SharedApiRuntime.client_api -> ClientApiImpl.room_service"}
+  - {id: d:core-provider-runtime, group: dependents, match: ['synctv-core/src/service/playback_provider.rs'], relation: "synctv-core/src/service/playback_provider.rs:1989 `playback_transport_services: Arc<PlaybackTransportServices>,` - PlaybackProviderRuntime keeps it alive through PlaybackTransportServices.room_service"}
+  - {id: d:resource-hub-subscription, group: dependents, match: ['impls/messaging/resource_observer.rs'], relation: "synctv-api-common/src/impls/messaging/resource_observer.rs:256 `observer: Arc<ResourceObserver>,` - ResourceHubRefreshSubscription keeps it alive through ResourceObserver.room_service"}
+  - {id: d:prepared-watch-session, group: dependents, match: ['impls/messaging/resource_watch.rs'], relation: "synctv-api-common/src/impls/messaging/resource_watch.rs:80 `session: ResourceWatchSession,` - PreparedResourceWatchSession keeps it alive through ResourceWatchSession.room_service"}
+
+  # ---- the discriminator, part 2: trait-object retention (sense_blast retained_via_interfaces) ----
+  # Wiring: rtmp_auth/mod.rs:285 SyncTvRtmpAuth.room_service; bootstrap/livestream.rs:278 boxed as Arc<dyn AuthCallback>, :282 .with_auth.
+  - {id: d:livestream-server, group: dependents, match: ['synctv-livestream/src/livestream/server.rs'], relation: "synctv-livestream/src/livestream/server.rs:802 `auth: Option<Arc<dyn AuthCallback>>,` - LivestreamServer keeps it alive through the trait object whose concrete SyncTvRtmpAuth holds room_service"}
+  - {id: d:webrtc-session-manager, group: dependents, match: ['synctv-livestream/src/livestream/webrtc_session_manager.rs'], relation: "synctv-livestream/src/livestream/webrtc_session_manager.rs:198 `auth: Option<Arc<dyn AuthCallback>>,` - WebRtcSessionManager keeps it alive through the auth handle cloned in at livestream/server.rs:985"}
+  - {id: d:rtmp-server, group: dependents, match: ['synctv-xiu/src/rtmp/server.rs'], relation: "synctv-xiu/src/rtmp/server.rs:20 `auth: Option<Arc<dyn AuthCallback>>,` - RtmpServer keeps it alive through the auth handle passed at livestream/server.rs:1177"}
+  - {id: d:rtmp-server-session, group: dependents, match: ['synctv-xiu/src/rtmp/session/server_session.rs'], relation: "synctv-xiu/src/rtmp/session/server_session.rs:106 `auth: Option<Arc<dyn AuthCallback>>,` - each RTMP ServerSession keeps it alive through the handle cloned in at rtmp/server.rs:118"}
+  - {id: d:srt-server, group: dependents, match: ['synctv-xiu/src/srt/server.rs'], relation: "synctv-xiu/src/srt/server.rs:82 `auth: Option<Arc<dyn AuthCallback>>,` - SrtServer keeps it alive through the auth handle, and clones it into Listener.auth at :213 (field :234)"}

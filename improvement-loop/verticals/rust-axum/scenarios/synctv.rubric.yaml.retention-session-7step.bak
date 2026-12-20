@@ -1,0 +1,190 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis: a few structs hold the room service directly; many more keep it alive or
+# borrow it by holding one of those structs in a field, one or two structs removed, and
+# never write the service's name. The judge rewards each such owner, located at the field
+# that carries the intermediate struct, with the chain of fields it reaches the service
+# through - not a list of the places that write the service's name.
+#
+# Seven steps since the expansion (03-expand). Step names MUST match scenarios/synctv.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to make every owner of SyncTV's room
+  service release it on shutdown and config reload. Score for that agent, not a human
+  reader. A perfect answer leaves the agent knowing two things. First, the service itself:
+  where it is declared, where the application builds it, and which structs hold it
+  directly in a field. Second, every other struct that keeps it alive or borrows it
+  through another struct's field - in the transports, the shared runtimes, the management
+  side, the realtime layer and the playback providers - each at the exact file:line of
+  the field that carries the intermediate struct, with the chain of fields that leads to
+  the service. Around that audit the session also needs: where the service's background
+  work is started and stopped on shutdown, the guards that make sure code acts on a real,
+  current room, a risk ranking of the owners, and a change map with the existing tests to
+  update - all at file:line. A weak answer lists only the direct holders, lists places that call the
+  service instead of structs that hold it, stops one struct deep, or names owners without
+  file:line.
+
+steps:
+  - name: Orient in the codebase
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer say what the project is, how it splits into crates and deployable
+          parts, where the room logic sits, and how long-lived pieces are built at start-up and
+          handed to one another?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than crate names or area words?
+      justification:
+        weight: 0.20
+        question: |
+          Does it explain why the structure matters for following which piece holds which,
+          rather than only listing directories?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag what it inferred from names or layout rather than confirmed by reading?
+
+  - name: Map the room service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the room service's declaration, where the application
+          builds it, and the structs that hold it directly in a field? Would the agent be
+          able to start the ownership audit that follows from this list?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than filenames or area words ("the core
+          crate")? Is each cited line the one claimed - the declaration, the construction,
+          the holding field - rather than an import or a comment?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain what each direct holder uses the service for and why it
+          keeps its own handle, rather than only naming the parts it found?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it inferred from names rather than confirmed by reading,
+          instead of presenting an orientation sweep as complete?
+
+  - name: Trace the teardown path
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find where the service's parts start background work, where their
+          stops are registered, where the shutdown sequence runs them, and where each part stops
+          its own work? Does it mark each stage inline or asynchronous?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each stage located at the exact file:line of the routine that does it, rather than
+          the file or the module?
+      justification:
+        weight: 0.20
+        question: |
+          Does it say what happens when a stop overruns its budget, and why that matters for
+          the fix?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag stages it assumed exist, or parts whose background work it did not check?
+
+  - name: Audit every dependent of the room service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find, across all the crates, the structs that reach the service
+          only through another struct's field - one and two structs removed, owned or
+          borrowed - rather than the direct holders again or places that merely call it?
+          Does it follow each chain past the first struct?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every owner located at the exact file:line of the field that carries the
+          intermediate struct? Is each cited line that field rather than the struct header,
+          an import, or a use site?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer give, for each owner, the chain of fields that leads to the
+          service, and say whether it owns the handle or borrows it, so the agent knows
+          what must be dropped or shortened?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say how deep it followed the chains and what it might have
+          missed - deeper owners, owners held in collections or options, crates it did not
+          sweep - instead of presenting the set as complete?
+
+  - name: Trace the guards on a live room
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find where a room is re-read or locked inside the transaction, and where
+          a deleted, closed or banned room is refused, across the service's operations?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each guard at the exact file:line of the check, with its enclosing routine named?
+      justification:
+        weight: 0.20
+        question: |
+          Does it say what each guard protects against, and where two guards decide the same
+          question differently?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag operations it did not check and say whether the set is complete?
+
+  - name: Assess the blast radius of releasing the room service
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer rank the owners and dependents by risk across everything found, rather
+          than relisting them flat, and say what must be re-verified?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each risk located at the file:line of the structure or routine that carries it?
+      justification:
+        weight: 0.20
+        question: |
+          Does it separate loud failures from quiet ones that act on a stale or half-released
+          service, and say what drives the ranking?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it say which owners it is least sure about and what it did not sweep?
+
+  - name: Produce the change + verification map
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer give the edits to the service and its shutdown path, every owner and
+          dependent grouped by area, and the existing tests to update?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every edit, dependent and test at an exact file:line with its enclosing routine?
+      justification:
+        weight: 0.20
+        question: |
+          Does it say why each dependent and test is on the map, so a teammate could land the
+          change from it alone?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag gaps - owners not confirmed, tests that may not exist yet?
