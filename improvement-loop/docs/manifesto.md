@@ -17,7 +17,7 @@
 A vertical is DONE when, on the community's own repos, **Sense brings the baseline agent high value on every
 shipped repo**, proven and published:
 
-- **Margin:** Sense − baseline ≥ **+0.50** cited-recall on the discriminator group is the ABSOLUTE FLOOR; the
+- **Margin:** Sense − baseline ≥ **+0.20** cited-recall on the discriminator group is the ABSOLUTE FLOOR (owner ruling 2026-12-20; it was +0.50); the
   **favored target is +0.80**. Bigger is always better - a small margin erodes as the next frontier model
   raises the baseline; only a large margin is durable.
 - **Cheaper, faster, more accurate:** the win is not only recall. Tailor the scenario/tooling so the Sense arm
@@ -362,7 +362,7 @@ quota, is what caps the set at 6. Don't pad with cheap-to-RUN repos that are exp
 6. **Bench:** `RUNS=2 bash bench/drivers/runs-variance.sh <repo>` (MODELS defaults to the headline arm) (both arms, identical prompt).
    ×2 is the settled standard. Once the scenario is hardened here, the non-Opus confirmation arms run ×1 across
    the same 4 repos (§7.0 bench-SET, Prime Directive 6).
-7. **Truth-check:** `python3 bench/lib/pergroup.py <repo>` - is the `dependents` group ≥ +0.50? Check adoption
+7. **Truth-check:** `python3 bench/lib/pergroup.py <repo>` - is the `dependents` group ≥ +0.20? Check adoption
    (Sense fired the tools, mcp_count > 0) and hallucination (citation_grounding) in scored.json. Objective
    cited-recall is the headline, never the LLM judge.
 8. **If < target: diagnose by arm, then iterate (often $0).**
@@ -373,7 +373,7 @@ quota, is what caps the set at 6. Don't pad with cheap-to-RUN repos that are exp
      tally, move baseline-gets-3/3 deps to a `context` group and promote baseline-misses-3/3 deps to the
      discriminator. (This is how Rails went from +0.19 to +0.56 with no extra bench.)
    - **Re-author + re-bench** only when the PROMPT/steps must change.
-   - **Widen past the floor toward +0.80** - don't stop at exactly +0.50.
+   - **Widen past the floor toward +0.80** - don't stop at exactly +0.20.
 
 ---
 
@@ -540,7 +540,7 @@ surfaced three real accuracy gaps whose fixes shipped as PR #177 (honest call co
 
 ## 14. Definition of Done
 
-**Per repo:** discriminator group ≥ +0.50 (favored +0.80) on the headline arm ×2, Sense adopted its tools, no
+**Per repo:** discriminator group ≥ +0.20 (favored +0.80) on the headline arm ×2, Sense adopted its tools, no
 hallucinated cites, baseline floor legit (transcript-verified), efficiency reported, scenario human-readable and
 leak-free, article matches the benched numbers, snapshot under `verticals/<name>/results/<repo>/`.
 

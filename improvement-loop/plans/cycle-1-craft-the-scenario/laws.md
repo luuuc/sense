@@ -60,7 +60,7 @@ moves break. Read this file before any verdict, close, swap, kill, or LEDGER ent
   rails winner). A kind that cannot fire in the stack is not an option, it is an unanswerable
   question.
 - **AIM AT THE WINDOW, NOT AT THE OPPOSITE OF THE LAST FAILURE.** Both conditions at once: the
-  plain arm at or below 0.50 AND ours at least 0.50 above. Correcting only the last cycle's
+  plain arm at or below 0.80 AND ours at least 0.20 above. Correcting only the last cycle's
   complaint lands on the far side and burns a cycle proving it. Read every previous cycle, not
   the latest one.
 - **A FREE ROW IS A GIFT TO THE BASELINE, AND THE RANKING NAMES THEM.** Citation rate per
@@ -156,7 +156,8 @@ moves break. Read this file before any verdict, close, swap, kill, or LEDGER ent
 
 - **THE MINI-BENCH COMES FIRST, BOTH ARMS, ONCE.** The two-step probe scenario is run before
   any seven-step session is written, at a real wall, unscored. It passes only when the baseline
-  holds at or below 0.50 of `dependents` AND sense beats it by at least +0.50. The precedent it
+  holds at or below 0.80 of `dependents` AND sense beats it by at least +0.20 (owner ruling
+  2026-12-20; the bar was +0.50 and blocked three sessions of cells the owner calls wins). The precedent it
   reproduces: a banked +1.00 cell was authored in full only after its mini run measured
   baseline 0 of 5 against sense 5 of 5.
 - **THE VALIDATION RUN IS UNSCORED, BOTH ARMS, ONCE**, at the cell's real wall, before
@@ -164,9 +165,9 @@ moves break. Read this file before any verdict, close, swap, kill, or LEDGER ent
   is hard, not that Sense reaches.
 - **IF THE BASELINE ASSEMBLES THE SET, DO NOT PAY.** That holds regardless of how good the
   scenario looks.
-- **THE BAR IS +0.50 ON A GOLD GROUP, AND RECALL CAPS AT 1.00.** So a group whose baseline
-  already sits at B can never deliver more than `1.00 - B`: a baseline holding 0.625 makes
-  +0.50 unreachable before the pair runs. Discriminating is not the same as clearing the
+- **THE BAR IS +0.20 ON A GOLD GROUP, AND RECALL CAPS AT 1.00** (owner ruling 2026-12-20; it
+  was +0.50). So a group whose baseline already sits at B can never deliver more than
+  `1.00 - B`: a baseline holding 0.85 makes +0.20 unreachable before the pair runs. Discriminating is not the same as clearing the
   bar - check the arithmetic against the floor, not against zero.
 - **EVERY ARM GETS 2 RUNS PER CELL**, a third when the two disagree too much. A cell benched
   x1 is a sample: it may not close a question, settle a win or a loss, or enter an article.

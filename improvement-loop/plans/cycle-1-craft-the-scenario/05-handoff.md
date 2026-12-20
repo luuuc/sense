@@ -70,7 +70,7 @@ never read a plan in this folder.
 - **Short sentences. Plain words.** If a six-year-old would not know the word, use a different
   word or explain it in the same sentence.
 - **No jargon and no codenames.** Not `dependents`, not `cited recall`, not `the discriminator
-  group`, not `+0.50`, not phase names. Say "the scattered places in the code that use it",
+  group`, not `+0.20`, not phase names. Say "the scattered places in the code that use it",
   "how many of those it found and pointed to exactly", "the bar we need to beat".
 - **Every number gets its meaning in words next to it.** "13 out of 16 (about 8 in 10)".
 - **Positive and factual.** Every attempt taught something and the summary says what. This is

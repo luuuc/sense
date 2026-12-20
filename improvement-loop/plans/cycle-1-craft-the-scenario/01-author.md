@@ -189,7 +189,7 @@ axis on a storage batch became a winning retention audit on the SAME TYPE. Re-sc
 contract throws away the only measured thing you own.
 
 **Aim at the window, not at the opposite of the last failure.** The window is: the plain arm
-at or below 0.50 AND our arm at least 0.50 above it. Both conditions at once. A rewrite that
+at or below 0.80 AND our arm at least 0.20 above it (the bar since 2026-12-20; it was +0.50). Both conditions at once. A rewrite that
 only fixes the last cycle's complaint lands on the other side of the window and burns a cycle
 proving it - measured, five cycles, 0.81 then 0.16 then 0.09 then 1.00 then 1.00.
 

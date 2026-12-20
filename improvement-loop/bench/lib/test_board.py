@@ -164,7 +164,7 @@ class Replication(unittest.TestCase):
         self.assertEqual(rep["routed"], ["gpt"])
 
     def test_an_arm_under_the_floor_is_routed_but_does_not_replicate(self):
-        rep = board._replication([self._col("gpt", 0.20, ["routed"])])
+        rep = board._replication([self._col("gpt", 0.10, ["routed"])])
         self.assertEqual(rep["replicated"], [])
         self.assertEqual(rep["routed"], ["gpt"])
 

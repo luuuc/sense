@@ -5,7 +5,7 @@ The truth-check the win/no-win loop depends on: separation hides in the SCATTERE
 gold group (the indirect-edge dependents), diluted by grep-easy padding (contract /
 direct / colocated groups both arms always get). This prints cited-recall per group
 per run for each arm, the means, and flags any group where sense beats baseline by
->= the threshold (default 0.50 - the campaign bar).
+>= the threshold (default 0.20 - the campaign bar, owner ruling 2026-12-20).
 
   python3 bench/lib/pergroup.py <repo> [threshold]
 
@@ -17,7 +17,7 @@ over-credits homogeneous fan-outs.
 import json, os, sys, glob, statistics
 
 REPO = sys.argv[1] if len(sys.argv) > 1 else sys.exit("usage: pergroup.py <repo> [threshold]")
-THRESH = float(sys.argv[2]) if len(sys.argv) > 2 else 0.50
+THRESH = float(sys.argv[2]) if len(sys.argv) > 2 else 0.20
 
 # RESULTS_DIR (exported by bench-paths.sh) pins the active bench's root. When it
 # is unset (manual runs), default to the global root, but fall back to whichever

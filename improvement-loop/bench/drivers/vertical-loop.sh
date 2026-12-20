@@ -707,11 +707,12 @@ do_minibench() {
   fi
   # NO ROUTING ON A COIN FLIP. Within-arm spread on the same cell is 0.077 to 0.250 of the
   # `dependents` group (four valid same-arm pairs, php-laravel/coolify) - one to three gold
-  # rows. Against a hard 0.50 bar that makes a baseline near 0.50 unroutable at n=1, in both
+  # rows. Against a hard baseline cap (0.80 under the +0.20 bar; it was 0.50) that makes a baseline
+  # near the cap unroutable at n=1, in both
   # directions: `cd6a929f` read +0.538 on one run and +0.423 on two, and attempts at 0.53,
   # 0.54 and 0.57 were routed as if they were measurements. confirm_band buys ONE more pair,
   # and only for the cells where a second draw can actually move the verdict - a baseline at
-  # 0.85 is not a coin flip and re-running it learns nothing. Everything else routes as before.
+  # 0.40 is not a coin flip and re-running it learns nothing. Everything else routes as before.
   # Resume-safe: a cell that already carries a verdict is not re-measured (a park re-enters
   # this phase, and spending a pair to re-confirm a settled read is pure waste).
   if [ -z "${SKIP_CONFIRM:-}" ] && [ ! -f "$LOOPDIR/minibench.verdict.json" ]; then
@@ -913,7 +914,7 @@ do_validate() {
   # (ceiling +0.375) - the judgment phase correctly answered "does it discriminate?" and
   # had no reason to ask "can it clear the bar?". A floor is not a judgment call.
   echo "## [validate] arithmetic ceiling (can any group still reach the floor?)"
-  RESULTS_DIR="$VALIDATION_DIR" python3 "$LIB/pay_ceiling.py" "$REPO" 0.50
+  RESULTS_DIR="$VALIDATION_DIR" python3 "$LIB/pay_ceiling.py" "$REPO" 0.20
   ceiling_rc=$?
   # A CEILING THAT COULD NOT BE READ IS NOT A DEAD CEILING. pay_ceiling exits 64 when it
   # finds no scored run at all, and this used to share a branch with exit 1 (measured:
@@ -927,7 +928,7 @@ do_validate() {
   fi
   if [ "$ceiling_rc" != 0 ]; then
     requeue_author validate \
-      "DO NOT PAY - no gold group can reach +0.50 however well the sense arm does." \
+      "DO NOT PAY - no gold group can reach +0.20 however well the sense arm does." \
       "This is arithmetic on the validation pair, not a judgment. The lever is the" \
       "QUESTION: re-gold from what the baseline MISSED, on the SAME anchor. The scenario" \
       "stays on disk and stays committed; git holds the version that ran either way."
@@ -977,7 +978,7 @@ do_report() {
   # fires. Point at the question this repo is currently being benched on.
   rdir_ver="$(python3 "$LIB/scenario_version.py" "$YAML" 2>/dev/null)"
   [ -n "$rdir_ver" ] && scenario_root rdir "$rdir_ver"
-  out="$(RESULTS_DIR="$rdir" python3 "$LIB/pergroup.py" "$REPO" 0.50 2>&1)"
+  out="$(RESULTS_DIR="$rdir" python3 "$LIB/pergroup.py" "$REPO" 0.20 2>&1)"
   echo "$out" | sed 's/^/  /'
 
   # Cost parity, on EVERY cell. Reach had an arbiter and cost had none, so a
@@ -1010,7 +1011,7 @@ do_report() {
     --out "$VDIR/banked.jsonl" --verdict "$paid_verdict" --at "$stamp" 2>&1 | sed 's/^/  /' || true
 
   if echo "$out" | grep -q '^VERDICT: WIN'; then
-    echo "  -> WIN (discriminator >= +0.50). Banking Loop-A harvest."
+    echo "  -> WIN (discriminator >= +0.20). Banking Loop-A harvest."
     if echo "$cost_out" | grep -q '^COST_PARITY: MISS'; then
       echo "  -> COST-PARITY MISS on a winning cell. Sense is NOT reaching parity."
       echo "     This is a PRODUCT finding: harvest owes an answer to WHY the sense"
@@ -1049,7 +1050,7 @@ do_report() {
       "  bash bench/drivers/vertical-loop.sh <backup-repo> --reset"
   fi
   gate \
-    "BELOW +0.50 - this cell goes to diagnosis. The loop cannot record a loss." \
+    "BELOW +0.20 - this cell goes to diagnosis. The loop cannot record a loss." \
     "1. STRUGGLE READ (every run): spawn the bench-struggle-read agent on the table above." \
     "   It returns scenario material - the rows the baseline missed and what it spent instead." \
     "2. TAXONOMY (sub-floor only): spawn bench-evaluator; branches in order, cheapest first." \
@@ -1128,7 +1129,7 @@ print((d.get('result') or '').strip().replace(chr(10),' ')[:400])" "$out")"
       # a measurement question, and measurement questions stop the line.
       gate "WIN CONFIRM says the cell is SUB-FLOOR but report banked it as a WIN." \
            "Two readers disagree on one set of numbers - this is a STOPPER, not a route." \
-           "Re-run: RESULTS_DIR=$rdir python3 bench/lib/pergroup.py $REPO 0.50" \
+           "Re-run: RESULTS_DIR=$rdir python3 bench/lib/pergroup.py $REPO 0.20" \
            "The banked row is already written; it must be corrected or confirmed by hand." ;;
     *)
       gate "DoD FAIL (or no readable verdict) - the win does NOT go to cycle 2." \

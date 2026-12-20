@@ -9,7 +9,7 @@
 ## The goal
 
 **Every vertical must leave Sense measurably better as the LLM's companion, on the benched stack and
-globally.** The WIN (discriminator ≥ +0.50 on Opus ×2) is the *evidence* that Sense helps; it is not the
+globally.** The WIN (discriminator ≥ +0.20 on Opus ×2) is the *evidence* that Sense helps; it is not the
 point. A vertical that banks six wins and teaches the product nothing is a failed vertical wearing a green
 scoreboard.
 

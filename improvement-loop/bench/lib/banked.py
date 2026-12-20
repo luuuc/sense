@@ -36,7 +36,7 @@ import sys
 
 import run_validity
 
-THRESHOLD = 0.50
+THRESHOLD = 0.20
 # A scenario-version segment: 16 hex chars, the one-root-per-question directory.
 VERSION_DIR = re.compile(r"^[0-9a-f]{16}$")
 

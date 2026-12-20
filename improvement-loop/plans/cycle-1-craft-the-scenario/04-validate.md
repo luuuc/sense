@@ -68,22 +68,22 @@ baseline it is the win condition.
 
 ## DECIDE
 
-**The bar is +0.50 on the `dependents` group, not a visible gap.** A cell can discriminate
-clearly and still be worth nothing: baseline 0.625 against sense 0.938 is a real, tool-driven
-gap of +0.31 and it is a LOSS, because the floor is +0.50. Quote the delta and compare it to
-0.50 explicitly before writing a verdict.
+**The bar is +0.20 on the `dependents` group, not a visible gap** (owner ruling 2026-12-20; it
+was +0.50). A cell can discriminate and still be worth nothing: baseline 0.85 against sense
+1.00 is a real, tool-driven gap of +0.15 and it is a LOSS, because the floor is +0.20. Quote
+the delta and compare it to 0.20 explicitly before writing a verdict.
 
 Three readings, and only one of them pays.
 
 - **The baseline assembled too much of the set.** It cited the scattered residue at
-  `path:line`, not just the anchors, and the group delta is under +0.50. DO NOT PAY. The lever
+  `path:line`, not just the anchors, and the group delta is under +0.20. DO NOT PAY. The lever
   is the QUESTION: name the rows the baseline took and the route it used, exactly as the
   mini-bench does, so the next draft can defeat that route on the same anchor.
 - **Neither arm reached.** The sense arm never called `sense_blast`, dropped what came back, or
   never reached synthesis inside the wall. DO NOT PAY. A scenario the instrument cannot answer
   is not a measurement of the baseline.
 - **The sense arm reached what the baseline did not, by at least the floor.** The gap is in
-  `dependents`, at `path:line`, and the group delta is at or above +0.50. PAY.
+  `dependents`, at `path:line`, and the group delta is at or above +0.20. PAY.
 
 **Cannot-finish-at-budget IS a result.** If the sense arm ran out of wall, that is the verdict,
 not an obstacle. Never propose raising the watchdog to rescue it.
@@ -121,7 +121,7 @@ authoring phase rewrites it in place against this credit table.
 
 - Both arms' transcripts were read from disk, not inferred from an exit code.
 - The credit table output is quoted in `validate.md`.
-- The `dependents` delta is stated as a number and compared to +0.50 in writing.
+- The `dependents` delta is stated as a number and compared to +0.20 in writing.
 - Arm health is quoted per arm, and no floored score is believed without it.
 - The session row carries both baseline figures and says which way the session moved it.
 - On `DO-NOT-PAY`, every row the baseline cited is listed by id.

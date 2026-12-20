@@ -29,7 +29,7 @@ that would kill it and **RUN** it. Run, not consider.
 |---|---|---|
 | **confound** | does X co-vary with vertical / size / model / date? cross-tab it | "declared-family law" was the VERTICAL split; chatwoot 0.09 and redmine 0.77 run the same prompt |
 | **per-unit** | does the aggregate hold per row? | castability separated the repos cleanly and predicted the OPPOSITE per row |
-| **arithmetic** | is it mechanically possible or necessary? | `delta = sense - base`, `sense <= 1.0`, so `+0.50` REQUIRES `base <= 0.50`: 10 of 20 paid cells were dead before they ran |
+| **arithmetic** | is it mechanically possible or necessary? | `delta = sense - base`, `sense <= 1.0`, so a bar of `+B` REQUIRES `base <= 1 - B`: under the old +0.50 bar, 10 of 20 paid cells were dead before they ran (the bar is +0.20 since 2026-12-20, so `base <= 0.80`) |
 | **negative space** | what did I NOT search? | `\.Permission = ` misses `\.Permission, err = `: reported "written in exactly ONE place", was wrong |
 | **n** | how many INDEPENDENT observations? is the new number inside the old variance? | n=1 + retro-fits is a story, and it must carry "hypothesis" in its title |
 

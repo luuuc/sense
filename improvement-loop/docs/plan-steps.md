@@ -49,7 +49,7 @@ The discriminator is step 2 of the two. Nothing in this phase may kill a draft w
 | 3 | `tool_use_audit.py` | What the sense arm did with its tools |
 | 4 | `baseline_route.py` | How the baseline assembled the set. The route is the lever |
 | 5 | `transcript_miss.py` | What the sense arm cited that was never returned to it |
-| - | DECIDE | `PROCEED` needs both: baseline at or below 0.50 of `dependents`, and sense ahead by at least +0.50. Anything else is `REQUESTION` |
+| - | DECIDE | `PROCEED` needs both: baseline at or below 0.80 of `dependents`, and sense ahead by at least +0.20. Anything else is `REQUESTION` |
 | - | ARTIFACT | `minibench.md` (verdict, credit table, the two numbers, baseline route, if REQUESTION) + verdict JSON |
 
 This replaces the simulated adversary probe. Same cost, a real baseline instead of a guess.
@@ -93,7 +93,7 @@ explained in words, positive and factual. It is a handoff, not a post-mortem.
 | 4 | `transcript_miss.py` | What it cited that was never returned, and where it fell back |
 | 5 | `baseline_route.py` | How the baseline assembled its answer |
 | 6 | The session row | Baseline `dependents` recall isolated (mini-bench) against in-session. Free calibration, one row per cell |
-| - | DECIDE | Quote the delta against +0.50. Baseline held too much, or neither arm reached, is `DO-NOT-PAY` and the lever is the question |
+| - | DECIDE | Quote the delta against +0.20. Baseline held too much, or neither arm reached, is `DO-NOT-PAY` and the lever is the question |
 | - | ARTIFACT | `validate.verdict.json` + `validate.md` (verdict, credit table, arm health, session row, if DO-NOT-PAY) |
 
 All four phases close on the same three bans: no subagent spawning, no adjacent fixes, no

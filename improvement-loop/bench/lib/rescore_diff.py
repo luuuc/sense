@@ -41,7 +41,7 @@ from fractions import Fraction
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-WIN_BAR = Fraction(1, 2)          # "help the AI" = reach at held cost, >= +0.50
+WIN_BAR = Fraction(1, 5)          # "help the AI" = reach at held cost, >= +0.20
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 
