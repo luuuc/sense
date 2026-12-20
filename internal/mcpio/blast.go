@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/luuuc/sense/internal/blast"
+	"github.com/luuuc/sense/internal/extract"
 	"github.com/luuuc/sense/internal/model"
 )
 
@@ -61,15 +62,22 @@ const (
 // and must not lose every enumeration slot to duplicates (pretix's
 // reverse-manager dependents before this). A zero FileID (unknown file)
 // always counts as new, mirroring the engine's nil-FileID policy.
-// Deterministic: both passes preserve the engine's order.
+// A synthetic plumbing hop (mediator:M, laravel-listen:E) goes after both
+// passes and claims no file: it sits in the same file as the real dependent
+// it leads to, and must not push that dependent past the cap.
+// Deterministic: every pass preserves the engine's order.
 func spanIndirectByFile(hops []blast.CallerHop, directCallers []model.Symbol) []blast.CallerHop {
 	seen := make(map[int64]bool, len(directCallers)+len(hops))
 	for _, d := range directCallers {
 		seen[d.FileID] = true
 	}
 	ordered := make([]blast.CallerHop, 0, len(hops))
-	var deferred []blast.CallerHop
+	var deferred, plumbing []blast.CallerHop
 	for _, hop := range hops {
+		if extract.IsSyntheticQualified(hop.Symbol.Qualified) {
+			plumbing = append(plumbing, hop)
+			continue
+		}
 		if hop.Symbol.FileID != 0 && seen[hop.Symbol.FileID] {
 			deferred = append(deferred, hop)
 			continue
@@ -77,7 +85,7 @@ func spanIndirectByFile(hops []blast.CallerHop, directCallers []model.Symbol) []
 		seen[hop.Symbol.FileID] = true
 		ordered = append(ordered, hop)
 	}
-	return append(ordered, deferred...)
+	return append(append(ordered, deferred...), plumbing...)
 }
 
 // clearRetainedString builds a shed step for one string enrichment field.
