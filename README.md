@@ -199,6 +199,9 @@ Sense uses tree-sitter for parsing. It ships with extractors for 13 languages ac
 | **Ruby** | Rails (associations, callbacks, routes), Stimulus, Turbo |
 | **TypeScript / JavaScript** | React (JSX component calls), NestJS (guards, interceptors, `useClass`/`@Inject` provider swaps); typed receivers, constructor injection, tsconfig paths, workspaces and barrels |
 | **Go** | - |
+| **Rust** | Axum (route handlers, `State`/`Extension`); typed receivers, trait objects, `use` paths through the crate module tree and Cargo workspaces |
+| **C#** | ASP.NET Core: MediatR (`Send`/`Publish` to handlers), DI registrations; namespaces and `using` directives, typed receivers |
+| **PHP** | Laravel (Eloquent relations, container bindings) |
 | **ERB** | Stimulus, Turbo (cross-language edges to JS controllers) |
 
 **Standard tier.** Symbols, calls, inheritance, imports, blast radius, and semantic search:
@@ -206,16 +209,13 @@ Sense uses tree-sitter for parsing. It ships with extractors for 13 languages ac
 | Language | Notes |
 |---|---|
 | **Python** | Django (models, URL patterns), FastAPI (routes, Depends) |
-| **Rust** | Structs, traits, enums, impl blocks; Axum (route handlers, `State`/`Extension`); typed receivers, trait objects, `use` paths through the crate module tree and Cargo workspaces |
 | **Java** | Classes, interfaces, enums, records |
 | **Kotlin** | Classes, interfaces, objects |
-| **C#** | Classes, interfaces, structs, namespaces |
 | **C++** | Classes, structs, namespaces (`::` scoping) |
 | **C** | Functions, structs, enums |
-| **PHP** | Classes, interfaces, traits (`\` scoping) |
 | **Scala** | Classes, traits, objects |
 
-Java, Kotlin, C#, C++, C, PHP, and Scala use a table-driven generic extractor, each ~25 lines of config rather than a handwritten walker. Python and Rust have dedicated extractors, and Python adds Django and FastAPI inference. See [CONTRIBUTING-A-LANGUAGE.md](CONTRIBUTING-A-LANGUAGE.md) to add a new language, and [CONTRIBUTING-A-FRAMEWORK.md](CONTRIBUTING-A-FRAMEWORK.md) to add framework support (plus the dead-code fine-graining that goes with it).
+Java, Kotlin, C++, C, and Scala use a table-driven generic extractor, each ~25 lines of config rather than a handwritten walker. Python, Rust and PHP have dedicated extractors, and C# adds a dedicated walker on top of its table-driven config. See [CONTRIBUTING-A-LANGUAGE.md](CONTRIBUTING-A-LANGUAGE.md) to add a new language, and [CONTRIBUTING-A-FRAMEWORK.md](CONTRIBUTING-A-FRAMEWORK.md) to add framework support (plus the dead-code fine-graining that goes with it).
 
 ## Articles
 
