@@ -99,6 +99,18 @@ LANGS = {
         "nonapp": lambda f: "/migrations/" in f or f.startswith("docs/")
         or "/docs/" in f or f.endswith(".d.ts"),
     },
+    "rust": {
+        "include": "*.rs",
+        "grep_roots": ["."],
+        "exclude_dirs": [".git", "target", "node_modules"],
+        "is_test": lambda f: f.startswith("tests/") or "/tests/" in f
+        or f.startswith("benches/") or "/benches/" in f
+        or f.endswith("_test.rs") or f.endswith("_tests.rs")
+        or os.path.basename(f) == "tests.rs",
+        "nonapp": lambda f: "/migrations/" in f or f.startswith("docs/")
+        or "/docs/" in f or f.startswith("examples/") or "/examples/" in f
+        or os.path.basename(f) == "build.rs",
+    },
 }
 
 
@@ -131,6 +143,9 @@ def detect_lang(clone):
     if os.path.exists(os.path.join(clone, "package.json")) and run(
             ["bash", "-c", "git ls-files '*.ts' | head -1"], clone).stdout.strip():
         return "typescript"
+    # After every other marker, so no repo that profiled before changes language.
+    if os.path.exists(os.path.join(clone, "Cargo.toml")):
+        return "rust"
     rb = run(["bash", "-c", "git ls-files '*.rb' | head -1"], clone).stdout.strip()
     py = run(["bash", "-c", "git ls-files '*.py' | head -1"], clone).stdout.strip()
     cs = run(["bash", "-c", "git ls-files '*.csproj' '*.sln' '*.slnx' | head -1"],
