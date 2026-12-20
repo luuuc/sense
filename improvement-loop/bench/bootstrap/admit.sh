@@ -104,7 +104,7 @@ while IFS='|' read -r key url isfw stars pushed; do
     *) printf '   %-22s %s\n' "$key" "${v:-SCREEN FAILED}" ;;
   esac
 done < "$POOL"
-SURVIVORS=$(printf '%s\n' $SURVIVORS | sort | cut -d'|' -f3- | tr '\n' ' ')
+SURVIVORS=$(printf '%s' "$SURVIVORS" | tr ' ' '\n' | grep -v '^$' | sort | cut -d'|' -f3- | tr '\n' ' ')
 n_surv=$(echo $SURVIVORS | wc -w | tr -d ' ')
 echo "   $n_surv candidate(s) survive to the clone"
 
