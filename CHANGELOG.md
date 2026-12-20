@@ -1,6 +1,20 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.19.0] - 2026-12-20
+
+### Bug Fixes
+
+- keep the namespace of global::-qualified types
+
+### Enhancements
+
+- list synthetic plumbing hops after real dependents
+- report Rust and C# as full-tier languages
+
+### Features
+
+- resolve namespaces, typed receivers, MediatR and DI seams
 ## [1.18.0] - 2026-12-20
 
 ### Bug Fixes
