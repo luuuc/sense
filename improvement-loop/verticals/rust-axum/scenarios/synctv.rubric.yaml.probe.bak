@@ -1,0 +1,79 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis: a few structs hold the room service directly; many more keep it alive or
+# borrow it by holding one of those structs in a field, one or two structs removed, and
+# never write the service's name. The judge rewards each such owner, located at the field
+# that carries the intermediate struct, with the chain of fields it reaches the service
+# through - not a list of the places that write the service's name.
+#
+# Step names MUST match scenarios/synctv.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to make every owner of SyncTV's room
+  service release it on shutdown and config reload. Score for that agent, not a human
+  reader. A perfect answer leaves the agent knowing two things. First, the service itself:
+  where it is declared, where the application builds it, and which structs hold it
+  directly in a field. Second, every other struct that keeps it alive or borrows it
+  through another struct's field - in the transports, the shared runtimes, the management
+  side, the realtime layer and the playback providers - each at the exact file:line of
+  the field that carries the intermediate struct, with the chain of fields that leads to
+  the service. A weak answer lists only the direct holders, lists places that call the
+  service instead of structs that hold it, stops one struct deep, or names owners without
+  file:line.
+
+steps:
+  - name: Map the room service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the room service's declaration, where the application
+          builds it, and the structs that hold it directly in a field? Would the agent be
+          able to start the ownership audit that follows from this list?
+      specificity:
+        weight: 0.25
+        question: |
+          Are the references exact file:line rather than filenames or area words ("the core
+          crate")? Is each cited line the one claimed - the declaration, the construction,
+          the holding field - rather than an import or a comment?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain what each direct holder uses the service for and why it
+          keeps its own handle, rather than only naming the parts it found?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer flag what it inferred from names rather than confirmed by reading,
+          instead of presenting an orientation sweep as complete?
+
+  - name: Audit every dependent of the room service contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find, across all the crates, the structs that reach the service
+          only through another struct's field - one and two structs removed, owned or
+          borrowed - rather than the direct holders again or places that merely call it?
+          Does it follow each chain past the first struct?
+      specificity:
+        weight: 0.25
+        question: |
+          Is every owner located at the exact file:line of the field that carries the
+          intermediate struct? Is each cited line that field rather than the struct header,
+          an import, or a use site?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer give, for each owner, the chain of fields that leads to the
+          service, and say whether it owns the handle or borrows it, so the agent knows
+          what must be dropped or shortened?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does the answer say how deep it followed the chains and what it might have
+          missed - deeper owners, owners held in collections or options, crates it did not
+          sweep - instead of presenting the set as complete?

@@ -140,8 +140,18 @@ func (h *handlers) buildGraphResponse(ctx context.Context, match cli.Match, p gr
 	if err != nil {
 		return mcpio.GraphResponse{}, nil, fmt.Errorf("sense_graph: load file paths: %w", err)
 	}
+	// A dispatch-inferred caller can live in a file none of the graph's own
+	// edges touched, so a miss loads that one path rather than drop the ref.
+	// A failed load is a miss, as before.
 	lookup := func(id int64) (string, bool) {
-		path, ok := pathByID[id]
+		if path, ok := pathByID[id]; ok {
+			return path, true
+		}
+		more, _ := cli.LoadFilePaths(ctx, h.db, []int64{id})
+		path, ok := more[id]
+		if ok {
+			pathByID[id] = path
+		}
 		return path, ok
 	}
 

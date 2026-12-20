@@ -24,10 +24,9 @@
 //   - struct field types        → composes (Struct → FieldType), confidence 1.0
 //   - call_expression           → calls, confidence 1.0
 //
-// Known limitation — cross-module impl: `impl other_mod::Trait for Type`
-// resolves the trait name via unwrapTypeName, which returns the trailing
-// segment only (e.g. "Trait", not "other_mod::Trait"). Trait method
-// resolution therefore misses impls of traits defined in sibling modules.
+// Trait paths: `impl other_mod::Trait for Type` keeps the written path when it
+// names a trait declared in this file's inline modules (traitRef); any other
+// path keeps its trailing segment, which resolves across files by name.
 //
 // Qualified-name rules:
 //   - Rust uses `::` for path separators. Module-scoped items carry
@@ -63,7 +62,10 @@ func (Extractor) Extract(tree *sitter.Tree, source []byte, _ string, emit extrac
 		traitMethods: map[string]map[string]bool{},
 		typeTraits:   map[string][]string{},
 	}
+	w.uses, w.openScope = collectUses(tree.RootNode(), source)
+	w.axum = importsAxum(w.uses)
 	w.preCollect(tree.RootNode(), nil)
+	w.linkImplTraits()
 	if err := w.walk(tree.RootNode(), nil); err != nil {
 		return err
 	}
@@ -85,6 +87,17 @@ type walker struct {
 	// typeTraits maps type names to the set of traits they implement
 	// (from explicit `impl Trait for Type` and `#[derive(...)]`).
 	typeTraits map[string][]string
+
+	// implLinks are the trait impls preCollect saw, linked into typeTraits
+	// once every trait in the file is known (linkImplTraits).
+	implLinks []implLink
+
+	// uses is the file's `use` table and openScope whether a glob or
+	// include! can bring in other bare names (imports.go); axum records
+	// whether the file imports from axum (axum.go).
+	uses      useTable
+	openScope bool
+	axum      bool
 }
 
 // preCollect scans the tree to build trait method sets and type→trait
@@ -262,44 +275,63 @@ func (w *walker) handleFunction(n *sitter.Node, scope []string) error {
 	}); err != nil {
 		return err
 	}
+	if err := w.emitInjectedState(n, qualified); err != nil {
+		return err
+	}
+	locals := w.functionLocals(n)
 	return extract.WalkNamedDescendants(n.ChildByFieldName("body"), "call_expression", func(c *sitter.Node) error {
-		return w.emitCall(c, qualified, "")
+		return w.emitCall(c, qualified, "", locals)
 	})
 }
 
 // emitCall produces a calls edge for a call_expression. When implType
 // is non-empty and the callee is self.method(), the method is resolved
 // through the type's trait implementations (confidence 0.9) or as an
-// inherent method on the type (confidence 0.9). Unresolvable calls
-// fall back to surface text at confidence 1.0.
-func (w *walker) emitCall(call *sitter.Node, source, implType string) error {
+// inherent method on the type (confidence 0.9). A receiver with a written
+// type (receivers.go) binds Type::method at 0.9, or hands a field chain to
+// the resolver. Unresolvable calls fall back to surface text at 1.0.
+func (w *walker) emitCall(call *sitter.Node, source, implType string, locals receiverTypes) error {
 	fn := call.ChildByFieldName("function")
 	if fn == nil {
 		return nil
 	}
-	var target string
+	if err := w.emitRouteHandlers(call, fn, source); err != nil {
+		return err
+	}
+	var target, chain string
+	var typed bool
 	confidence := extract.ConfidenceStatic
 
 	switch fn.Kind() {
 	case "identifier":
 		target = extract.Text(fn, w.source)
 	case "field_expression":
-		target, confidence = w.resolveFieldCall(fn, implType)
+		if target, chain, typed = w.typedCall(fn, implType, locals); typed {
+			confidence = extract.ConfidenceConvention
+		} else {
+			target, confidence = w.resolveFieldCall(fn, implType)
+		}
 	case "scoped_identifier":
 		target = extract.Text(fn, w.source)
 	default:
 		return nil
 	}
-	if target == "" {
+	if target == "" || w.unwitnessed(fn, target, typed) {
 		return nil
+	}
+	var importPath string
+	if chain == "" {
+		importPath = w.callPath(target, source, implType, fn.Kind() == "identifier")
 	}
 	line := extract.Line(call.StartPosition())
 	return w.emit.Edge(extract.EmittedEdge{
-		SourceQualified: source,
-		TargetQualified: target,
-		Kind:            model.EdgeCalls,
-		Line:            &line,
-		Confidence:      confidence,
+		SourceQualified:  source,
+		TargetQualified:  target,
+		Kind:             model.EdgeCalls,
+		Line:             &line,
+		Confidence:       confidence,
+		FieldChain:       chain,
+		TargetImportPath: importPath,
 	})
 }
 

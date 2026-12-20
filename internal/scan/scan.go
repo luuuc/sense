@@ -754,6 +754,10 @@ type pendingEdge struct {
 	// import-path annotation the resolver's Go path lane binds terminally.
 	TargetImportPath string
 	TargetInPackage  string
+	// Field and FieldChain mirror extract.EmittedEdge: the holding field on a
+	// composes edge, and a call's receiver field chain (buildFieldTypes).
+	Field      string
+	FieldChain string
 }
 
 func (h *harness) closeParsers() {
@@ -1225,6 +1229,8 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 			Confidence:            e.Confidence,
 			TargetImportPath:      e.TargetImportPath,
 			TargetInPackage:       e.TargetInPackage,
+			Field:                 e.Field,
+			FieldChain:            e.FieldChain,
 		})
 	}
 
@@ -1381,6 +1387,11 @@ func (h *harness) resolveAndWriteEdges() error {
 		return fmt.Errorf("load symbols for edge resolution: %w", err)
 	}
 	resolver := h.buildResolver(refs, ts)
+	fields, err := h.buildFieldTypes(refs)
+	if err != nil {
+		return err
+	}
+	resolver.WithFieldTypes(fields)
 
 	qualByID := make(map[int64]string, len(refs))
 	fileByID := make(map[int64]int64, len(refs))
@@ -1541,6 +1552,7 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 		BaseConfidence:        pe.Confidence,
 		TargetImportPath:      pe.TargetImportPath,
 		TargetInPackage:       pe.TargetInPackage,
+		FieldChain:            pe.FieldChain,
 	})
 	if !ok {
 		st.drops.record(r.External)
@@ -1595,16 +1607,23 @@ func (d *dropCounts) record(external bool) {
 func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables) *resolve.Index {
 	resolver := resolve.NewIndex(refs).WithInheritance(h.buildAncestry())
 	h.goLaneActive = false
-	tsLane := false
+	tsLane, rustLane := false, false
 	for i := range h.pendingEdges {
 		if h.pendingEdges[i].TargetImportPath == "" {
 			continue
 		}
-		if resolver.IsTSJSFile(h.pendingEdges[i].FileID) {
+		switch {
+		case resolver.IsTSJSFile(h.pendingEdges[i].FileID):
 			tsLane = true
-		} else {
+		case resolver.IsRustFile(h.pendingEdges[i].FileID):
+			rustLane = true
+		default:
 			h.goLaneActive = true
 		}
+	}
+	if rustLane {
+		crates, outside := h.collectRustCrates()
+		resolver.WithRustCrates(crates, outside)
 	}
 	if h.goLaneActive {
 		resolver.WithGoModules(h.collectGoModules())

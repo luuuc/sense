@@ -70,11 +70,11 @@ func detectInheritance(symbols []symbolRow, edges []edgeRow, symbolByID map[int6
 		if !ok {
 			continue
 		}
-		// Go interface satisfaction is owned by the framework
-		// interface-contract row; reporting it here as inheritance would state
-		// the same fact twice, in the wrong vocabulary (Go has no classes and
-		// nothing extends).
-		if isGoInterfaceSatisfaction(tgt, filePathByID) {
+		// Go interface satisfaction and Rust trait implementation are owned
+		// by the framework interface-contract row; reporting them here as
+		// inheritance would state the same fact twice, in the wrong
+		// vocabulary (neither language has classes, and nothing extends).
+		if isGoInterfaceSatisfaction(tgt, filePathByID) || isRustTraitImpl(tgt, filePathByID) {
 			continue
 		}
 		key := groupKey{targetID: e.targetID, sourceKind: src.kind}
@@ -306,14 +306,17 @@ func detectStructure(symbols []symbolRow, filePathByID map[int64]string) []Conve
 }
 
 // compositionDescription words a composition row in the target language's own
-// vocabulary: Go embeds, TypeScript classes depend on what they hold, and
-// everything else mixes in.
+// vocabulary: Go embeds, TypeScript classes depend on what they hold, Rust
+// types hold and Axum handlers take injected state, and everything else
+// mixes in.
 func compositionDescription(target symbolRow, sourceKind string, count int, label, names string, filePathByID map[int64]string) string {
 	switch {
 	case isGoDeclared(target, filePathByID):
 		return goEmbedDescription(count, label, names, sourceKind)
 	case isTSHolding(target, sourceKind, filePathByID):
 		return tsHoldDescription(count, label, names)
+	case isRustDeclared(target, filePathByID):
+		return rustHoldDescription(count, label, names, sourceKind)
 	}
 	return fmt.Sprintf("%d %s mix in %s for shared behavior (%s)", count, pluralize(sourceKind), label, names)
 }

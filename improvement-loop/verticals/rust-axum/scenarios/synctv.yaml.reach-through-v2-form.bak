@@ -1,0 +1,215 @@
+name: SyncTV work session - audit the room service before splitting it
+repo: synctv
+contract_symbol: RoomService
+contract_file: synctv-core/src/service/room.rs
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), RE-QUESTION 1.
+# Pinned clone 8c7e060. Anchor and all 22 gold rows KEPT; only the asks' answer form changed.
+# Superseded yaml: scenarios/synctv.yaml.reach-through-v1.bak.
+#
+# ------------------------------------------------------------------------------------
+# TRAJECTORY (every cycle on disk: loop/synctv/cycles.jsonl has 1 entry, no dryrun rounds)
+# ------------------------------------------------------------------------------------
+#   cycle 1 (reach-through-v1): scored baseline 0.375 (runs 0.55, 0.20), sense 0.725
+#     (runs 1.00, 0.45), delta +0.35. Scored side: baseline INSIDE the window, sense short.
+#     Killed by: delta +0.35 < +0.50.
+#   Re-read of that cycle (this phase, quoted from the four final answers):
+#     - sense run-2 lost 11 rows it had MENTIONED to form: `"…/admin/media.rs": [ "1623 …"`
+#       (bare numbers under a path key). scored.json: 11 rows cited False, mentioned True.
+#     - baseline run-1 lost 9 rows the SAME way: `impls/admin/media.rs`: MediaService
+#       `@80/…/1022/…` (gold 1023), `lifecycle.rs` … `@289` (gold 290), `client/media.rs` …
+#       `@1892` (gold 1893). scored.json: those 9 rows cited False, mentioned True.
+#     - cross-tab over the 54 non-test files that read `room_service`: baseline run-1 names
+#       53 of 54, baseline run-2 names 11, sense run-1 49, sense run-2 54.
+#   So the scored in-window baseline is partly a form artefact. Corrected for form, baseline
+#   run-1 sits near the "plain search got everything" side and run-2 (stopped at 157 s of
+#   416 s) on the "got nothing" side: n=2, so this is a HYPOTHESIS about where it lands.
+#
+# WHICH SIDE THIS DRAFT CORRECTS FROM, AND HOW FAR: from the sense side (rows found, then
+#   dropped by answer form). The ask now demands one dependent per line, each opening with
+#   its own path:line. That form fix applies to BOTH arms. Stated risk, not hidden: it can
+#   lift baseline run-1 from 0.55 toward 1.00 and move the baseline mean out of the window
+#   (0.375 -> ~0.60 if run-2 repeats). That is the mirror the laws warn about, and the
+#   next mini-bench is what measures it. No rewording was found that lowers the baseline
+#   honestly: every holder and parameter in the clone is named `room_service` (a search for
+#   any other field/param name typed as the service returned nothing; `RoomService as` appears
+#   only as gRPC import aliases), and the handed-out inner services land in start-up wiring
+#   and a handful of core services - not twelve files in six areas, and not in the payload.
+#
+# GOLD: unchanged, deliberately. inverse_frequency.py is at n=2 per arm (below the ~5 the
+#   laws ask before re-golding). Four dependents rows are cited 2/2 by both arms (client-mod,
+#   management-service, messaging-handler, rtmp-auth); cutting them would leave five areas,
+#   under the six required, so they stay. Every gold line re-read at 8c7e060 this phase.
+#
+# (Header of the first round follows, unchanged except where marked.)
+# Pinned clone 8c7e060. The previous author attempt wrote no yaml (BLOCKED: seam_hunt.py had
+# no Rust row); the working tree's seam_hunt.py now carries one, and every number below is
+# from it.
+#
+# ------------------------------------------------------------------------------------
+# ANSWER FORM, and its line in answer-forms.md
+# ------------------------------------------------------------------------------------
+#   Form: "find everything that uses X" (kind one, occurrence list), asked cold at step 2
+#   of 2. answer-forms.md: "Forms measured to WIN here: nothing measured yet" and "Forms
+#   measured to FAIL here: nothing measured yet" - so this form is UNMEASURED in Rust/Axum.
+#   The retention kind is off the menu: ring_sweep.py --top 12 printed 0 rows on all
+#   twelve anchors (RoomService was not in its top 12; MediaProvider, UserService and ten
+#   others were), "0 anchor(s) above the ranking threshold".
+#
+#   What the answer is that is NOT a list of the places a name appears: for each dependent,
+#   WHICH capability of the room service it reaches through the handle it holds - the
+#   room's own operation, or one of the inner services the room service hands out (media,
+#   playback, membership, playlist, file storage) - pinned at the line that crosses into
+#   it. The split needs that mapping, not the list. Stated against myself: the line that
+#   crosses is almost always a `room_service` field read, so the citable part of the answer
+#   IS an occurrence list of a field name. What separates it from the type token is that
+#   the type `RoomService` is written in 80 app files (constructors, struct fields, test
+#   fixtures, re-exports) while the dependents' use lines never write it.
+#   What makes this the banked sort and not the five failures: nothing proven. It is cold
+#   at step 2 of 2, the shape of the five failures. The bet is the noise ratio
+#   (precision 0.23) and the reach-through indirection; the mini-bench decides.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE (seam_hunt.py --propose, index last_scan 2026-12-19T22:01Z)
+# ------------------------------------------------------------------------------------
+#   RoomService       app caller files 18 (total incl test/non-app 20), SCATTER 9 dirs
+#                     {impls/client 7, impls/admin 3, impls/messaging 2, synctv/src 1,
+#                     core/service 1, synctv-management/src 1, impls 1, core/service/room 1},
+#                     'RoomService' in 80 app files, PRECISION=0.23, holders 17. TAKEN.
+#   MediaProvider     trait; app caller files 0, in 34 app files, PRECISION=0.00, 21 holders
+#                     all `impl MediaProvider for` in synctv-core/src/provider/ (one dir).
+#                     A 0.00 here means no caller edges, not darkness: the dependents are
+#                     implementors colocated in one directory. Not taken.
+#   UserService       app caller files 0, in 69 app files, PRECISION=0.00, 23 holders
+#                     (compose). Same reading: no caller edges resolved. Not taken.
+#   ApiRuntimeSettings app caller files 3 (2 dirs, two are test modules), in 65 app files,
+#                     PRECISION=0.05. Not taken: three caller files cannot make twelve rows.
+#
+# WHAT THE ARM IS SHOWN (mcp_probe.py sense_blast RoomService, MCP defaults): risk high,
+#   "117 direct callers", direct_callers shown 60 rows in 20 files, affected_via_composition
+#   28 rows in 19 files, total_affected 206, completeness partial (resolved 107, hidden 99).
+#   Every dependents row below is in direct_callers or affected_via_composition of that
+#   payload (membership.rs, resource_watch.rs, room_settings_snapshot.rs and
+#   service_state.rs are composition-only rows; the other sixteen are direct callers).
+#   ASSUMPTION, unverified: the working tree carries uncommitted Rust receiver-resolution
+#   changes (internal/extract/rust/receivers.go, internal/resolve/rust.go); the shown set
+#   may depend on them.
+#
+# MEMORIZATION (memorization_probe.py RoomService): "only 4 member(s) declared (< 5) - too
+#   few to score recitation, bar inapplicable". Clone churn-dated 2026-12-20 (+0800); the
+#   gold rows are line-level reach-through facts in a repo committed this week.
+#
+# AXIS: every layer keeps a handle on the room service in a field of its own struct (or
+#   borrows one as a parameter) and reaches through it, mostly to an inner service the room
+#   service hands out; the use lines write a field name, never the type, and the type is
+#   written in four times as many files as actually reach through it.
+#
+# GOLD CHOICES
+#   - Anchors (contract, non-scoring): the struct and its inner-service accessors in
+#     room.rs, and the construction in synctv/src/bootstrap/services.rs.
+#   - Dropped although shown: room/constructor.rs and room/permission_fence_guard.rs (the
+#     service's own module), synctv/src/app.rs (wiring at start-up - the ask excludes
+#     wiring), admin/tests.rs, playback_tests.rs, api tests/ (tests), app_state.rs,
+#     server.rs, management/server.rs, provider/playback_transport.rs, grpc/mod.rs (hold the
+#     handle only to pass it on, no reach-through line).
+#   - n: none of these rows has ever been run; inverse_frequency has nothing to rank yet.
+description: >
+  A platform work session on SyncTV, a self-hosted watch-together server. The team is
+  splitting the service that owns a room: today every layer holds one handle on it and
+  reaches through that handle to the room's own operations and to the inner services it
+  hands out. The ticket has two parts: understand the service, then find every place that
+  depends on it, so each can be moved to the piece it actually needs.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  path:line written out in full - a filename on its own, a directory, an area word, or a
+  bare line number is not an answer.
+
+steps:
+  - name: Map the room service contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. In the core
+      crate, find the service that owns a room: where it is declared, the inner services it
+      holds and hands out to callers, and where the application builds it and wires it in.
+      Give each part on its own line, and start that line with its location written as the
+      file path from the repository root, a colon, and the line number; then the
+      declaration or routine it lives in, and one phrase on what it contributes. A part
+      without its own path:line at the start of its line does not count.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The room service, the inner services it hands out, and its construction, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the room service contract
+    prompt: >
+      Task: this is the core of the ticket. Find every place outside the service's own
+      module, across all the crates, that depends on the service you just mapped. They
+      rarely write its name where they use it: most keep a handle on it in a field of their
+      own struct, some borrow it as a parameter, and they reach through that handle -
+      sometimes to an operation of the room itself, more often to one of the inner services
+      it hands out. Leave out where it is declared and where it is built and wired at
+      start-up. Give each dependent on its own line, and start that line with the location
+      of the line that reaches through the handle, written as the file path from the
+      repository root, a colon, and the line number; then the routine it sits in, and which
+      capability it reaches - the room's own operation, or which inner service. When one
+      file reaches through the handle in several places, each place gets its own line with
+      its own full path:line. A line number listed under a file heading, a range, or a
+      dependent named without path:line does not count, and one you miss is a caller the
+      split breaks.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every dependent that reaches through a held room-service handle, located at the reaching line, with the capability it reaches
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: both arms reach these, they do not discriminate ----
+  - {id: contract-struct, group: contract, match: ['synctv-core/src/service/room.rs'], relation: "synctv-core/src/service/room.rs:197 `pub struct RoomService {` - inner-service accessors media_service (262), playback_service (268), member_service (274)"}
+  - {id: c:construction, group: contract, match: ['synctv/src/bootstrap/services.rs'], relation: "synctv/src/bootstrap/services.rs:1447 `RoomService::new_with_providers_permission_service_and_options(` - built here and stored as `room_service: Arc<RoomService>` (305) on Services"}
+
+  # ---- the discriminator: 20 files that reach through a held handle ----
+  # admin API (synctv-api-common/src/impls/admin)
+  - {id: d:admin-lifecycle, group: dependents, match: ['impls/admin/lifecycle.rs'], relation: "synctv-api-common/src/impls/admin/lifecycle.rs:290 `.member_service()` - AdminApiImpl::list_active_user_room_ids reaches the membership inner service via self.room_service (289) to list a user's rooms"}
+  - {id: d:admin-media, group: dependents, match: ['impls/admin/media.rs'], relation: "synctv-api-common/src/impls/admin/media.rs:1023 `.media_service()` - AdminApiImpl::edit_media reaches the media inner service via self.room_service (1022) for admin_edit_media_with_outbox"}
+  - {id: d:admin-playback, group: dependents, match: ['impls/admin/playback.rs'], relation: "synctv-api-common/src/impls/admin/playback.rs:64 `let providers_manager = self.room_service.media_service().providers_manager();` - AdminApiImpl::build_static_media_playback_result reaches the media inner service's provider manager"}
+  # client API (synctv-api-common/src/impls/client)
+  - {id: d:client-live-danmaku, group: dependents, match: ['impls/client/live_danmaku.rs'], relation: "synctv-api-common/src/impls/client/live_danmaku.rs:132 `.media_service()` - ClientApiImpl::watch_bilibili_media_live_danmaku_for_actor reaches the media inner service via self.room_service (131) for get_room_media"}
+  - {id: d:client-media, group: dependents, match: ['impls/client/media.rs'], relation: "synctv-api-common/src/impls/client/media.rs:1893 `.media_service()` - ClientApiImpl::update_media_cover reaches the media inner service via self.room_service (1892) for update_media_cover"}
+  - {id: d:client-mod, group: dependents, match: ['impls/client/mod.rs'], relation: "synctv-api-common/src/impls/client/mod.rs:323 `self.room_service.file_storage_service(),` - ClientApiImpl::stored_file_reference_access reaches the file-storage handle (and the playlist/media services' storage at 324-325)"}
+  - {id: d:client-playback, group: dependents, match: ['impls/client/playback.rs'], relation: "synctv-api-common/src/impls/client/playback.rs:1045 `self.room_service.touch_room_activity(rid).await;` - ClientApiImpl::play_next calls the room's own activity operation"}
+  - {id: d:client-playlist, group: dependents, match: ['impls/client/playlist.rs'], relation: "synctv-api-common/src/impls/client/playlist.rs:265 `.media_service()` - ClientApiImpl::playlist_media_count_i32 reaches the media inner service via self.room_service (264) for count_room_playlist_media"}
+  - {id: d:client-room, group: dependents, match: ['impls/client/room.rs'], relation: "synctv-api-common/src/impls/client/room.rs:521 `.get_room(&room_id)` - ClientApiImpl::get_room_discovery calls the room's own get_room via self.room_service (520)"}
+  - {id: d:client-stream, group: dependents, match: ['impls/client/stream.rs'], relation: "synctv-api-common/src/impls/client/stream.rs:220 `match room_service.ensure_client_usable_media(&media).await {` - free fn filter_usable_stream_media_ids borrows the service as a `&RoomService` parameter (209) and calls its own media-usability check"}
+  # realtime messaging (synctv-api-common/src/impls/messaging*)
+  - {id: d:messaging-handler, group: dependents, match: ['impls/messaging.rs'], relation: "synctv-api-common/src/impls/messaging.rs:2925 `self.room_service.touch_room_activity(self.room_id).await;` - StreamMessageHandler::handle_chat_message_with_control calls the room's own activity operation"}
+  - {id: d:messaging-playback, group: dependents, match: ['impls/messaging/playback.rs'], relation: "synctv-api-common/src/impls/messaging/playback.rs:112 `let playback_service = self.room_service.playback_service();` - StreamMessageHandler::handle_playback_state_update reaches the playback inner service"}
+  - {id: d:messaging-resource-observer, group: dependents, match: ['impls/messaging/resource_observer.rs'], relation: "synctv-api-common/src/impls/messaging/resource_observer.rs:3379 `.get_playback_state(&self.room_id)` - ResourceObserver::load_resource_evaluation_uncached calls the room's own playback-state read via self.room_service (3378)"}
+  - {id: d:messaging-membership, group: dependents, match: ['impls/messaging/membership.rs'], relation: "synctv-api-common/src/impls/messaging/membership.rs:38 `let room = self.room_service.get_room(room_id).await` - RealtimeMembershipProbe::guest_admission_denial_reason - the probe holds a borrowed `&'a RoomService` (25) and calls the room's own get_room"}
+  - {id: d:messaging-resource-watch, group: dependents, match: ['impls/messaging/resource_watch.rs'], relation: "synctv-api-common/src/impls/messaging/resource_watch.rs:447 `.get_room(&self.room_id)` - ResourceWatchSession::ensure_realtime_room_access - the session holds `room_service: Arc<RoomService>` (71) and calls the room's own get_room via self.room_service (446)"}
+  # API-common settings snapshot
+  - {id: d:room-settings-snapshot, group: dependents, match: ['impls/room_settings_snapshot.rs'], relation: "synctv-api-common/src/impls/room_settings_snapshot.rs:41 `.get_room_settings_with_version(room_id)` - DefaultRoomSettingsSnapshotService::get_room_settings_snapshot - the service holds the handle (23) and calls the room's own settings read via self.room_service (40)"}
+  # core services (synctv-core/src/service)
+  - {id: d:core-playback-provider, group: dependents, match: ['synctv-core/src/service/playback_provider.rs'], relation: "synctv-core/src/service/playback_provider.rs:1973 `.media_service()` - LiveProxyPlaybackProviderService::source_config_for_media reaches the media inner service via self.room_service (1972) for get_room_media"}
+  - {id: d:core-service-state, group: dependents, match: ['synctv-core/src/service/service_state.rs'], relation: "synctv-core/src/service/service_state.rs:57 `self.room_service.media_service().count_all_media(),` - ServiceStateService::get_service_state reaches the media inner service for a global media count"}
+  # management API (synctv-management)
+  - {id: d:management-service, group: dependents, match: ['synctv-management/src/service.rs'], relation: "synctv-management/src/service.rs:658 `.media_service()` - ManagementServiceImpl::add_media_for_actor reaches the media inner service via self.room_service (657) for count_room_playlist_media"}
+  # RTMP publish auth (synctv binary)
+  - {id: d:rtmp-auth, group: dependents, match: ['synctv/src/rtmp_auth/mod.rs'], relation: "synctv/src/rtmp_auth/mod.rs:985 `.member_service()` - SyncTvRtmpAuth::check_publish_authorization reaches the membership inner service via self.room_service (984) for get_member"}

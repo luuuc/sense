@@ -349,6 +349,17 @@ type EmittedEdge struct {
 	// Language-neutral by contract; today only the Go extractor emits it.
 	TargetImportPath string
 	TargetInPackage  string
+	// Field names the struct field that holds the target, on a composes edge
+	// (`orders: Arc<dyn OrderRepo>` composes OrderRepo with Field "orders").
+	// Scan builds the struct-field table FieldChain walks from it. Today only
+	// the Rust extractor emits it.
+	Field string
+	// FieldChain is set on a calls edge whose receiver is a field chain off a
+	// typed root: "AppState.orders" for `app.orders.insert()` where app is an
+	// AppState. The resolver walks the field table to the last field's type
+	// and binds Type::method (method = TargetQualified's last segment); an
+	// unwalkable chain keeps TargetQualified's surface text. Today only Rust.
+	FieldChain string
 }
 
 // Emitter receives streamed extraction output. Returning an error

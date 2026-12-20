@@ -206,7 +206,7 @@ Sense uses tree-sitter for parsing. It ships with extractors for 13 languages ac
 | Language | Notes |
 |---|---|
 | **Python** | Django (models, URL patterns), FastAPI (routes, Depends) |
-| **Rust** | Structs, traits, enums, impl blocks |
+| **Rust** | Structs, traits, enums, impl blocks; Axum (route handlers, `State`/`Extension`); typed receivers, trait objects, `use` paths through the crate module tree and Cargo workspaces |
 | **Java** | Classes, interfaces, enums, records |
 | **Kotlin** | Classes, interfaces, objects |
 | **C#** | Classes, interfaces, structs, namespaces |

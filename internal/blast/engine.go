@@ -641,17 +641,41 @@ func seedFrontier(ctx context.Context, db *sql.DB, subject model.Symbol, symbolI
 		if err != nil {
 			return nil, fmt.Errorf("blast: load children: %w", err)
 		}
-		for _, id := range childIDs {
-			if _, seen := s.visited[id]; !seen {
-				s.visited[id] = 0
-				s.pathConf[id] = 1.0
-				s.visitedKind[id] = "member"
-				s.frontier = append(s.frontier, id)
-				s.childSet[id] = struct{}{}
-			}
+		s.addHiddenSeeds(childIDs, 1.0)
+	}
+	// A test double satisfies the interface too, but production never runs
+	// it, so a fake in a test file takes no callers through the interface.
+	if subject.Kind == model.KindMethod && !testFileFlags(ctx, db, symbolIDs[:1])[symbolIDs[0]] {
+		ifaceIDs, err := loadInterfaceMethodIDs(ctx, db, symbolIDs)
+		if err != nil {
+			return nil, fmt.Errorf("blast: load interface methods: %w", err)
 		}
+		s.addHiddenSeeds(ifaceIDs, dispatchConfidence)
 	}
 	return s, nil
+}
+
+// dispatchConfidence is the path confidence a caller reached through an
+// interface or trait method starts from: the call names the interface, and
+// the concrete method is one of the implementations it may run. It matches
+// the confidence sense_graph gives dispatch_inferred callers.
+const dispatchConfidence = 0.8
+
+// addHiddenSeeds puts symbols on the frontier at hop 0 without making them
+// part of the blast radius: a type's own members, and the interface or trait
+// methods a concrete method implements. Both are the subject seen another
+// way; their callers are what the change reaches.
+func (s *bfsState) addHiddenSeeds(ids []int64, conf float64) {
+	for _, id := range ids {
+		if _, seen := s.visited[id]; seen {
+			continue
+		}
+		s.visited[id] = 0
+		s.pathConf[id] = conf
+		s.visitedKind[id] = "member"
+		s.frontier = append(s.frontier, id)
+		s.childSet[id] = struct{}{}
+	}
 }
 
 // expandOneHop advances the BFS by one hop: it expands the current frontier,
@@ -1323,6 +1347,25 @@ func directCallersReason(n int) string {
 	return fmt.Sprintf("%d direct callers", n)
 }
 
+// loadInterfaceMethodIDs returns the interface or trait methods the given
+// concrete methods implement: a same-named method on an interface their type
+// inherits (Go satisfaction, `impl Trait for Type`). A call through the
+// interface runs the concrete method, so its callers are the method's too.
+func loadInterfaceMethodIDs(ctx context.Context, db *sql.DB, methodIDs []int64) ([]int64, error) {
+	placeholders := strings.Repeat("?,", len(methodIDs))
+	q := `SELECT DISTINCT m.id
+		FROM sense_symbols c
+		JOIN sense_edges e ON e.source_id = c.parent_id AND e.kind = 'inherits'
+		JOIN sense_symbols iface ON iface.id = e.target_id AND iface.kind = 'interface'
+		JOIN sense_symbols m ON m.parent_id = iface.id AND m.name = c.name
+		WHERE c.id IN (` + placeholders[:len(placeholders)-1] + `)`
+	args := make([]any, 0, len(methodIDs))
+	for _, id := range methodIDs {
+		args = append(args, id)
+	}
+	return queryIDs(ctx, db, q, args)
+}
+
 func loadChildIDs(ctx context.Context, db *sql.DB, parentIDs []int64) ([]int64, error) {
 	if len(parentIDs) == 0 {
 		return nil, nil
@@ -1334,6 +1377,11 @@ func loadChildIDs(ctx context.Context, db *sql.DB, parentIDs []int64) ([]int64, 
 	for _, id := range parentIDs {
 		args = append(args, id)
 	}
+	return queryIDs(ctx, db, q, args)
+}
+
+// queryIDs runs a query whose rows are one id each.
+func queryIDs(ctx context.Context, db *sql.DB, q string, args []any) ([]int64, error) {
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
