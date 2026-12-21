@@ -87,6 +87,9 @@ const (
 	ReasonLangspecDynamic           = "ls_dynamic"
 	ReasonLangspecUnvalidated       = "ls_unvalidated"
 
+	// Kotlin-voice reason code (voice_kotlin.go owns its catalog spec).
+	ReasonKotlinConvention = "kotlin_convention"
+
 	// Rust-voice reason codes (voice_rust.go owns their catalog specs).
 	ReasonRustTraitImpl = "rust_trait_impl"
 	ReasonRustDerive    = "rust_derive"

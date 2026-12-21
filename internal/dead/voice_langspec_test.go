@@ -88,7 +88,7 @@ func TestLangspecVoicePHPPrivateIsDynamic(t *testing.T) {
 func TestLangspecVoiceUnvalidatedStaticPrivate(t *testing.T) {
 	// A statically-typed langspec language with no benchmark repo holds its
 	// private callables open-world (ls_unvalidated) until a `dead` tier is validated.
-	for _, lang := range []string{"kotlin", "csharp", "scala", "cpp", "c"} {
+	for _, lang := range []string{"csharp", "scala", "cpp", "c"} {
 		v := langspecVoice{lang: lang}
 		assertReason(t, v, lsSym("priv", "method", lang, "private"), Facts{}, ReasonLangspecUnvalidated)
 		assertReason(t, v, lsSym("priv", "function", lang, "private"), Facts{}, ReasonLangspecUnvalidated)
@@ -172,13 +172,16 @@ func TestLangspecJavaNeedsHarvestToEarnDead(t *testing.T) {
 }
 
 func TestLangspecDeadEligibilityIsPerLanguage(t *testing.T) {
-	// The decision is recorded as data, pinned here: only Java is dead-eligible,
-	// PHP is fixed dynamic (reasons-only), and no other langspec language is
-	// eligible. This guards against silently widening the `dead` tier.
+	// The decision is recorded as data, pinned here: Java and Kotlin are
+	// dead-eligible, PHP is fixed dynamic (reasons-only), and no other langspec
+	// language is eligible. This guards against silently widening the `dead` tier.
 	if !langspecDeadEligible["java"] {
 		t.Error("java must be dead-eligible (validated against javalin)")
 	}
-	for _, lang := range []string{"kotlin", "csharp", "scala", "cpp", "c", "php"} {
+	if !langspecDeadEligible["kotlin"] {
+		t.Error("kotlin must be dead-eligible (validated against komga, pitch 33-04)")
+	}
+	for _, lang := range []string{"csharp", "scala", "cpp", "c", "php"} {
 		if langspecDeadEligible[lang] {
 			t.Errorf("%s must NOT be dead-eligible (no validated benchmark)", lang)
 		}

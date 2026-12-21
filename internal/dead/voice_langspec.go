@@ -33,7 +33,8 @@ type langspecVoice struct{ lang string }
 // against the javalin benchmark; the other six langspec languages have no indexed
 // repo in the suite, so they ship reasons-only until one exists.
 var langspecDeadEligible = map[string]bool{
-	"java": true,
+	"java":   true,
+	"kotlin": true,
 }
 
 // langspecDynamic names the langspec languages whose privacy is not a sound
