@@ -80,53 +80,6 @@ func isStaticUsing(n *sitter.Node) bool {
 // file-scoped namespace prefixes every symbol and every edge source, exactly
 // as nesting does for a block namespace, and every edge carries the usings the
 // resolver binds written type names through (internal/resolve/csharp.go).
-// The optional name streams are forwarded untouched: they carry bare names.
 func (s Scope) Emitter(next extract.Emitter) extract.Emitter {
-	return scopedEmitter{next: next, scope: s}
-}
-
-type scopedEmitter struct {
-	next  extract.Emitter
-	scope Scope
-}
-
-// prefix namespaces q; a synthetic (mediator:M) belongs to no namespace.
-func (e scopedEmitter) prefix(q string) string {
-	if e.scope.Namespace == "" || extract.IsSyntheticQualified(q) {
-		return q
-	}
-	if q == "" {
-		return e.scope.Namespace
-	}
-	return e.scope.Namespace + "." + q
-}
-
-func (e scopedEmitter) Symbol(s extract.EmittedSymbol) error {
-	s.Qualified = e.prefix(s.Qualified)
-	if s.ParentQualified != "" {
-		s.ParentQualified = e.prefix(s.ParentQualified)
-	}
-	return e.next.Symbol(s)
-}
-
-func (e scopedEmitter) Edge(ed extract.EmittedEdge) error {
-	if ed.SourceQualified != "" {
-		ed.SourceQualified = e.prefix(ed.SourceQualified)
-	}
-	ed.Usings = e.scope.Usings
-	return e.next.Edge(ed)
-}
-
-func (e scopedEmitter) MentionName(name string) error {
-	if me, ok := e.next.(extract.MentionEmitter); ok {
-		return me.MentionName(name)
-	}
-	return nil
-}
-
-func (e scopedEmitter) LangspecAnnotatedName(name string) error {
-	if he, ok := e.next.(extract.LangspecHarvestEmitter); ok {
-		return he.LangspecAnnotatedName(name)
-	}
-	return nil
+	return extract.ScopedEmitter(next, s.Namespace, s.Usings)
 }
