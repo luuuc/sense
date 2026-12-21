@@ -98,11 +98,11 @@ func TestCSharpLaneLeavesOtherNamesAlone(t *testing.T) {
 	// `Run` is a method in the enclosing namespace's scope, not a type: the
 	// lane does not rewrite it, so the written name binds as before.
 	for _, base := range []string{"Run", "this.Validate", "base.Validate"} {
-		if got := ix.CSharpBaseName(3, "Shop.Api.OrdersController.Post", base, csharpUsings("Shop.Orders")); got != base {
-			t.Errorf("CSharpBaseName(%q) = %q, want unchanged", base, got)
+		if got := ix.BaseName(3, "Shop.Api.OrdersController.Post", base, csharpUsings("Shop.Orders")); got != base {
+			t.Errorf("BaseName(%q) = %q, want unchanged", base, got)
 		}
 	}
-	if got := ix.CSharpBaseName(42, "Shop.Api.X", "Validator", csharpUsings("Shop.Orders")); got != "Validator" {
+	if got := ix.BaseName(42, "Shop.Api.X", "Validator", csharpUsings("Shop.Orders")); got != "Validator" {
 		t.Errorf("non-C# source rewritten to %q", got)
 	}
 	if !ix.IsCSharpFile(3) || ix.IsCSharpFile(42) {
@@ -112,9 +112,9 @@ func TestCSharpLaneLeavesOtherNamesAlone(t *testing.T) {
 
 // A base class written by its simple name is qualified through the same
 // lookup, which is what the inherited-method walk is keyed by.
-func TestCSharpBaseNameQualifiesThroughUsings(t *testing.T) {
+func TestBaseNameQualifiesThroughUsings(t *testing.T) {
 	ix := resolve.NewIndex(csharpRefs())
-	if got := ix.CSharpBaseName(3, "Shop.Api.OrdersController", "Validator", csharpUsings("Shop.Users")); got != "Shop.Users.Validator" {
+	if got := ix.BaseName(3, "Shop.Api.OrdersController", "Validator", csharpUsings("Shop.Users")); got != "Shop.Users.Validator" {
 		t.Errorf("got %q", got)
 	}
 }

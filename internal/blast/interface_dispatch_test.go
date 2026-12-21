@@ -170,3 +170,26 @@ func (f *fakeRepo) Insert() {}
 		t.Errorf("blast on a test fake lists repo.CreateOrder, a production caller of the interface it satisfies")
 	}
 }
+
+// The Spring seam in Kotlin: OrderService holds a PaymentGateway, imported
+// from another package, and StripeGateway is the bean that implements it.
+// A Kotlin interface shares class_declaration with a class in its grammar;
+// indexed as a class it never dispatched, and blast on the bean found nothing.
+func TestBlastOnKotlinBeanReachesInterfaceCallers(t *testing.T) {
+	db, a := scanTree(t, map[string]string{
+		"src/main/kotlin/shop/pay/PaymentGateway.kt": "package shop.pay\n\ninterface PaymentGateway {\n    fun charge(amount: Int)\n}\n",
+		"src/main/kotlin/shop/pay/StripeGateway.kt":  "package shop.pay\n\n@Component\nclass StripeGateway : PaymentGateway {\n    override fun charge(amount: Int) {\n        println(amount)\n    }\n}\n",
+		"src/main/kotlin/shop/orders/OrderService.kt": `package shop.orders
+
+import shop.pay.PaymentGateway
+
+@Service
+class OrderService(private val payments: PaymentGateway) {
+    fun place() {
+        payments.charge(1)
+    }
+}
+`,
+	})
+	assertReachesThroughInterface(t, db, a, "shop.pay.StripeGateway.charge", "shop.pay.PaymentGateway.charge", "shop.orders.OrderService.place")
+}

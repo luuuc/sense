@@ -28,14 +28,6 @@ import (
 // IsCSharpFile reports whether fileID is a C# source.
 func (ix *Index) IsCSharpFile(fileID int64) bool { return ix.fileLang[fileID] == "csharp" }
 
-// CSharpBaseName qualifies the base type an `inherits` edge names as written,
-// the same way the lane qualifies any written name. The inherited-method walk
-// is keyed by qualified names, so a namespaced class must reach its namespaced
-// base. Any other language's name comes back unchanged.
-func (ix *Index) CSharpBaseName(fileID int64, source, written string, usings []extract.Using) string {
-	return ix.csharpTarget(Request{Target: written, SourceFileID: fileID, SourceQualified: source, Usings: usings})
-}
-
 // csharpTarget returns req.Target rewritten to the namespaced name C# lookup
 // reaches from the source, or unchanged when the source is not C#, the target
 // is `this.`/`base.` (rewriteReceiver's job), or no scope names it.
@@ -50,7 +42,7 @@ func (ix *Index) csharpTarget(req Request) string {
 			return scope + "." + t
 		}
 	}
-	if aliased, ok := csharpAliased(t, req.Usings); ok {
+	if aliased, ok := aliasedImport(t, req.Usings); ok {
 		return aliased
 	}
 	if ns := ix.csharpImported(t, req); ns != "" {
@@ -59,10 +51,11 @@ func (ix *Index) csharpTarget(req Request) string {
 	return t
 }
 
-// csharpAliased rewrites t when its first segment is a using alias
-// (`using Settings = Bit.Core.Settings;`). An alias beats a type the plain usings
-// import, as in C#; the alias's own target is taken as written.
-func csharpAliased(t string, usings []extract.Using) (string, bool) {
+// aliasedImport rewrites t when its first segment is a using alias
+// (`using Settings = Bit.Core.Settings;`, or a Kotlin explicit import, which
+// maps its simple name). An alias beats a type the plain usings import, as in
+// C#; the alias's own target is taken as written.
+func aliasedImport(t string, usings []extract.Using) (string, bool) {
 	head, rest, dotted := strings.Cut(t, ".")
 	for _, u := range usings {
 		if u.Alias == "" || u.Alias != head {
@@ -112,7 +105,7 @@ func (ix *Index) csharpImported(t string, req Request) string {
 	found := ""
 	for _, u := range req.Usings {
 		if u.Alias != "" {
-			continue // an alias: csharpAliased already had its turn
+			continue // an alias: aliasedImport already had its turn
 		}
 		ns := u.Target
 		named := ix.csharpNames(ns, t, req)
