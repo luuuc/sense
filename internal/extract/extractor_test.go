@@ -120,7 +120,7 @@ func TestLanguageTier(t *testing.T) {
 		{"csharp", "full"},
 		{"php", "full"},
 		{"java", "standard"},
-		{"kotlin", "standard"},
+		{"kotlin", "full"},
 		{"cpp", "standard"},
 		{"unknown", "basic"},
 		{"", "basic"},
