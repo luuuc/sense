@@ -1,0 +1,171 @@
+name: Tolgee work session - audit what keeps the activity-recording holder alive before reworking its scope
+repo: tolgee-platform
+contract_symbol: ActivityHolder
+contract_file: backend/data/src/main/kotlin/io/tolgee/activity/ActivityHolder.kt
+# ------------------------------------------------------------------------------------
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), FIRST DRAFT.
+# No cycles on disk (results/loop/tolgee-platform has no cycles.jsonl, results/dryrun is
+# empty), so there is no trajectory and no superseded question yet.
+# Pinned clone: 5cccf262eee9fa8436bcb6d4751561d7325546ba.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE
+# ------------------------------------------------------------------------------------
+# SCRIPT DEFECT: seam_hunt.py has no Kotlin row. It auto-detects this clone as
+# `lang=typescript` (package.json + *.ts files) and greps *.ts, so it prints
+# "GREP-NOISE 0 app files PRECISION=0.00" for every anchor - the broken reading its own
+# detect_lang docstring warns about. PRECISION IS THEREFORE UNAVAILABLE for this repo.
+# Precision only ranks, so the anchor was chosen on the shown blast below instead.
+#   ProjectService   seam_hunt: app caller files 26, SCATTER 20 dirs, holders 88.
+#                    MCP blast: affected_files 90, composition 89, retained_via_interfaces
+#                    count 19 but TRIMMED from the shown payload (0 rows shown).
+#   ProjectHolder    MCP blast: affected_files 89, composition 86, ring count 19, 0 shown.
+#   AuthenticationFacade  MCP blast: affected_files 115, composition 113, ring 19, 0 shown.
+#   ActivityHolder   MCP blast (mcp_probe, defaults): affected_files 27, direct_callers 6,
+#                    affected_via_composition 22, retained_via_interfaces 19 ALL SHOWN
+#                    (not trimmed): 11 production holder files across 7 distinct vias
+#                    (NotificationEnhancer, LabelService, EeSubscriptionProvider,
+#                    BlobHandler, EnabledFeaturesProvider, AiPromptCustomizationFacade,
+#                    GlossaryFacade) + 8 test files (5 of them @MockitoBean slots, so not
+#                    real holds; all tests left out of gold).
+#   ring_sweep.py --top 12: zero rings on its own twelve anchors. With --anchor:
+#   ActivityHolder 19 rows / 19 files / 9 vias / top-via 0.32 -> CANDIDATE;
+#   ProjectService 0 (its ring exists in the blast but is trimmed from what is shown).
+#   What a grep prints (recorded, decides nothing): `ActivityHolder` appears in 0 of the
+#   11 ring holder files; the 3 direct-holder gold files each contain it.
+#
+# ------------------------------------------------------------------------------------
+# AXIS
+# ------------------------------------------------------------------------------------
+# CONTRACT: the activity holder - the per-request / per-transaction object every write
+# fills with what it changed, served to singletons as a prototype-scoped proxy
+# (ActivityHolderConfig.kt:41-43) that ActivityHolderProvider resolves per thread.
+# Reworking its scope (dropping the proxy, or the thread-local resolution) breaks every
+# long-lived bean that keeps a handle on it.
+#
+# MECHANISM: a narrowed interface retained in a field. The holder declares a slot typed to
+# some OTHER abstraction (a feature-flag provider, a label service, a facade, a
+# notification enhancer list, a blob-handler list); the implementation Spring puts in that
+# slot - often in the enterprise module - is itself built, one to six injected services
+# deep, around the activity holder. The holder's file never names it.
+#
+# WHAT THE ANSWER IS, THAT IS NOT A LIST OF THE PLACES A NAME APPEARS: the set of
+# long-lived components whose object graph reaches the activity holder through an
+# interface-typed slot, each with the abstraction it holds and the implementation that
+# carries the handle. 11 of the 14 gold files never contain the contract's name; the 3
+# that do are direct holders in areas the ring does not cover (one of them pulls it from
+# the container in a field initializer rather than through its constructor).
+#
+# ANSWER FORM: "what HOLDS X, including behind an interface-typed field" - UNMEASURED in
+# this vertical (answer-forms.md: every section "nothing measured yet"). Strongest
+# measured kind elsewhere (+0.58..+1.00 on four Go cells); in C# it passed the grandnode2
+# mini-bench marginally (baseline 0.79, delta +0.21, n=2). Available here because this
+# anchor's shown blast carries a non-empty ring.
+#
+# WINDOW ARITHMETIC: if the plain arm takes the 3 direct holders from one grep and none of
+# the ring it sits at 3/14 = 0.21; it stays at or below 0.80 while it closes at most 8 of
+# the 11 ring rows. Sense needs baseline + 0.20 (about 3 more rows); one sense_blast on the
+# contract shows all 14 files, the 11 ring rows with their chains.
+#
+# Memorization: memorization_probe.py ActivityHolder -> "only 4 member(s) declared (< 5)
+# - too few to score recitation, bar inapplicable". Every gold row is a line-level field
+# declaration on the pinned commit.
+#
+# Each ring chain was hand-audited link by link at its constructor (see gold relations).
+# ------------------------------------------------------------------------------------
+description: >
+  Before reworking how the object that records what a change did is scoped and handed
+  out, map that object and how it reaches the code that fills it, then find every
+  long-lived component that keeps a live one for its own lifetime - most of which never
+  name it.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  file:line - a filename on its own, a directory, or an area word is not an answer.
+
+steps:
+  - name: Map the activity-recording holder contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. Every write
+      in this application records what it changed into one shared object that lives for
+      the current request, or for the current transaction when there is no request, and
+      is later turned into the audit trail. Find where that object is declared, how the
+      application registers it at start-up in each of its lifetimes, and how a long-lived
+      component that asks for one is actually handed the right instance at call time.
+      For each of those give the file:line, the name of the member or routine it lives
+      in, and one phrase on what it contributes. Then say, in a few sentences, what a
+      rework that changed how this object is scoped or handed out would have to preserve.
+      A place named without the routine it lives in does not count, and neither does a
+      routine named without the file:line where it is defined.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The holder, its start-up registration, and the per-call resolution, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the activity-recording holder contract
+    prompt: >
+      Task: this is the core of the ticket, and you are working it with the budget the
+      first part already cost you. Find every long-lived component that would be keeping
+      a live one of these objects for its whole lifetime, so that a change to how it is
+      scoped or handed out reaches it. The services at the centre that take it in by name
+      and write to it are not what the ticket turns on. What you owe is the rest: the odd
+      component that holds it directly from outside that centre, including one that pulls
+      it from the container into a field instead of receiving it, and - the ones that
+      matter most - every component that holds it at one remove. Those declare a slot
+      typed to a different abstraction, and the implementation the application puts in
+      that slot, possibly in another module, is itself built, one or several injected
+      collaborators deep, around the object you mapped. Nothing in such a component's file
+      names the object or hints at it, and the abstraction's name will not tell you what it
+      is fronting. For each one give the file:line of the declaration that creates the
+      hold, name the type it sits in and the abstraction it declares, say which concrete
+      implementation stands behind that abstraction and through which collaborators it
+      reaches the object, and say in one phrase what that component would be exposed to if
+      the object's scoping changed underneath it. A file:line with nothing named around it
+      does not count, one you cannot state the abstraction and the chain behind it for does
+      not count, and a missed one is an outage nobody predicted.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every long-lived holder, pinned to the declaration that creates the hold
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: the contract and its registration; both arms reach these ----
+  - {id: contract-class, group: contract, match: ['io/tolgee/activity/ActivityHolder.kt'], relation: "backend/data/src/main/kotlin/io/tolgee/activity/ActivityHolder.kt:15 `open class ActivityHolder(` - the contract itself: the open, proxyable object every write fills (activity type, revision, meta, modified collections)"}
+  - {id: c:holder-config, group: contract, match: ['configuration/ActivityHolderConfig.kt'], relation: "backend/data/src/main/kotlin/io/tolgee/configuration/ActivityHolderConfig.kt:43 `fun activityHolder(activityHolderProvider: ActivityHolderProvider): ActivityHolder` - the @Primary prototype-scoped TARGET_CLASS proxy every injected slot receives; :23 transaction-scoped and :30 request-scoped beans beside it"}
+  - {id: c:holder-provider, group: contract, match: ['component/ActivityHolderProvider.kt'], relation: "backend/data/src/main/kotlin/io/tolgee/component/ActivityHolderProvider.kt:42 `applicationContext.getBean(\"requestActivityHolder\", ActivityHolder::class.java)` in fetchActivityHolder - resolves the request holder, falling back to the transaction holder at :46, cached per thread"}
+
+  # ---- the discriminator: 14 holders, one file each; 11 hold it at one remove ----
+  - {id: d:notification-model-assembler, group: dependents, match: ['hateoas/notification/NotificationModelAssembler.kt'], relation: "backend/api/src/main/kotlin/io/tolgee/hateoas/notification/NotificationModelAssembler.kt:9 `private val enhancers: List<NotificationEnhancer>,` - holds every NotificationEnhancer; CommentNotificationEnhancer (:19 permissionService) -> PermissionService (:48 languageService) -> LanguageService (:57 activityHolder)"}
+  - {id: d:assign-label-processor, group: dependents, match: ['batch/processors/AssignTranslationLabelChunkProcessor.kt'], relation: "backend/data/src/main/kotlin/io/tolgee/batch/processors/AssignTranslationLabelChunkProcessor.kt:13 `private val labelService: LabelService,` - the batch processor's LabelService slot is filled by the @Primary ee LabelServiceImpl, which declares `private val activityHolder: ActivityHolder` (LabelServiceImpl.kt:32)"}
+  - {id: d:unassign-label-processor, group: dependents, match: ['batch/processors/UnassignTranslationLabelChunkProcessor.kt'], relation: "backend/data/src/main/kotlin/io/tolgee/batch/processors/UnassignTranslationLabelChunkProcessor.kt:13 `private val labelService: LabelService,` - same slot, same @Primary ee LabelServiceImpl carrier holding the activity holder at LabelServiceImpl.kt:32"}
+  - {id: d:llm-properties-service, group: dependents, match: ['service/LlmPropertiesService.kt'], relation: "backend/data/src/main/kotlin/io/tolgee/service/LlmPropertiesService.kt:14 `private val eeSubscriptionProvider: EeSubscriptionProvider?,` - nullable slot filled by EeSubscriptionServiceImpl (:52 keyService) -> KeyService (:68 activityHolder)"}
+  - {id: d:blob-handler-registry, group: dependents, match: ['projectExportImport/blob/BlobHandlerRegistry.kt'], relation: "backend/data/src/main/kotlin/io/tolgee/service/projectExportImport/blob/BlobHandlerRegistry.kt:15 `private val byClassName: Map<String, BlobHandler> =` - keeps the injected List<BlobHandler> (:11) in a map; ScreenshotBlobHandler (:15 screenshotService) -> ScreenshotService (:42 authenticationFacade) -> AuthenticationFacade (:38 apiKeyService) -> ApiKeyService (:43 permissionService) -> PermissionService -> LanguageService (:57 activityHolder)"}
+  - {id: d:organization-feature-guard, group: dependents, match: ['security/authorization/OrganizationFeatureGuard.kt'], relation: "backend/security/src/main/kotlin/io/tolgee/security/authorization/OrganizationFeatureGuard.kt:9 `private val enabledFeaturesProvider: EnabledFeaturesProvider,` - filled by the @Primary ee PublicEnabledFeaturesProvider (:19 eeSubscriptionService: EeSubscriptionServiceImpl) -> KeyService (:68 activityHolder)"}
+  - {id: d:ai-prompt-customization-controller, group: dependents, match: ['ee/api/v2/controllers/AiPromptCustomizationController.kt'], relation: "ee/backend/app/src/main/kotlin/io/tolgee/ee/api/v2/controllers/AiPromptCustomizationController.kt:33 `private val aiPromptCustomizationFacade: AiPromptCustomizationFacade,` - filled by AiPromptCustomizationFacadeImpl (:18 languageService) -> LanguageService (:57 activityHolder)"}
+  - {id: d:sso-auth-controller, group: dependents, match: ['ee/api/v2/controllers/SsoAuthController.kt'], relation: "ee/backend/app/src/main/kotlin/io/tolgee/ee/api/v2/controllers/SsoAuthController.kt:24 `private val enabledFeaturesProvider: EnabledFeaturesProvider,` - PublicEnabledFeaturesProvider -> EeSubscriptionServiceImpl -> KeyService (:68 activityHolder)"}
+  - {id: d:glossary-project-controller, group: dependents, match: ['glossary/GlossaryProjectController.kt'], relation: "ee/backend/app/src/main/kotlin/io/tolgee/ee/api/v2/controllers/glossary/GlossaryProjectController.kt:25 `private val glossaryFacade: GlossaryFacade,` - filled by GlossaryFacadeImpl (:34 projectHolder) -> ProjectHolder (:9 projectService) -> ProjectService (:82 activityHolder)"}
+  - {id: d:glossary-term-highlights-controller, group: dependents, match: ['glossary/GlossaryTermHighlightsController.kt'], relation: "ee/backend/app/src/main/kotlin/io/tolgee/ee/api/v2/controllers/glossary/GlossaryTermHighlightsController.kt:30 `private val glossaryFacade: GlossaryFacade,` - GlossaryFacadeImpl -> ProjectHolder -> ProjectService (:82 activityHolder)"}
+  - {id: d:debug-features-controller, group: dependents, match: ['controllers/internal/DebugFeaturesController.kt'], relation: "ee/backend/app/src/main/kotlin/io/tolgee/ee/api/v2/controllers/internal/DebugFeaturesController.kt:22 `val enabledFeaturesProvider: EnabledFeaturesProvider,` - the internal feature toggle holds the same PublicEnabledFeaturesProvider -> EeSubscriptionServiceImpl -> KeyService (:68 activityHolder) chain, and downcasts to it at :36"}
+  - {id: d:mcp-request-context, group: dependents, match: ['io/tolgee/mcp/McpRequestContext.kt'], relation: "backend/app/src/main/kotlin/io/tolgee/mcp/McpRequestContext.kt:34 `private val activityHolder: ActivityHolder,` - direct holder in the MCP entry point; writes the activity type and mcp business-event data at :222/:229"}
+  - {id: d:key-complex-edit-helper, group: dependents, match: ['component/KeyComplexEditHelper.kt'], relation: "backend/api/src/main/kotlin/io/tolgee/component/KeyComplexEditHelper.kt:50 `private val activityHolder: ActivityHolder = applicationContext.getBean(ActivityHolder::class.java)` - pulls it from the container in a field initializer instead of receiving it through its constructor"}
+  - {id: d:source-change-listener, group: dependents, match: ['component/SourceChangeListener.kt'], relation: "backend/data/src/main/kotlin/io/tolgee/component/SourceChangeListener.kt:32 `private val activityHolder: ActivityHolder,` - direct holder in an event listener; reads the revision type at :67 to decide how to react to a source change"}

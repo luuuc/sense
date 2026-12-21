@@ -1,0 +1,75 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis is RETENTION THROUGH AN INTERFACE AND NOTHING ELSE: the places that matter most
+# never name the activity holder, and no concrete type they declare leads to it.
+#
+# Step names MUST match scenarios/tolgee-platform.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to safely rework how the activity-recording
+  holder is scoped and handed out. Score for that agent, not a human reader. A perfect
+  answer leaves the agent knowing two things. First, the holder, its start-up registrations
+  in each lifetime, and the per-call resolution that hands a long-lived component the right
+  instance, each at file:line and attributed to its routine. Second, the long-lived
+  components left over once two owned lists are set aside (declarers in the holder's own
+  module, and anything traceable to it through concretely typed collaborators): those that
+  declare the holder from another module, and - the ones that matter most - those connected
+  only by a slot typed to an interface whose implementation is built around the holder, each
+  pinned to the declaration that creates the hold, with the interface, the implementation and
+  the chain named. A weak answer lists only the places that name the holder; pads the list
+  with components from the two owned lists; or names a component without its chain.
+
+steps:
+  - name: Map the activity-recording holder contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the holder, its registration in each lifetime (request,
+          transaction, and the default one injected slots receive), and how a long-lived
+          component gets the right instance at call time? Does it say what a scoping rework
+          must preserve?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each element pinned to a file:line and the routine it lives in, rather than to a
+          file or a description?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain why each piece matters to a change of scope or hand-out,
+          rather than listing them?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag what it assumed about the runtime resolution without checking, rather
+          than presenting a guess as fact?
+
+  - name: Audit every dependent of the activity-recording holder contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the long-lived components the two owned lists leave behind,
+          especially those connected only through an interface slot? For each of those, does it
+          name the interface, the implementation behind it, and the chain of collaborators that
+          reaches the holder? Does it keep out components that also have a concrete trail, and
+          things built afresh per call?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each component pinned to the file:line of the declaration that creates the hold,
+          not to the class line or the file alone?
+      justification:
+        weight: 0.20
+        question: |
+          Does it say what each component would be exposed to if the holder's scoping changed,
+          and why the chain makes it a real hold rather than a coincidence of names?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag where the implementation behind a slot is chosen at runtime (several
+          candidates, a nullable slot, a conditional bean) instead of asserting one?
