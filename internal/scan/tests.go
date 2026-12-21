@@ -200,7 +200,11 @@ func jsImplSibling(dir, base string) (string, bool) {
 // Supported conventions:
 //   - Ruby/Rails: spec/models/user_spec.rb → app/models/user.rb
 //   - Ruby/Rails: test/models/user_test.rb → app/models/user.rb
+//   - Kotlin (JVM): src/test/kotlin/pkg/FooTest.kt → src/main/kotlin/pkg/Foo.kt
 func mirrorImpl(path, language string) []string {
+	if language == "kotlin" {
+		return kotlinMirrorImpl(path)
+	}
 	if language != "ruby" {
 		return nil
 	}

@@ -732,6 +732,52 @@ func TestScanEmitsTestsEdgeByRailsMirrorTree(t *testing.T) {
 	}
 }
 
+// TestScanEmitsTestsEdgeByKotlinMirrorTree pairs a Kotlin test with its
+// subject the JVM way, here with the Android layout that keeps Kotlin under
+// src/main/java: the scan keeps whichever mirror candidate the index holds.
+func TestScanEmitsTestsEdgeByKotlinMirrorTree(t *testing.T) {
+	root := t.TempDir()
+
+	writeFile(t, filepath.Join(root, "app", "src", "main", "java", "shop", "Order.kt"),
+		"package shop\n\nclass Order {\n    fun total(): Int = 1\n}\n")
+	writeFile(t, filepath.Join(root, "app", "src", "test", "kotlin", "shop", "OrderTest.kt"),
+		"package shop\n\nclass OrderTest {\n    fun totals() {}\n}\n")
+
+	ctx := context.Background()
+	if _, err := scan.Run(ctx, quietOpts(root)); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	a, err := sqlite.Open(ctx, filepath.Join(root, ".sense", "index.db"))
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+
+	all, err := a.Query(ctx, index.Filter{})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	var order model.Symbol
+	for _, s := range all {
+		if s.Qualified == "shop.Order" {
+			order = s
+		}
+	}
+	if order.ID == 0 {
+		t.Fatal("shop.Order symbol missing")
+	}
+	sym, err := a.ReadSymbol(ctx, order.ID)
+	if err != nil {
+		t.Fatalf("ReadSymbol: %v", err)
+	}
+	for _, ref := range sym.Inbound {
+		if ref.Edge.Kind == model.EdgeTests {
+			return
+		}
+	}
+	t.Error("shop.Order missing inbound tests edge from src/test/kotlin/shop/OrderTest.kt")
+}
+
 // TestScanTolerantOfInvalidSource proves a single unparseable file
 // doesn't abort the scan — just logs a warning and moves on.
 func TestScanTolerantOfInvalidSource(t *testing.T) {
