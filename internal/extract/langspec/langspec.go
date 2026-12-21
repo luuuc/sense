@@ -35,7 +35,15 @@ type langSpec struct {
 
 	NameField string
 
-	CallNameFn func(node *sitter.Node, source []byte) string
+	// ReceiverFn returns the type a top-level function declares itself on
+	// (Kotlin's `fun Order.total()` -> "Order"), or "". The function is then
+	// scoped under that type: a method named Order.total, parented to Order.
+	ReceiverFn func(node *sitter.Node, source []byte) string
+
+	// KindFn overrides the kind a class-type declaration is indexed as, for a
+	// grammar that parses two kinds as one node (Kotlin's `interface` is a
+	// class_declaration). "" keeps the kind read from the node type.
+	KindFn func(node *sitter.Node) model.SymbolKind
 
 	// VisibilityFn computes a func/class node's visibility ("public", "private",
 	// "protected", "internal", or a grammar-specific token like "package") from
@@ -230,6 +238,11 @@ func (w *walker) handleClass(n *sitter.Node, scope []string) error {
 	case strings.Contains(nk, "enum"):
 		symKind = model.KindType
 	}
+	if w.spec.KindFn != nil {
+		if k := w.spec.KindFn(n); k != "" {
+			symKind = k
+		}
+	}
 
 	if err := w.emit.Symbol(extract.EmittedSymbol{
 		Name:            name,
@@ -260,6 +273,11 @@ func (w *walker) handleFunc(n *sitter.Node, scope []string) error {
 	name := w.nodeName(n)
 	if name == "" {
 		return nil
+	}
+	if len(scope) == 0 && w.spec.ReceiverFn != nil {
+		if recv := w.spec.ReceiverFn(n, w.source); recv != "" {
+			scope = []string{recv}
+		}
 	}
 
 	qualified := w.qualify(append(slices.Clone(scope), name))
@@ -448,14 +466,7 @@ func (w *walker) walkForCalls(n *sitter.Node, sourceQualified string) error {
 }
 
 func (w *walker) emitOneCall(n *sitter.Node, sourceQualified string) error {
-	var target string
-
-	if w.spec.CallNameFn != nil {
-		target = w.spec.CallNameFn(n, w.source)
-	} else {
-		target = w.callTarget(n)
-	}
-
+	target := w.callTarget(n)
 	if target == "" {
 		return nil
 	}
