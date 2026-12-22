@@ -85,6 +85,41 @@ class Money(private val rates: Rates) {
 	}
 }
 
+// A comment is a named child too: one between the operands must not hide
+// the call.
+func TestInfixCallsSeePastComments(t *testing.T) {
+	em := mustRun(t, `
+class Money(private val rates: Rates) {
+    fun use(other: Money) {
+        rates /* fx */ over other
+        rates over // fx
+            other
+    }
+}
+`)
+	n := 0
+	for _, e := range em.edges {
+		if e.Kind == model.EdgeCalls && e.SourceQualified == "Money.use" && e.TargetQualified == "Rates.over" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("Rates.over edges = %d, want 2, in %v", n, em.edges)
+	}
+}
+
+// Broken code parses an infix call around an ERROR part: it names nothing.
+func TestBrokenInfixCallsNameNothing(t *testing.T) {
+	em := mustRun(t, `
+class Money(private val rates: Rates) {
+    fun use(other: Money) {
+        rates over ) other
+    }
+}
+`)
+	em.noEdge(t, model.EdgeCalls, "Money.use", "Rates.over")
+}
+
 // A callable reference hands its function to something that calls it:
 // `::f` is f, `Type::m` is Type.m, `x::m` is m on x's type, and an untyped
 // value's reference follows decision 0003. `::class` names no function.

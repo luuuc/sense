@@ -203,16 +203,20 @@ func (w *walker) receiverType(recv *sitter.Node, f *funcScope) string {
 }
 
 // infixTarget names what an infix call (`a over b`) calls: the member its
-// middle identifier names on its left operand.
+// middle identifier names on its left operand. A comment between the parts
+// is a named child too, so it is skipped; broken code (an ERROR part) names
+// nothing.
 func (w *walker) infixTarget(n *sitter.Node, f *funcScope) (string, float64) {
-	if n.NamedChildCount() != 3 {
+	var parts []*sitter.Node
+	for i := uint(0); i < n.NamedChildCount(); i++ {
+		if c := n.NamedChild(i); !strings.HasSuffix(c.Kind(), "comment") {
+			parts = append(parts, c)
+		}
+	}
+	if len(parts) != 3 {
 		return "", 0
 	}
-	recv, op := n.NamedChild(0), n.NamedChild(1)
-	if op.Kind() != "simple_identifier" {
-		return "", 0
-	}
-	name := extract.Text(op, w.source)
+	recv, name := parts[0], extract.Text(parts[1], w.source)
 	return w.memberTarget(recv, name, strings.TrimSpace(extract.Text(recv, w.source))+"."+name, f)
 }
 
@@ -230,12 +234,10 @@ func (w *walker) referenceTarget(n *sitter.Node, f *funcScope) (string, float64)
 		return name, extract.ConfidenceStatic
 	}
 	written := extract.Text(recv, w.source) + "." + name
-	if recv.Kind() != "type_identifier" {
-		return w.memberTarget(recv, name, written, f)
-	}
-	// The grammar parses `svc::run`'s receiver as a type too: case tells a
-	// type (`Money::plus`) from a value, typed like a call's receiver. A
-	// type_identifier always has text, so its first rune exists.
+	// The grammar parses a receiver as a type, `svc::run`'s too (`this::m`
+	// and `a.b::m` are navigations): case tells a type (`Money::plus`) from a
+	// value, typed like a call's receiver. A type_identifier always has text,
+	// so its first rune exists.
 	head := extract.Text(recv, w.source)
 	if unicode.IsUpper([]rune(head)[0]) {
 		return written, extract.ConfidenceStatic

@@ -31,6 +31,7 @@ func kotlinRefs() []model.SymbolRef {
 		{ID: 14, Qualified: "shop.orders.Order.total", Kind: model.KindMethod, FileID: 4, Path: "orders/Order.kt", Language: "kotlin"},
 		{ID: 15, Qualified: "Script", Kind: model.KindClass, FileID: 7, Path: "Script.kt", Language: "kotlin"},
 		{ID: 16, Qualified: "PaymentGateway.charge", Kind: model.KindMethod, FileID: 8, Path: "Gateway.cs", Language: "csharp"},
+		{ID: 17, Qualified: "main", Kind: model.KindFunction, FileID: 7, Path: "Script.kt", Language: "kotlin"},
 	}
 }
 
