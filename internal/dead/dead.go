@@ -173,8 +173,9 @@ func defaultArbiter() *Arbiter {
 		// One langspec voice per Standard-tier language the table-driven extractor
 		// emits. Each marks its language one Sense can prove closed-world for, but
 		// only langspecDeadEligible languages let a symbol actually fall through to
-		// `dead` (see voice_langspec.go); the rest ship reasons-only.
-		langspecVoice{lang: "java"}, langspecVoice{lang: "kotlin"}, langspecVoice{lang: "csharp"},
+		// `dead` (see voice_langspec.go); the rest ship reasons-only. Kotlin's
+		// voice adds its operator conventions, then answers as langspec does.
+		langspecVoice{lang: "java"}, kotlinVoice{}, langspecVoice{lang: "csharp"},
 		langspecVoice{lang: "scala"}, langspecVoice{lang: "cpp"}, langspecVoice{lang: "php"},
 		langspecVoice{lang: "c"})
 }

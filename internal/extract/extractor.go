@@ -47,7 +47,7 @@ var languageTiers = map[string]Tier{
 	"c":          TierStandard,
 	"cpp":        TierStandard,
 	"csharp":     TierFull,
-	"kotlin":     TierStandard,
+	"kotlin":     TierFull,
 	"php":        TierFull,
 	"scala":      TierStandard,
 }

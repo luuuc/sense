@@ -262,9 +262,10 @@ most likely set:
   name and qualified name come out as the whole joined text (`Animal.new`), with
   no table/class parent and no `method` kind. That output is valid and queryable;
   if you need real scoping out of compound names, that is a full-tier extractor,
-  not a langspec knob. Use `CallNameFn` for grammars whose *call* nodes lack a
-  standard name field (Kotlin's fwcd grammar) — there is no equivalent hook for
-  *symbol* names. Relatedly: a method defined under a node that is **not** in
+  not a langspec knob. A grammar whose *call* nodes lack a standard name field
+  (Kotlin's fwcd grammar) needs a dedicated walker for its calls; `ReceiverFn`
+  (an extension's receiver type) and `KindFn` (a kind override) are the only
+  per-grammar symbol hooks. Relatedly: a method defined under a node that is **not** in
   `ClassTypes` (a Haskell `instance`, an ML/Rust-style `impl` block) emits
   unscoped at top level, once per definition clause — expected for the standard
   tier; reach for the full tier if you need those bound to their type.
@@ -556,10 +557,13 @@ Ruby (`ruby/`, Rails associations/callbacks/routes/Stimulus/Turbo, ~910);
 Python (`python/`, Django + FastAPI, ~380 + `framework.go` ~550); TypeScript/JS
 (`tsjs/`, React JSX, ~1085); Rust (`rust/`, Axum, ~2125); PHP (`php/`, Laravel,
 ~1790); C# (`csharp/`, a walker for namespaces, typed receivers, MediatR and DI
-registrations, ~840, run on top of its `langspec` config); ERB (`erb/`, Stimulus/
+registrations, ~840, run on top of its `langspec` config); Kotlin (`kotlin/`,
+a walker for packages, holders, typed receivers and the dead-code mention
+harvest, ~930, run on top of its `langspec` config); ERB (`erb/`, Stimulus/
 Turbo/Importmap cross-language, ~250).
 
-**Standard tier (langSpec configs):** Java, Kotlin (custom `CallNameFn`), C#
+**Standard tier (langSpec configs):** Java, Kotlin (`ReceiverFn` and `KindFn`,
+plus the `kotlin/` walker above), C#
 (`InheritKinds` for `base_list`, plus the `csharp/` walker above), C++ (`::`
 separator), C (functions/structs only), Scala (field-based inheritance). Read the simplest
 (`c.go`) first to learn the pattern, then `java.go` for a fuller example with

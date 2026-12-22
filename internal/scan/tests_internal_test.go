@@ -90,6 +90,22 @@ func TestMirrorImpl(t *testing.T) {
 		{"spec/models/user_spec.rb", "go", nil},
 		// Not a test file.
 		{"spec/models/user.rb", "ruby", nil},
+
+		// Kotlin's JVM layout: a test source set mirrors main, under the
+		// kotlin or the java directory (Android keeps .kt under java).
+		{"app/src/test/kotlin/org/shop/OrderServiceTest.kt", "kotlin",
+			[]string{"app/src/main/kotlin/org/shop/OrderService.kt", "app/src/main/java/org/shop/OrderService.kt"}},
+		{"src/test/java/org/shop/OrderTests.kt", "kotlin",
+			[]string{"src/main/kotlin/org/shop/Order.kt", "src/main/java/org/shop/Order.kt"}},
+		{"core/src/androidTest/kotlin/a/ReaderIT.kt", "kotlin",
+			[]string{"core/src/main/kotlin/a/Reader.kt", "core/src/main/java/a/Reader.kt"}},
+		{"src/integrationTest/kotlin/a/BookSpec.kt", "kotlin",
+			[]string{"src/main/kotlin/a/Book.kt", "src/main/java/a/Book.kt"}},
+		// A helper in a test source set, a test outside one, a bare `Test.kt`.
+		{"src/test/kotlin/a/Fixtures.kt", "kotlin", nil},
+		{"src/main/kotlin/a/OrderTest.kt", "kotlin", nil},
+		{"src/test/kotlin/a/Test.kt", "kotlin", nil},
+		{"src/test/kotlin/OrderTest.kts", "kotlin", nil},
 	}
 
 	for _, c := range cases {

@@ -1305,8 +1305,8 @@ func (h *harness) buildAncestry(ix *resolve.Index) map[string][]string {
 	ancestry := make(map[string][]string)
 	for _, pe := range h.pendingEdges {
 		if pe.Kind == model.EdgeInherits && pe.SourceQualified != "" && pe.TargetName != "" {
-			// A C# base is written by its simple name; the walk needs it namespaced.
-			base := ix.CSharpBaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
+			// A C# or Kotlin base is written by its simple name; the walk needs it qualified.
+			base := ix.BaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
 			ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], base)
 		}
 	}

@@ -298,6 +298,11 @@ func (ix *Index) resolve(req Request) (Result, bool) {
 		}
 	}
 	req.Target = ix.csharpTarget(req)
+	t, refused := ix.kotlinTarget(req)
+	if refused {
+		return Result{}, false
+	}
+	req.Target = t
 	target := rewriteReceiver(req.Target, req.SourceQualified, req.SourceParentQualified)
 	gatedKind := req.Kind == model.EdgeCalls || req.Kind == model.EdgeTests || req.Kind == model.EdgeReferences
 
@@ -626,7 +631,7 @@ func (ix *Index) resolveByLeaf(target string, req Request) (Result, bool) {
 	if strings.HasPrefix(target, "self.") || strings.HasPrefix(target, "Self::") {
 		sep = ""
 	}
-	if ix.csharpLeafRefused(name, sep, req) {
+	if ix.csharpLeafRefused(name, sep, req) || ix.kotlinLeafRefused(name, sep, req) {
 		return Result{}, false
 	}
 	matches := ix.byName[name]

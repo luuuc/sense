@@ -142,87 +142,6 @@ class App {
 	}
 }
 
-func TestKotlin_CallNameFn(t *testing.T) {
-	spec := langSpec{
-		Name:      "test-kotlin",
-		Exts:      []string{".kt"},
-		Grammar:   grammars.Kotlin(),
-		Tier:      extract.TierStandard,
-		Separator: ".",
-
-		FuncTypes:   []string{"function_declaration"},
-		ClassTypes:  []string{"class_declaration", "object_declaration"},
-		CallTypes:   []string{"call_expression"},
-		ImportTypes: []string{"import_header"},
-
-		InheritKinds: []string{"delegation_specifier"},
-		NameField:    "name",
-		CallNameFn:   kotlinCallName,
-	}
-
-	src := `import java.util.List
-
-fun main() {
-    println("hello")
-    listOf(1, 2, 3)
-}
-`
-
-	tree := parse(t, spec.Grammar, src)
-	em := &testEmitter{}
-	ex := New(spec)
-	if err := ex.Extract(tree, []byte(src), "test.kt", em); err != nil {
-		t.Fatalf("Extract: %v", err)
-	}
-
-	var callTargets []string
-	for _, e := range em.edges {
-		if e.Kind == model.EdgeCalls {
-			callTargets = append(callTargets, e.TargetQualified)
-		}
-	}
-
-	if len(callTargets) == 0 {
-		t.Fatal("expected call edges from Kotlin function calls")
-	}
-
-	foundPrintln := false
-	for _, target := range callTargets {
-		if target == "println" {
-			foundPrintln = true
-		}
-	}
-	if !foundPrintln {
-		t.Errorf("expected call to println, got %v", callTargets)
-	}
-}
-
-// TestKotlin_CallNameFn_EmptyNode pins the defensive return-"" branch:
-// a node with no named children should produce an empty string rather
-// than panic. We feed it a leaf node (integer literal) walked out of a
-// parsed expression — it has zero named children, mirroring a malformed
-// call_expression in the wild.
-func TestKotlin_CallNameFn_EmptyNode(t *testing.T) {
-	src := `val x = 42`
-	tree := parse(t, grammars.Kotlin(), src)
-	root := tree.RootNode()
-
-	var findLeaf func(n *sitter.Node) *sitter.Node
-	findLeaf = func(n *sitter.Node) *sitter.Node {
-		if n.NamedChildCount() == 0 {
-			return n
-		}
-		return findLeaf(n.NamedChild(0))
-	}
-	leaf := findLeaf(root)
-	if leaf == nil {
-		t.Fatal("no leaf node found in parsed tree")
-	}
-	if got := kotlinCallName(leaf, []byte(src)); got != "" {
-		t.Errorf("kotlinCallName on leaf = %q, want empty string", got)
-	}
-}
-
 func TestKotlin_ClassInheritance(t *testing.T) {
 	spec := langSpec{
 		Name:      "test-kotlin-inherit",
@@ -577,10 +496,8 @@ func TestKotlin_ObjectDeclaration(t *testing.T) {
 
 		FuncTypes:    []string{"function_declaration"},
 		ClassTypes:   []string{"class_declaration", "object_declaration"},
-		CallTypes:    []string{"call_expression"},
 		InheritKinds: []string{"delegation_specifier"},
 		NameField:    "name",
-		CallNameFn:   kotlinCallName,
 	}
 
 	src := `object Singleton {

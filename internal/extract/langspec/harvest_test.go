@@ -124,7 +124,7 @@ func TestHarvestsMentionsPerGrammar(t *testing.T) {
 	cases := map[string]bool{
 		".java":  true,  // the validated benchmark language harvests
 		".cs":    false, // no benchmark repo → no harvest → fails closed (core_no_harvest)
-		".kt":    false,
+		".kt":    true,  // the dedicated walker harvests (internal/extract/kotlin)
 		".scala": false,
 		".c":     false,
 		".cpp":   false,
