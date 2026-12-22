@@ -1,6 +1,26 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.20.0] - 2026-12-22
+
+### Bug Fixes
+
+- see infix calls past a comment
+
+### Enhancements
+
+- report Kotlin as a full-tier language
+
+### Features
+
+- add a dedicated walker for holders and typed receivers
+- bind Kotlin names the way the compiler looks them up
+- let Kotlin earn the dead verdict
+- pair Kotlin tests with their subject by the JVM mirror tree
+
+### Refactoring
+
+- share the scoped emitter between C# and Kotlin
 ## [1.19.0] - 2026-12-20
 
 ### Bug Fixes
