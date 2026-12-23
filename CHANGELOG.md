@@ -1,6 +1,31 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.21.0] - 2026-12-23
+
+### Bug Fixes
+
+- stop counting weak references as keeping a type alive
+- keep dead-code answers right after a live update
+- stop reading a stored property as a use of its protocol
+- tell an Apple method from the app's own by its labels
+- remember Swift bases outside the repo on a live update
+- forget an extension's old labels after a live update
+
+### Enhancements
+
+- show every SwiftUI view on the first page
+
+### Features
+
+- index Swift and SwiftUI with module-aware resolution
+- let Swift earn the dead verdict
+- describe Swift code in Swift terms
+- list SwiftUI views that hold a type through a model
+
+### Style
+
+- format a Swift test the way Go 1.26 does
 ## [1.20.0] - 2026-12-22
 
 ### Bug Fixes
