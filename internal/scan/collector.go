@@ -26,6 +26,7 @@ type collector struct {
 	lsAnnotated      []string
 	swiftRuntime     []string
 	swiftOpenTypes   []string
+	swiftSignatures  []string
 }
 
 func (c *collector) Symbol(s extract.EmittedSymbol) error {
@@ -179,6 +180,13 @@ func (c *collector) SwiftOpenType(name string) error {
 	return nil
 }
 
+// SwiftSignature implements extract.SwiftHarvestEmitter: a function an
+// extension declares, with its argument labels.
+func (c *collector) SwiftSignature(signature string) error {
+	c.swiftSignatures = append(c.swiftSignatures, signature)
+	return nil
+}
+
 // ---- harvested-name partition ----
 
 // partitionHarvestedNames folds one parsed file's harvested name sets into the
@@ -217,6 +225,7 @@ func (h *harness) partitionHarvestedNames(fr *fileResult) {
 	addFlatNames(&h.lsAnnotated, fr.LangspecAnnotated)
 	addFlatNames(&h.swiftRuntime, fr.SwiftRuntime)
 	addFlatNames(&h.swiftOpenTypes, fr.SwiftOpenTypes)
+	addFlatNames(&h.swiftSignatures, fr.SwiftSignatures)
 }
 
 // addFlatNames merges names into a project-wide flat set, lazily allocating the

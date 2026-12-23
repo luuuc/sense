@@ -37,14 +37,31 @@ func (h *harness) hasSwift() bool {
 	return slices.ContainsFunc(h.indexedFiles, func(f indexedFile) bool { return f.Language == "swift" })
 }
 
+// addSwiftFacts gives the resolver what it needs of the Swift files this scan
+// did not read: the bases of their types and the functions their extensions
+// declare.
+func (h *harness) addSwiftFacts(resolver *resolve.Index, refs []model.SymbolRef) error {
+	if !h.hasSwift() {
+		return nil
+	}
+	bases, err := h.persistedSwiftBases(refs)
+	if err != nil {
+		return err
+	}
+	resolver.WithSwiftBases(bases)
+	signatures, err := readNameSet(h.ctx, h.idx, swiftSignaturesMetaKey)
+	if err != nil {
+		return fmt.Errorf("load the Swift signatures: %w", err)
+	}
+	resolver.WithSwiftSignatures(signatures)
+	return nil
+}
+
 // persistedSwiftBases maps each Swift type to its bases, from the inherits
 // edges of files this scan did not read. A bare call is looked up on the
 // types its own type inherits from, so a rescan of one file has to know the
 // whole chain a fresh scan would.
 func (h *harness) persistedSwiftBases(refs []model.SymbolRef) (map[string][]string, error) {
-	if !h.hasSwift() {
-		return nil, nil
-	}
 	edges, err := h.idx.EdgesOfKind(h.ctx, model.EdgeInherits)
 	if err != nil {
 		return nil, fmt.Errorf("load inherits edges for the Swift bases: %w", err)

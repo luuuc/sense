@@ -122,6 +122,7 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 		LangspecAnnotated: collected.lsAnnotated,
 		SwiftRuntime:      collected.swiftRuntime,
 		SwiftOpenTypes:    collected.swiftOpenTypes,
+		SwiftSignatures:   collected.swiftSignatures,
 		ParseErrors:       parseErrors,
 	}
 }

@@ -125,6 +125,7 @@ func (w *walker) walkCall(n *sitter.Node, c caller) error {
 		return w.walkBody(n, c)
 	}
 	if e, ok := w.callEdge(callee, c); ok {
+		e.Labels = w.callLabels(n)
 		if err := w.send(n, e); err != nil {
 			return err
 		}

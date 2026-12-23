@@ -191,6 +191,9 @@ const langspecAnnotatedMetaKey = "langspec_annotated"
 const (
 	swiftRuntimeMetaKey   = "swift_runtime"
 	swiftOpenTypesMetaKey = "swift_open_types"
+	// swiftSignaturesMetaKey holds the functions Swift extensions declare,
+	// with their labels, for the resolver (resolve/swift.go).
+	swiftSignaturesMetaKey = "swift_signatures"
 )
 
 // addNamesByLang unions names into byLang[lang], creating the language's set on
@@ -244,6 +247,7 @@ func (h *harness) recordNames() error {
 		langspecAnnotatedMetaKey:    h.lsAnnotated,
 		swiftRuntimeMetaKey:         h.swiftRuntime,
 		swiftOpenTypesMetaKey:       h.swiftOpenTypes,
+		swiftSignaturesMetaKey:      h.swiftSignatures,
 	} {
 		if err := writeNameSet(h.ctx, h.idx, key, set); err != nil {
 			return fmt.Errorf("record %s: %w", key, err)

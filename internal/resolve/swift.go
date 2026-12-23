@@ -36,6 +36,18 @@ func (ix *Index) WithSwiftBases(bases map[string][]string) *Index {
 	return ix
 }
 
+// WithSwiftSignatures adds the functions Swift extensions declare, each with
+// its argument labels (`Task.sleep(for:)`), and returns the Index.
+func (ix *Index) WithSwiftSignatures(signatures map[string]struct{}) *Index {
+	ix.swiftSignatures = make(map[string][]string, len(signatures))
+	for s := range signatures {
+		if name, labels, ok := strings.Cut(s, "("); ok {
+			ix.swiftSignatures[name] = append(ix.swiftSignatures[name], "("+labels)
+		}
+	}
+	return ix
+}
+
 // swiftTarget rewrites a Swift request to the symbol Swift lookup reaches:
 // the member a field chain ends on, a member or nested type of an enclosing
 // type for a bare name, or the name without its module. A receiver without a
@@ -69,6 +81,7 @@ func (ix *Index) swiftTarget(req *Request) (refused bool) {
 		return true
 	}
 	if req.Target = ix.swiftQualified(req.SourceQualified, written); req.Target != written {
+		req.swiftAround = ix.swiftTypeAround(req.SourceQualified, written)
 		return false
 	}
 	req.Target, req.swiftModule = ix.swiftWithoutModule(written)
@@ -99,6 +112,39 @@ func (ix *Index) swiftUnseenMember(req *Request) (refused bool) {
 		req.BaseConfidence = extract.ConfidenceNameCollision
 	}
 	return asked && !implemented
+}
+
+// swiftOutsideOverload reports a call to a framework's function that the repo
+// has another of by the same name: `Task.sleep(nanoseconds:)` where the repo
+// adds `Task.sleep(for:)`. It looks at a member of a type the repo only
+// extends, reached directly or by inheritance, and refuses the call when no
+// version the repo declares takes its labels.
+func (ix *Index) swiftOutsideOverload(req *Request) (refused bool) {
+	typ := trimLastSegment(req.Target, ".")
+	if typ == "" || req.Labels == "" || !ix.IsSwiftFile(req.SourceFileID) {
+		return false
+	}
+	name := req.Target[len(typ)+1:]
+	if req.swiftAround != "" {
+		typ = req.swiftAround
+	}
+	outside := false
+	for _, t := range ix.swiftLineage(typ) {
+		if len(ix.byQualified[t+"."+name]) == 0 {
+			continue
+		}
+		signatures := ix.swiftSignatures[t+"."+name]
+		if len(signatures) == 0 || ix.swiftDeclares(t) && ix.swiftDeclares(typ) {
+			return false // a property, or the repo's own, whose every version it declares
+		}
+		for _, declared := range signatures {
+			if swift.Accepts(declared, req.Labels) {
+				return false
+			}
+		}
+		outside = true
+	}
+	return outside
 }
 
 // swiftOwnUnseen reports whether a bare name is a member of the innermost type
@@ -193,6 +239,18 @@ func (ix *Index) swiftQualified(scope, written string) string {
 		}
 	}
 	return written
+}
+
+// swiftTypeAround returns the innermost type around scope that has a bare
+// name, itself or by inheritance, or "" for a dotted one.
+func (ix *Index) swiftTypeAround(scope, name string) string {
+	if strings.Contains(name, ".") {
+		return ""
+	}
+	for scope != "" && ix.swiftOwner(scope, name) == "" {
+		scope = trimLastSegment(scope, ".")
+	}
+	return scope
 }
 
 // swiftOwner returns the type declaring name that typ is or inherits from,

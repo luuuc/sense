@@ -227,6 +227,70 @@ func TestSwiftStoredPropertyIsNotTheRequirementItMeets(t *testing.T) {
 	}
 }
 
+// An app adds its own version of a method an Apple type already has, under the
+// same name with other labels. The labels tell whose a call is.
+func TestSwiftLabelsTellAnAppleMethodFromTheAppsOverload(t *testing.T) {
+	root := t.TempDir()
+	const use = `class Screen: UIViewController {
+    func apple() { Task.sleep(nanoseconds: 1); present(self, animated: true) }
+    func ours() { Task.sleep(for: 1); present(controller: 1, from: 2) }
+    func otherFile() { Task.sleep(until: 1) }
+    func trailing() { add(1) { } }
+    func own(o: Own) { o.run(a: 1) }
+}
+`
+	writeTree(t, root, map[string]string{
+		"Task+App.swift":       "extension Task {\n    static func sleep(interval: Double) {}\n    static func sleep(for d: Int, tolerance: Int = 0) {}\n}\n",
+		"Task+More.swift":      "extension Task { static func sleep(until d: Int) {} }\n",
+		"Controller+App.swift": "extension UIViewController {\n    func present(controller: Int, from: Int) {}\n    func add(_ c: Int, done: () -> Void) {}\n}\n",
+		"Own.swift":            "class Own { func run(a: Int) {} }\nextension Own { func run(b: Int) {} }\n",
+		"Use.swift":            use,
+	})
+	want := []string{
+		"calls Screen.otherFile->Task.sleep@0.8",
+		"calls Screen.ours->Task.sleep@0.8",
+		"calls Screen.ours->UIViewController.present@1.0",
+		"calls Screen.own->Own.run@1.0",
+		"calls Screen.trailing->UIViewController.add@1.0",
+	}
+	for _, step := range []string{"a fresh scan", "a rescan of the caller alone"} {
+		mustScan(t, root)
+		if got := swiftCalls(t, root); !slices.Equal(got, want) {
+			t.Errorf("%s: got  %q\nwant %q", step, got, want)
+		}
+		writeTree(t, root, map[string]string{"Use.swift": use + "\n"})
+	}
+}
+
+// The app's overload can also come from a protocol it makes the Apple type
+// adopt.
+func TestSwiftLabelsTellAnAppleMethodFromAnAdoptedProtocols(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"Storing.swift": "protocol Storing {}\nextension Storing { func value(for k: Int) {} }\nextension UserDefaults: Storing {}\n",
+		"Use.swift": `extension UserDefaults {
+    func bareApple() { value(forKey: "a") }
+    func bareOurs() { value(for: 1) }
+}
+class Screen {
+    let d: UserDefaults
+    func apple() { d.value(forKey: "a") }
+    func ours() { d.value(for: 1) }
+}
+`,
+	})
+	mustScan(t, root)
+	want := []string{"calls Screen.ours->Storing.value@1.0", "calls UserDefaults.bareOurs->Storing.value@1.0"}
+	if got := swiftCalls(t, root); !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func swiftCalls(t *testing.T, root string) []string {
+	t.Helper()
+	return slices.DeleteFunc(swiftEdges(t, root), func(e string) bool { return !strings.HasPrefix(e, "calls ") })
+}
+
 // A weak or unowned property keeps nothing alive, so its type does not hold
 // the object, but a call through it is as typed as any other. A rescan that
 // does not re-read the property's file must type it the same.

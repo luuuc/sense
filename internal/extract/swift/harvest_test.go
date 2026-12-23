@@ -9,8 +9,8 @@ import (
 // harvestRec records what the harvest streams, and fails on the name fail.
 type harvestRec struct {
 	recorder
-	mentions, runtime, open []string
-	fail                    string
+	mentions, runtime, open, signatures []string
+	fail                                string
 }
 
 var errHarvest = errors.New("boom")
@@ -26,6 +26,7 @@ func (h *harvestRec) add(dst *[]string, name string) error {
 func (h *harvestRec) MentionName(n string) error      { return h.add(&h.mentions, n) }
 func (h *harvestRec) SwiftRuntimeName(n string) error { return h.add(&h.runtime, n) }
 func (h *harvestRec) SwiftOpenType(n string) error    { return h.add(&h.open, n) }
+func (h *harvestRec) SwiftSignature(n string) error   { return h.add(&h.signatures, n) }
 
 func harvestOf(t *testing.T, src, fail string) (*harvestRec, error) {
 	t.Helper()
@@ -34,6 +35,29 @@ func harvestOf(t *testing.T, src, fail string) (*harvestRec, error) {
 	slices.Sort(h.runtime)
 	slices.Sort(h.open)
 	return h, err
+}
+
+// Only an extension's functions stream their labels: a type's own body holds
+// every version of a method the repo can call.
+func TestSignaturesOfWhatExtensionsDeclare(t *testing.T) {
+	const src = `struct Clock { func wait(on q: Queue) {} }
+extension Task where Success == Never {
+    @discardableResult
+    static func sleep<C: Kind>(for d: C, _ x: Int = 1, tags: String..., done: @escaping () -> Void) throws -> Int { 1 }
+    func stop() {}
+    var idle: Bool { true }
+}
+`
+	h, err := harvestOf(t, src, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Task.sleep(for:_:=tags:*done:)", "Task.stop()"}; !slices.Equal(h.signatures, want) {
+		t.Errorf("signatures = %q, want %q", h.signatures, want)
+	}
+	if _, err := harvestOf(t, src, "Task.stop()"); !errors.Is(err, errHarvest) {
+		t.Errorf("err = %v, want the emitter's", err)
+	}
 }
 
 // Every name a file writes is a mention except the one a declaration gives

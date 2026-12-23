@@ -84,6 +84,9 @@ type Index struct {
 	// fieldTypes is the struct-field table (struct → field → held type) that
 	// FieldChain requests walk; see WithFieldTypes (rust.go).
 	fieldTypes map[string]map[string]string
+	// swiftSignatures maps a function a Swift extension declares to the
+	// argument labels of each of its overloads; see WithSwiftSignatures.
+	swiftSignatures map[string][]string
 	// rustFiles maps a Rust file's repo-relative path to its id and
 	// rustFilePath the reverse, for the use-path lane's module tree (rust.go);
 	// rustCrates is the workspace's crate table (WithRustCrates).
@@ -203,11 +206,15 @@ type Request struct {
 	// walks it, the target becomes Type::method (rust.go); otherwise Target's
 	// surface text resolves as before.
 	FieldChain string
+	// Labels mirrors extract.EmittedEdge.Labels.
+	Labels string
 
 	// Set by the Swift lane (swift.go): the target is a name the source file
 	// wrote, not a member of an inferred type, and the module it spelled out.
 	swiftWritten bool
-	swiftModule  string
+	// swiftAround is the type around a bare call that has the member.
+	swiftAround string
+	swiftModule string
 	// Usings mirrors extract.EmittedEdge.Usings: the C# source file's using
 	// directives, which the namespace lane (csharp.go) binds written names
 	// through after the enclosing scopes.
@@ -366,7 +373,7 @@ func (ix *Index) applyLanguageLanes(req *Request) (refused bool) {
 	if req.Target, refused = ix.kotlinTarget(*req); refused {
 		return true
 	}
-	return ix.swiftTarget(req) || ix.swiftUnseenMember(req)
+	return ix.swiftTarget(req) || ix.swiftUnseenMember(req) || ix.swiftOutsideOverload(req)
 }
 
 // resolveImportPath runs the import-path lane for the source's language. The

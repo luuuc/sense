@@ -681,6 +681,9 @@ type harness struct {
 	// call into. Flat sense_meta keys the dead-code Swift voice reads.
 	swiftRuntime   map[string]struct{}
 	swiftOpenTypes map[string]struct{}
+	// swiftSignatures is the functions Swift extensions declare, with their
+	// argument labels, for the resolver.
+	swiftSignatures map[string]struct{}
 
 	// harvestedLangs is the set of languages whose mention harvest RAN this
 	// scan — every indexed file whose extractor is an extract.MentionHarvester
@@ -746,6 +749,7 @@ type pendingEdge struct {
 	// composes edge, and a call's receiver field chain (buildFieldTypes).
 	Field      string
 	FieldChain string
+	Labels     string // extract.EmittedEdge.Labels
 	// Usings mirrors extract.EmittedEdge.Usings: the C# file's using
 	// directives, which the resolver's namespace lane binds written names through.
 	Usings []extract.Using
@@ -1100,6 +1104,7 @@ type fileResult struct {
 	LangspecAnnotated []string
 	SwiftRuntime      []string
 	SwiftOpenTypes    []string
+	SwiftSignatures   []string
 	// ParseErrors marks a best-effort extraction from a tree with syntax
 	// errors (often a half-written save). Its symbols are written but the
 	// file's missing ones are not pruned, so callers elsewhere keep their
@@ -1277,6 +1282,7 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 			TargetInPackage:       e.TargetInPackage,
 			Field:                 e.Field,
 			FieldChain:            e.FieldChain,
+			Labels:                e.Labels,
 			Usings:                e.Usings,
 		})
 	}
@@ -1436,11 +1442,9 @@ func (h *harness) resolveAndWriteEdges() error {
 		return fmt.Errorf("load symbols for edge resolution: %w", err)
 	}
 	resolver := h.buildResolver(refs, ts)
-	bases, err := h.persistedSwiftBases(refs)
-	if err != nil {
+	if err := h.addSwiftFacts(resolver, refs); err != nil {
 		return err
 	}
-	resolver.WithSwiftBases(bases)
 	fields, err := h.buildFieldTypes(refs)
 	if err != nil {
 		return err
@@ -1618,6 +1622,7 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 		TargetImportPath:      pe.TargetImportPath,
 		TargetInPackage:       pe.TargetInPackage,
 		FieldChain:            pe.FieldChain,
+		Labels:                pe.Labels,
 		Usings:                pe.Usings,
 	}
 	// A mediator send reaches every handler's copy of its message symbol.

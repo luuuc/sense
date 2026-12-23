@@ -156,6 +156,9 @@ func (w *walker) walkFunc(n *sitter.Node, s scope) error {
 	if name == nil || name.Kind() != "simple_identifier" {
 		return w.walkCode(n, s)
 	}
+	if err := w.harvestSignature(n, s.qualify(w.name(name))); err != nil {
+		return err
+	}
 	return w.walkCallable(n, s, w.name(name))
 }
 

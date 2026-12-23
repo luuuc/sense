@@ -381,6 +381,9 @@ type EmittedEdge struct {
 	// on calls and property reads, with the bare member name as the target: an
 	// unwalkable chain there falls to decision 0003 (resolve/swift.go).
 	FieldChain string
+	// Labels is a Swift call's argument labels, `(for:)`, or "" when unknown
+	// (see extract/swift/labels.go).
+	Labels string
 	// Usings lists the emitting file's using directives, so the resolver can
 	// bind a written name (`IOrderService`) to the namespaced symbol it means
 	// (`Shop.Orders.IOrderService`). Today only the C# extractor emits it;
@@ -561,11 +564,15 @@ type LangspecHarvestEmitter interface {
 //     attributed one (`@objc`, `@IBAction`).
 //   - SwiftOpenType: a type that states a superclass, or a protocol whose reach
 //     is not known. A framework may find the type, or call its members.
+//   - SwiftSignature: a function an extension declares, with its argument
+//     labels, `Task.sleep(for:)`. The resolver reads these: a call on a type
+//     the repo only extends may be to the framework's function of that name.
 //
 // Returning an error aborts extraction.
 type SwiftHarvestEmitter interface {
 	SwiftRuntimeName(name string) error
 	SwiftOpenType(name string) error
+	SwiftSignature(signature string) error
 }
 
 // MentionHarvester marks an Extractor whose Extract streams the broad mention
