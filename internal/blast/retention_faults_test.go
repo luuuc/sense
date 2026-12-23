@@ -239,6 +239,31 @@ func TestSwiftUIRingPropagatesFaults(t *testing.T) {
 			t.Errorf("a failed lookup marks nothing, got %v", got)
 		}
 	})
+	t.Run("views through a model", func(t *testing.T) {
+		for _, sub := range []string{`e.kind IN ('composes','includes')`, `MAX(confidence)`} {
+			db, subject, _ := swift(t)
+			armBlastQueryFault(sub)
+			r := swiftUIRing{models: map[int64]struct{}{subject.ID: {}}}
+			err := r.loadViews(context.Background(), db, nil)
+			disarmBlastFaults()
+			if err == nil {
+				t.Errorf("%s: expected the query error", sub)
+			}
+		}
+	})
+	t.Run("models of a contract", func(t *testing.T) {
+		db, subject, _ := swift(t)
+		// Only the subject implements the protocol, so its holders are looked up.
+		if _, err := db.Exec(`DELETE FROM sense_edges WHERE kind = 'inherits' AND source_id != ?`, subject.ID); err != nil {
+			t.Fatal(err)
+		}
+		armBlastQueryFault(`e.kind IN ('composes','includes')`)
+		t.Cleanup(disarmBlastFaults)
+		r := swiftUIRing{next: map[int64]int64{}}
+		if err := r.loadContracts(context.Background(), db, []int64{subject.ID}); err == nil {
+			t.Error("expected the query error")
+		}
+	})
 	t.Run("views among the holders", func(t *testing.T) {
 		db, subject, _ := swift(t)
 		armBlastQueryFault(`s.name = 'body'`)

@@ -1,6 +1,8 @@
 package scan
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,6 +47,34 @@ func TestSwiftFieldDeclarations(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+}
+
+// failKindStore fails the load of one kind of edge.
+type failKindStore struct {
+	indexStore
+	kind model.EdgeKind
+}
+
+func (s failKindStore) EdgesOfKind(_ context.Context, kind model.EdgeKind) ([]model.Edge, error) {
+	if kind == s.kind {
+		return nil, errors.New("boom")
+	}
+	return nil, nil
+}
+
+// Without the stored fields a rescan would bind fewer calls than a fresh scan,
+// so failing to load them fails the pass.
+func TestFieldTableNeedsTheStoredFields(t *testing.T) {
+	for _, kind := range []model.EdgeKind{model.EdgeComposes, model.EdgeReferences} {
+		h := &harness{
+			ctx: context.Background(), idx: failKindStore{kind: kind},
+			indexedFiles: []indexedFile{{ID: 1, Path: "a.swift", Language: "swift"}},
+			pendingEdges: []pendingEdge{{FieldChain: "Cart.repo"}},
+		}
+		if _, err := h.buildFieldTypes(nil); err == nil {
+			t.Errorf("%s: the load failure was swallowed", kind)
 		}
 	}
 }

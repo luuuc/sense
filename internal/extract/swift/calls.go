@@ -165,12 +165,8 @@ func (w *walker) callEdge(callee *sitter.Node, c caller) (extract.EmittedEdge, b
 			e.TargetQualified = path
 			break
 		}
-		recv, name := callee.ChildByFieldName("target"), w.member(callee)
-		if recv == nil || name == "" {
-			return e, false
-		}
-		v := w.typeOf(recv, c.scope, c.locals)
-		if v.typ == "" {
+		v, name := w.typeOf(callee.ChildByFieldName("target"), c.scope, c.locals), w.member(callee)
+		if v.typ == "" || name == "" {
 			return untyped(e, name)
 		}
 		memberOf(&e, v, name)

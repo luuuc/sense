@@ -70,6 +70,7 @@ func TestMentionsSkipWhatADeclarationIsCalled(t *testing.T) {
         log("not a name")
     }
     let stored = 1
+    func each() { for item in items { use(item) } }
 }
 protocol Payable {
     func charge()
@@ -81,7 +82,7 @@ extension Shop.Basket { func empty() {} }
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sum", "NSClassFromString", "Till", "Decimal", "Shop", "stored"} {
+	for _, want := range []string{"sum", "NSClassFromString", "Till", "Decimal", "Shop", "stored", "item"} {
 		if !slices.Contains(h.mentions, want) {
 			t.Errorf("missing mention %q in %q", want, h.mentions)
 		}

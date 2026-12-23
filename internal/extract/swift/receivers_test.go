@@ -188,6 +188,7 @@ func TestTypeParametersStandForTheirBounds(t *testing.T) {
     struct Footer { let model: ViewModel }
 }
 struct Plain { let viewModel: ViewModel }
+struct Box<Content: Order> { let content: Content }
 `, r)
 	want := []string{
 		"composes Form->FormModel@1.0",
@@ -195,6 +196,7 @@ struct Plain { let viewModel: ViewModel }
 		"calls Form.body->FormModel.save@1.0",
 		"composes Form.Footer->FormModel@1.0",
 		"composes Plain->ViewModel@1.0",
+		"composes Box->Order@1.0",
 	}
 	var got []string
 	for _, e := range r.edges {
@@ -204,5 +206,14 @@ struct Plain { let viewModel: ViewModel }
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// A property of a value nothing types is as unknown as the value.
+func TestPropertyOfAnUnknownValueIsUnknown(t *testing.T) {
+	got := edgesOf(t, `func run() { unknown.cart.archive() }
+`)
+	if want := []string{"calls run->archive"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

@@ -352,3 +352,37 @@ func TestRunIncremental_NilParsersCreatesTemporary(t *testing.T) {
 		t.Errorf("Changed = %d, want 1", res.Changed)
 	}
 }
+
+// A live update that cannot record the names a file uses stops there: written
+// anyway, the file would not be read again and what it uses would read as dead.
+func TestRunIncrementalStopsWhenNamesCannotBeRecorded(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.py"), "def hello():\n    pass\n")
+	ctx := context.Background()
+	if _, err := scan.Run(ctx, quietOpts(root)); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := sqlite.Open(ctx, filepath.Join(root, ".sense", "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = adapter.Close() }()
+	for _, event := range []string{"INSERT", "UPDATE"} {
+		if _, err := adapter.DB().ExecContext(ctx, `CREATE TRIGGER refuse_`+event+` BEFORE `+event+` ON sense_meta
+			WHEN NEW.key LIKE 'mentioned_names%' BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	matcher, err := ignore.Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "a.py"), "def hello():\n    brand_new_name()\n")
+	_, err = scan.RunIncremental(ctx, scan.IncrementalOptions{
+		Root: root, Idx: adapter, Matcher: matcher, MaxFileSizeKB: 512,
+		Output: io.Discard, Warnings: io.Discard, Changed: []string{"a.py"},
+	})
+	if err == nil {
+		t.Error("the update went on")
+	}
+}

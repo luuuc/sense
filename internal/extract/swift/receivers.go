@@ -26,6 +26,9 @@ type locals map[string]value
 
 // typeOf reads what an expression is, from written types only.
 func (w *walker) typeOf(n *sitter.Node, s scope, l locals) value {
+	if n == nil {
+		return value{}
+	}
 	switch n.Kind() {
 	case "self_expression":
 		return value{typ: s.typ}
@@ -35,10 +38,8 @@ func (w *walker) typeOf(n *sitter.Node, s scope, l locals) value {
 		return w.typeOfName(w.name(n), s, l)
 	case "navigation_expression":
 		return w.typeOfMember(n, s, l)
-	case "try_expression", "await_expression":
-		return w.typeOfField(n, "expr", s, l)
-	case "postfix_expression": // `cart!`
-		return w.typeOfField(n, "target", s, l)
+	case "try_expression", "await_expression", "postfix_expression": // `cart!`
+		return w.typeOf(operand(n), s, l)
 	case "tuple_expression": // `(x as! Order)`
 		if n.NamedChildCount() == 1 {
 			return w.typeOf(n.NamedChild(0), s, l)
@@ -57,11 +58,12 @@ func (w *walker) typeOf(n *sitter.Node, s scope, l locals) value {
 	return value{}
 }
 
-func (w *walker) typeOfField(n *sitter.Node, field string, s scope, l locals) value {
-	if inner := n.ChildByFieldName(field); inner != nil {
-		return w.typeOf(inner, s, l)
+// operand returns the expression that `try`, `await` or a postfix `!` is on.
+func operand(n *sitter.Node) *sitter.Node {
+	if e := n.ChildByFieldName("expr"); e != nil {
+		return e
 	}
-	return value{}
+	return n.ChildByFieldName("target")
 }
 
 func (w *walker) typeOfName(name string, s scope, l locals) value {
@@ -80,20 +82,16 @@ func (w *walker) typeOfName(name string, s scope, l locals) value {
 }
 
 func (w *walker) typeOfMember(n *sitter.Node, s scope, l locals) value {
-	recv, name := n.ChildByFieldName("target"), w.member(n)
-	if recv == nil || name == "" {
-		return value{}
-	}
 	if path := w.typePath(n); path != "" {
 		return value{typ: path}
 	}
-	return w.read(w.typeOf(recv, s, l), name)
+	return w.read(w.typeOf(n.ChildByFieldName("target"), s, l), w.member(n))
 }
 
 // read follows one property off v. `Theme.shared` is a Theme by the
 // convention every Swift singleton follows.
 func (w *walker) read(v value, name string) value {
-	if v.typ == "" {
+	if v.typ == "" || name == "" {
 		return value{}
 	}
 	if len(v.fields) == 0 {

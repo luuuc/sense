@@ -3,6 +3,7 @@ package resolve_test
 import (
 	"testing"
 
+	"github.com/luuuc/sense/internal/extract"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/resolve"
 )
@@ -46,5 +47,28 @@ func TestSwiftFieldChains(t *testing.T) {
 				t.Errorf("got (%d, %v, %v), want (%d, %v)", r.SymbolID, r.Confidence, ok, tc.want, tc.conf)
 			}
 		})
+	}
+}
+
+// Order adopts Payable twice over, through two protocols, and shares its name
+// with a Go type. Neither keeps its stored `total` from being its own.
+func TestSwiftOwnPropertyBehindTwoPathsToOneProtocol(t *testing.T) {
+	ref := func(id int64, qualified string, kind model.SymbolKind) model.SymbolRef {
+		return model.SymbolRef{ID: id, Qualified: qualified, Kind: kind, FileID: 1, Language: "swift", Path: "Order.swift"}
+	}
+	total := ref(3, "Payable.total", model.KindMethod)
+	total.Receiver = extract.ReceiverRequirement
+	ix := resolve.NewIndex([]model.SymbolRef{
+		{ID: 1, Qualified: "Order", Kind: model.KindInterface, FileID: 2, Language: "go", Path: "order.go"},
+		ref(2, "Order", model.KindClass), total, ref(4, "Order.pay", model.KindMethod),
+	}).WithInheritance(map[string][]string{
+		"Order": {"Card", "Cash"}, "Card": {"Payable"}, "Cash": {"Payable"},
+	})
+	r, ok := ix.Resolve(resolve.Request{
+		Target: "total", Kind: model.EdgeReferences, SourceFileID: 1,
+		SourceQualified: "Order.pay", SourceParentQualified: "Order", BaseConfidence: 1,
+	})
+	if ok {
+		t.Errorf("bound to symbol %d, want nothing", r.SymbolID)
 	}
 }

@@ -106,12 +106,12 @@ func annotation(n *sitter.Node) *sitter.Node {
 // `Repo?`, `any Repo`, `(any Repo)?` and `some Repo` are Repo. A collection's members are
 // the standard library's, and a composition has several types, so both are "".
 func (w *walker) receiverType(n *sitter.Node) string {
+	if n == nil {
+		return ""
+	}
 	switch n.Kind() {
 	case "optional_type", "existential_type", "opaque_type":
-		if inner := n.NamedChild(0); inner != nil {
-			return w.receiverType(inner)
-		}
-		return ""
+		return w.receiverType(n.NamedChild(0))
 	case "tuple_type", "tuple_type_item":
 		if n.NamedChildCount() == 1 { // only parentheses, as `(any Repo)?` needs
 			return w.receiverType(n.NamedChild(0))

@@ -1,7 +1,6 @@
 package scan
 
 import (
-	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,23 +42,49 @@ func (h *harness) hasSwift() bool {
 // not recorded.
 const swiftBasesMetaKey = "swift_bases"
 
+// swiftSignaturesMetaKey holds the functions the extensions of each Swift file
+// declare, with their labels (resolve/swift.go).
+const swiftSignaturesMetaKey = "swift_signatures"
+
+// swiftFacts is what the resolver needs of every Swift file, read by this scan
+// or not.
+type swiftFacts struct {
+	// unread is the bases written in the files this scan did not read, as the
+	// inherits edges a fresh scan would have pending.
+	unread []pendingEdge
+	// signatures is the functions every extension declares.
+	signatures map[string]struct{}
+}
+
 type swiftBase struct {
 	Type string `json:"t"`
 	Base string `json:"b"`
 }
 
-// syncSwiftBases records the bases the files of this scan write, and returns
-// those of the files it did not read, as the inherits edges a fresh scan would
-// have pending. A bare call is looked up on the types its own type inherits
-// from, so a rescan of one file has to know the whole chain.
-func (h *harness) syncSwiftBases() []pendingEdge {
+// syncSwiftFacts records what the Swift files of this scan write, and returns
+// it with what is stored of the others, so that a rescan of one file binds as
+// a fresh scan would.
+func (h *harness) syncSwiftFacts() swiftFacts {
 	if !h.hasSwift() {
-		return nil
+		return swiftFacts{}
 	}
 	files := h.filePaths("swift")
 	if len(files) == 0 {
-		return nil
+		return swiftFacts{}
 	}
+	signatures := map[string]struct{}{}
+	for _, declared := range syncFileTable(h, swiftSignaturesMetaKey, files, h.swiftSignatures) {
+		for _, s := range declared {
+			signatures[s] = struct{}{}
+		}
+	}
+	return swiftFacts{unread: h.syncSwiftBases(files), signatures: signatures}
+}
+
+// syncSwiftBases records the bases the files of this scan write and returns
+// those of the others. A bare call is looked up on the types its own type
+// inherits from, so the resolver has to know the whole chain.
+func (h *harness) syncSwiftBases(files map[string]int64) []pendingEdge {
 	read := map[int64]string{}
 	var swiftFile int64 // any file the resolver knows is Swift
 	for _, f := range h.indexedFiles {
@@ -86,20 +111,6 @@ func (h *harness) syncSwiftBases() []pendingEdge {
 		}
 	}
 	return unread
-}
-
-// addSwiftSignatures gives the resolver the functions every Swift extension
-// declares, in files this scan did not read too.
-func (h *harness) addSwiftSignatures(resolver *resolve.Index) error {
-	if !h.hasSwift() {
-		return nil
-	}
-	signatures, err := readNameSet(h.ctx, h.idx, swiftSignaturesMetaKey)
-	if err != nil {
-		return fmt.Errorf("load the Swift signatures: %w", err)
-	}
-	resolver.WithSwiftSignatures(signatures)
-	return nil
 }
 
 // collectSwiftPackages reads every Package.swift for the Swift module lane

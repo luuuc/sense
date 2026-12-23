@@ -681,9 +681,9 @@ type harness struct {
 	// call into. Flat sense_meta keys the dead-code Swift voice reads.
 	swiftRuntime   map[string]struct{}
 	swiftOpenTypes map[string]struct{}
-	// swiftSignatures is the functions Swift extensions declare, with their
-	// argument labels, for the resolver.
-	swiftSignatures map[string]struct{}
+	// swiftSignatures is the functions the Swift extensions of each file read
+	// declare, with their argument labels, for the resolver.
+	swiftSignatures map[string][]string
 
 	// harvestedLangs is the set of languages whose mention harvest RAN this
 	// scan — every indexed file whose extractor is an extract.MentionHarvester
@@ -1350,7 +1350,7 @@ func (h *harness) removeStaleFiles() error {
 // resolver can bind an inherited-method call (`Sub#m` with no own `Sub#m`) to
 // the nearest `Ancestor#m`. Built from the in-memory edge buffer — no DB round
 // trip — and keyed by the same qualified names the targets carry. unread adds
-// the bases of files this scan did not read (syncSwiftBases).
+// the bases of files this scan did not read (syncSwiftFacts).
 func (h *harness) buildAncestry(ix *resolve.Index, unread []pendingEdge) map[string][]string {
 	ancestry := make(map[string][]string)
 	for _, edges := range [][]pendingEdge{h.pendingEdges, unread} {
@@ -1432,7 +1432,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	// Before the early return: a file edited down to no edges must still
 	// replace what is stored of it (file_table.go).
 	ts := h.syncTSTables()
-	swiftBases := h.syncSwiftBases()
+	swift := h.syncSwiftFacts()
 	if len(h.pendingEdges) == 0 {
 		if len(h.changedFileIDs) == 0 {
 			return nil
@@ -1446,10 +1446,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	if err != nil {
 		return fmt.Errorf("load symbols for edge resolution: %w", err)
 	}
-	resolver := h.buildResolver(refs, ts, swiftBases)
-	if err := h.addSwiftSignatures(resolver); err != nil {
-		return err
-	}
+	resolver := h.buildResolver(refs, ts, swift)
 	fields, err := h.buildFieldTypes(refs)
 	if err != nil {
 		return err
@@ -1705,12 +1702,12 @@ func (d *dropCounts) record(external bool) {
 // the inherits ancestry, and, only when some pending edge carries an
 // import-path annotation, the go.mod module table and/or the TS/JS module table
 // (each disk walk is skipped entirely when no edge of its language needs it).
-func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swiftBases []pendingEdge) *resolve.Index {
+func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swiftFacts) *resolve.Index {
 	resolver := resolve.NewIndex(refs)
 	if files := h.swiftFiles(); len(files) > 0 {
-		resolver.WithSwift(files, h.collectSwiftPackages())
+		resolver.WithSwift(files, h.collectSwiftPackages()).WithSwiftSignatures(swift.signatures)
 	}
-	resolver.WithInheritance(h.buildAncestry(resolver, swiftBases))
+	resolver.WithInheritance(h.buildAncestry(resolver, swift.unread))
 	h.goLaneActive = false
 	tsLane, rustLane := false, false
 	for i := range h.pendingEdges {

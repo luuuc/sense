@@ -225,7 +225,12 @@ func (h *harness) partitionHarvestedNames(fr *fileResult) {
 	addFlatNames(&h.lsAnnotated, fr.LangspecAnnotated)
 	addFlatNames(&h.swiftRuntime, fr.SwiftRuntime)
 	addFlatNames(&h.swiftOpenTypes, fr.SwiftOpenTypes)
-	addFlatNames(&h.swiftSignatures, fr.SwiftSignatures)
+	if len(fr.SwiftSignatures) > 0 {
+		if h.swiftSignatures == nil {
+			h.swiftSignatures = map[string][]string{}
+		}
+		h.swiftSignatures[fr.Rel] = fr.SwiftSignatures
+	}
 }
 
 // addFlatNames merges names into a project-wide flat set, lazily allocating the

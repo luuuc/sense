@@ -54,18 +54,8 @@ func loadSwiftUIRing(ctx context.Context, db *sql.DB, subject model.Symbol, seed
 	if r.models, err = r.modelsStoring(ctx, db, seedIDs); err != nil {
 		return r, fmt.Errorf("blast: models: %w", err)
 	}
-	contracts, err := soleContracts(ctx, db, seedIDs)
-	if err != nil {
-		return r, fmt.Errorf("blast: sole contracts: %w", err)
-	}
-	for _, c := range contracts {
-		r.next[c] = seedIDs[0]
-	}
-	if r.contracts, err = r.modelsStoring(ctx, db, contracts); err != nil {
-		return r, fmt.Errorf("blast: models of a contract: %w", err)
-	}
-	if err := r.loadBehind(ctx, db, contracts); err != nil {
-		return r, fmt.Errorf("blast: behind a contract: %w", err)
+	if err := r.loadContracts(ctx, db, seedIDs); err != nil {
+		return r, fmt.Errorf("blast: contracts: %w", err)
 	}
 	grouped := make(map[int64]struct{}, len(excludeGrouped)+len(directComposerIDs)+len(seedIDs))
 	maps.Copy(grouped, excludeGrouped)
@@ -76,6 +66,22 @@ func loadSwiftUIRing(ctx context.Context, db *sql.DB, subject model.Symbol, seed
 		return r, fmt.Errorf("blast: views through a model: %w", err)
 	}
 	return r, nil
+}
+
+// loadContracts finds what holds the subject through a protocol it alone
+// implements.
+func (r *swiftUIRing) loadContracts(ctx context.Context, db *sql.DB, seedIDs []int64) error {
+	contracts, err := soleContracts(ctx, db, seedIDs)
+	if err != nil {
+		return err
+	}
+	for _, c := range contracts {
+		r.next[c] = seedIDs[0]
+	}
+	if r.contracts, err = r.modelsStoring(ctx, db, contracts); err != nil {
+		return err
+	}
+	return r.loadBehind(ctx, db, contracts)
 }
 
 // loadBehind follows the holders of the subject's own protocols as the closure
@@ -299,7 +305,7 @@ func (r *swiftUIRing) guessed(view, model int64) bool {
 		}
 		from, to = to, next
 	}
-	return false
+	return true // no end in sight: nothing to be certain of
 }
 
 // nearer reports whether model a is the better one to show for view than b: a

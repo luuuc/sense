@@ -6,6 +6,7 @@ import (
 	"io"
 	"testing"
 
+	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -159,5 +160,17 @@ func TestDeriveIncrementalNamingError(t *testing.T) {
 	err := h.deriveIncremental(false, &phases)
 	if err == nil || !errors.Is(err, errInjectedLangQuery) {
 		t.Fatalf("deriveIncremental error = %v, want wrapped injected language-query failure", err)
+	}
+}
+
+// An extension's edges need the type it extends before they are written.
+func TestResolvePhaseFailsWhenExtendedTypesCannotLoad(t *testing.T) {
+	h := &harness{
+		ctx: context.Background(), idx: &faultContainerStore{},
+		indexedFiles: []indexedFile{{ID: 1, Path: "Shop+Codable.swift", Language: "swift"}},
+		pendingEdges: []pendingEdge{{FileID: 1, SourceQualified: "Shop", TargetName: "Codable", Kind: model.EdgeInherits}},
+	}
+	if err := h.resolvePhase(); !errors.Is(err, errInjectedContainers) {
+		t.Errorf("err = %v, want the store's", err)
 	}
 }

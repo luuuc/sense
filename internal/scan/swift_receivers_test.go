@@ -262,6 +262,15 @@ func TestSwiftLabelsTellAnAppleMethodFromTheAppsOverload(t *testing.T) {
 		}
 		writeTree(t, root, map[string]string{"Use.swift": use + "\n"})
 	}
+	// Once the app's version is renamed, the call is Apple's.
+	writeTree(t, root, map[string]string{
+		"Task+More.swift": "extension Task { static func sleep(till d: Int) {} }\n",
+		"Use.swift":       use + "\n\n",
+	})
+	mustScan(t, root)
+	if got := swiftCalls(t, root); !slices.Equal(got, want[1:]) {
+		t.Errorf("after a rename: got  %q\nwant %q", got, want[1:])
+	}
 }
 
 // The app's overload can also come from a protocol it makes the Apple type

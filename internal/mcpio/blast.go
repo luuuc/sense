@@ -469,31 +469,7 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 			"recorded evidence. Not counted in total_affected."
 	}
 
-	for _, rh := range r.RetainedViaInterfaces {
-		var file string
-		if path, ok := files(rh.Symbol.FileID); ok {
-			file = path
-		}
-		entry := BlastRetained{
-			Symbol:        qualifiedOrName(rh.Symbol),
-			Ref:           FormatRef(file, rh.Symbol.LineStart),
-			Via:           rh.Via.Name,
-			viaID:         rh.Via.ID,
-			view:          rh.View,
-			ViaSatisfiers: rh.ViaSatisfiers,
-		}
-		if rh.Carrier.ID != 0 {
-			entry.Carrier = qualifiedOrName(rh.Carrier)
-		}
-		if len(rh.Chain) > 0 {
-			names := make([]string, 0, len(rh.Chain))
-			for _, s := range rh.Chain {
-				names = append(names, qualifiedOrName(s))
-			}
-			entry.Chain = strings.Join(names, " > ")
-		}
-		resp.RetainedViaInterfaces = append(resp.RetainedViaInterfaces, entry)
-	}
+	resp.RetainedViaInterfaces = retainedRows(r, files)
 	// The note is emitted for an excluded-but-empty ring too: a ring emptied
 	// by the purity filter is indistinguishable from a subject nothing
 	// launders, and the difference is exactly what the consumer must see.
@@ -501,12 +477,6 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		resp.RetainedCount = r.RetainedCount
 		resp.RetainedOffset = r.RetainedOffset
 		resp.retainedFingerprint = r.RetainedFingerprint
-		for i := range leadingViewRows(r.RetainedViaInterfaces) {
-			resp.RetainedViaInterfaces[i].certain = true
-		}
-		for i, h := range r.RetainedViaInterfaces {
-			resp.RetainedViaInterfaces[i].guess = h.Guess
-		}
 		resp.hasViews = r.RetainedViews > 0
 		resp.retainedBaseNote = retainedNote(r)
 		resolveRetainedPage(&resp)
@@ -616,6 +586,35 @@ func dropRepeatedHolders(resp *BlastResponse) {
 	resp.AffectedViaComposition = kept
 	resp.repeatedHolders = len(resp.allHolders) - len(kept)
 	resolveRetainedPage(resp)
+}
+
+// retainedRows words the holders of the retained ring.
+func retainedRows(r blast.Result, files FileLookup) []BlastRetained {
+	var rows []BlastRetained
+	certain := leadingViewRows(r.RetainedViaInterfaces)
+	for i, rh := range r.RetainedViaInterfaces {
+		file, _ := files(rh.Symbol.FileID)
+		row := BlastRetained{
+			Symbol:        qualifiedOrName(rh.Symbol),
+			Ref:           FormatRef(file, rh.Symbol.LineStart),
+			Via:           rh.Via.Name,
+			ViaSatisfiers: rh.ViaSatisfiers,
+			viaID:         rh.Via.ID,
+			view:          rh.View,
+			certain:       i < certain,
+			guess:         rh.Guess,
+		}
+		if rh.Carrier.ID != 0 {
+			row.Carrier = qualifiedOrName(rh.Carrier)
+		}
+		names := make([]string, 0, len(rh.Chain))
+		for _, s := range rh.Chain {
+			names = append(names, qualifiedOrName(s))
+		}
+		row.Chain = strings.Join(names, " > ")
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // directRelation says how a direct caller reaches the subject.

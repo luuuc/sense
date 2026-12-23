@@ -23,7 +23,7 @@ func syncFileTable[T any](h *harness, key string, files map[string]int64, rows m
 		delete(stored, p)
 	}
 	for p, r := range rows {
-		stored[p] = append(stored[p], r...)
+		stored[p] = r
 	}
 	for p := range stored {
 		if _, ok := files[p]; !ok {

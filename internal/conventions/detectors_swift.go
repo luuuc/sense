@@ -37,11 +37,8 @@ func swiftConformanceDescription(count int, label, names, sourceKind string) str
 // SwiftUI environment, and for an enum case's payload.
 func swiftHoldDescription(count int, label, names, sourceKind string) string {
 	holders := "structs and classes"
-	switch sourceKind {
-	case "type":
+	if sourceKind == "type" {
 		holders = "types" // enums, and the odd typealias
-	case "interface":
-		holders = "protocols"
 	}
 	return fmt.Sprintf("%d %s hold %s (%s)", count, holders, label, names)
 }
