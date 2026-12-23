@@ -150,6 +150,8 @@ From that moment on, your AI can ask structural questions via MCP. These are wha
 
 The MCP server does more than answer queries: for the life of the editor session it watches the working tree with a debounced filesystem watcher and re-indexes changed files in the background, off the request path. A branch switch re-indexes once from a `git diff` rather than reacting to every file. If you query a file that changed microseconds ago, the server repairs just that file inline before answering, so an edit is never missed. One project indexes at a time — a single-writer lock means a second editor window or a `sense scan --watch` in a terminal serves reads without double-indexing. Set `watch: false` in `.sense/config.yml` to turn the background watcher off.
 
+On macOS the watcher holds every file in the folders it watches open. With a large repository, or many worktrees open at once, that can exhaust the system's limits. Set `SENSE_WATCH=false` in the environment of `sense mcp` to avoid it. The index then stops following your edits, so run `sense scan` to refresh it.
+
 ### Performance
 
 Sense disappears into your workflow. Queries resolve in milliseconds, so your AI reasons about structure without ever stalling.

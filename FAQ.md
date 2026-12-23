@@ -86,7 +86,11 @@ Yes. A single-writer lock means only one process indexes at a time. The others s
 
 ### How do I turn the background watcher off?
 
-Set `watch: false` in `.sense/config.yml`.
+Set `watch: false` in `.sense/config.yml`, or `SENSE_WATCH=false` in the environment of `sense mcp`. The index then stops following your edits, so run `sense scan` to refresh it.
+
+### Why does Sense hold so many files open on macOS?
+
+The watcher holds every file in the folders it watches open. With a large repository, or many worktrees open at once, that can exhaust the system's limits. Turn the watcher off, as described above.
 
 ### Should I commit `.sense/` to git?
 
