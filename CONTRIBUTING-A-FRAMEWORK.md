@@ -27,7 +27,8 @@ dead is half-done. This guide covers both, in that order.
 > standard tier can express. If your target language is standard-tier today, read
 > the full-tier section of [`CONTRIBUTING-A-LANGUAGE.md`](CONTRIBUTING-A-LANGUAGE.md)
 > first. If it is already full-tier (Go, Ruby, Python, TypeScript/JS, Rust, C#, PHP, Kotlin), you
-> are in the right place.
+> are in the right place. So is Swift: it is standard-tier, but it has its own extractor package and
+> SwiftUI rules to build on.
 
 > **Maintainer note.** The normative dead-code spec and the per-language
 > soundness gate live in the internal `.doc/definition/` tree, which is **not**

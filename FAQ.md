@@ -188,7 +188,7 @@ Each release ships a `checksums.txt`. Verify with `sha256sum -c` (Linux) or `sha
 
 **Full tier** (symbols, calls, inheritance, imports, blast radius, semantic search, framework inference): Ruby (Rails, Stimulus, Turbo), TypeScript / JavaScript (React, NestJS), Python (Django, FastAPI), Go, Rust (Axum), C# (ASP.NET Core: MediatR, DI), PHP (Laravel), Kotlin (Spring-style DI, read structurally), ERB.
 
-**Standard tier** (everything except framework inference): Swift (with SwiftUI views and their models), Java, C++, C, Scala.
+**Standard tier** (symbols, calls, inheritance, imports, blast radius, semantic search): Swift (SwiftUI views, property wrappers, environment values), Java, C++, C, Scala.
 
 ### Can I add a language or framework?
 

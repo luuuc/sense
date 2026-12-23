@@ -43,7 +43,7 @@ After `sense setup`, your AI tool (Claude Code, Cursor, Codex CLI) has Sense's f
 | `sense_graph` | Symbol relationships — callers, callees, inheritance, tests, dead code |
 | `sense_search` | Hybrid semantic + keyword search with text fallback |
 | `sense_blast` | Blast radius, affected code, affected tests, risk score |
-| `sense_conventions` | Auto-detected project conventions (Rails, React, Django, Go, naming) |
+| `sense_conventions` | Auto-detected project conventions (Rails, React, Django, SwiftUI, Go, naming) |
 
 Plus a generated `.sense/summary.md` at session-start: top namespaces, hub symbols, entry points, conventions — so the AI is oriented before its first tool call.
 
@@ -79,7 +79,7 @@ Sense doesn't make the model smarter. It gives the model structural understandin
 
 **Full tier (framework inference):** Ruby + Rails (associations, callbacks, routes, Stimulus, Turbo), TypeScript/JavaScript + React (JSX) + NestJS (guards, interceptors, provider swaps), Python + Django (models, URLs) + FastAPI (routes, Depends), Go, Rust + Axum (route handlers, injected state), C# + ASP.NET Core (MediatR handlers, DI registrations), PHP + Laravel (Eloquent relations, container bindings), Kotlin + Spring-style DI read structurally (injected holders, interface beans, repository entities), ERB.
 
-**Standard tier (symbols + calls + inheritance + imports + blast + search):** Swift (with SwiftUI views and their models), Java, C++, C, Scala.
+**Standard tier (symbols + calls + inheritance + imports + blast + search):** Swift + SwiftUI (views, property wrappers, environment values), Java, C++, C, Scala.
 
 ## Where to Learn More
 

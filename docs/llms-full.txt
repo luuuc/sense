@@ -115,7 +115,7 @@ Your AI stops reading 30 files to answer "who calls this?" It stops hallucinatin
 
 Of the four tools, convention detection is the one nobody else does well. AI tools don't just struggle with structure. They struggle with style. They write correct code that doesn't follow how YOUR codebase writes code.
 
-Sense detects patterns from your actual source code: key types and their declarations, framework idioms (Rails associations, Go interfaces, Django models), architectural layers, and naming conventions. Your AI follows these patterns because it sees them, not because it was told about them. Convention detection isn't a feature. It's the thing that makes AI-written code feel like it belongs.
+Sense detects patterns from your actual source code: key types and their declarations, framework idioms (Rails associations, Go interfaces, Django models, SwiftUI views), architectural layers, and naming conventions. Your AI follows these patterns because it sees them, not because it was told about them. Convention detection isn't a feature. It's the thing that makes AI-written code feel like it belongs.
 
 ## How It Works
 
@@ -173,7 +173,7 @@ macOS Intel still ships a binary and works, but it requires macOS 10.15 (Catalin
 
 ## Language Support
 
-Sense uses tree-sitter for parsing. It ships with extractors for 13 languages across two tiers:
+Sense uses tree-sitter for parsing. It ships with extractors for 14 languages across two tiers:
 
 **Full tier.** Symbols, calls, inheritance, imports, blast radius, semantic search, and framework-specific inference:
 
@@ -182,6 +182,10 @@ Sense uses tree-sitter for parsing. It ships with extractors for 13 languages ac
 | **Ruby** | Rails (associations, callbacks, routes), Stimulus, Turbo |
 | **TypeScript / JavaScript** | React (JSX component calls), NestJS (guards, interceptors, `useClass`/`@Inject` provider swaps); typed receivers, constructor injection, tsconfig paths, workspaces and barrels |
 | **Go** | - |
+| **Rust** | Axum (route handlers, `State`/`Extension`); typed receivers, trait objects, `use` paths through the crate module tree and Cargo workspaces |
+| **C#** | ASP.NET Core: MediatR (`Send`/`Publish` to handlers), DI registrations; namespaces and `using` directives, typed receivers |
+| **PHP** | Laravel (Eloquent relations, container bindings) |
+| **Kotlin** | Spring-style DI read structurally (no Spring-specific model): constructor-injected holders, interface beans reach their callers, Spring Data repositories reach their entity; packages and imports, extension functions, typed receivers |
 | **ERB** | Stimulus, Turbo (cross-language edges to JS controllers) |
 
 **Standard tier.** Symbols, calls, inheritance, imports, blast radius, and semantic search:
@@ -189,16 +193,13 @@ Sense uses tree-sitter for parsing. It ships with extractors for 13 languages ac
 | Language | Notes |
 |---|---|
 | **Python** | Django (models, URL patterns), FastAPI (routes, Depends) |
-| **Rust** | Structs, traits, enums, impl blocks; Axum (route handlers, `State`/`Extension`); typed receivers, trait objects, `use` paths through the crate module tree and Cargo workspaces |
+| **Swift** | SwiftUI (views, property wrappers, environment values), extensions, Swift package modules, typed receivers |
 | **Java** | Classes, interfaces, enums, records |
-| **Kotlin** | Classes, interfaces, objects |
-| **C#** | Classes, interfaces, structs, namespaces |
 | **C++** | Classes, structs, namespaces (`::` scoping) |
 | **C** | Functions, structs, enums |
-| **PHP** | Classes, interfaces, traits (`\` scoping) |
 | **Scala** | Classes, traits, objects |
 
-Java, Kotlin, C#, C++, C, PHP, and Scala use a table-driven generic extractor, each ~25 lines of config rather than a handwritten walker. Python and Rust have dedicated extractors, and Python adds Django and FastAPI inference. See [CONTRIBUTING-A-LANGUAGE.md](CONTRIBUTING-A-LANGUAGE.md) to add a new language, and [CONTRIBUTING-A-FRAMEWORK.md](CONTRIBUTING-A-FRAMEWORK.md) to add framework support (plus the dead-code fine-graining that goes with it).
+Java, C++, C, and Scala use a table-driven generic extractor, each ~25 lines of config rather than a handwritten walker. Python, Rust, PHP and Swift have dedicated extractors, and C# and Kotlin add a dedicated walker on top of their table-driven config. See [CONTRIBUTING-A-LANGUAGE.md](CONTRIBUTING-A-LANGUAGE.md) to add a new language, and [CONTRIBUTING-A-FRAMEWORK.md](CONTRIBUTING-A-FRAMEWORK.md) to add framework support (plus the dead-code fine-graining that goes with it).
 
 ## Articles
 
@@ -416,11 +417,11 @@ Each release ships a `checksums.txt`. Verify with `sha256sum -c` (Linux) or `sha
 
 ### Which languages are supported?
 
-13 across two tiers.
+14 across two tiers.
 
-**Full tier** (symbols, calls, inheritance, imports, blast radius, semantic search, framework inference): Ruby (Rails, Stimulus, Turbo), TypeScript / JavaScript (React, NestJS), Python (Django, FastAPI), Go, Rust (Axum), ERB.
+**Full tier** (symbols, calls, inheritance, imports, blast radius, semantic search, framework inference): Ruby (Rails, Stimulus, Turbo), TypeScript / JavaScript (React, NestJS), Python (Django, FastAPI), Go, Rust (Axum), C# (ASP.NET Core: MediatR, DI), PHP (Laravel), Kotlin (Spring-style DI, read structurally), ERB.
 
-**Standard tier** (everything except framework inference): Java, Kotlin, C#, C++, C, PHP, Scala.
+**Standard tier** (symbols, calls, inheritance, imports, blast radius, semantic search): Swift (SwiftUI views, property wrappers, environment values), Java, C++, C, Scala.
 
 ### Can I add a language or framework?
 
