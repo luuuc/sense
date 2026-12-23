@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -313,11 +314,12 @@ func prepareIndex(ctx context.Context, opts Options, senseDir string, out io.Wri
 	return idx, nil
 }
 
-// writeHarvestedMeta persists every per-language and flat harvested-name set the
-// walk accumulated into sense_meta, plus the detected frameworks. Each key is
-// independent, so a write failure warns and the rest proceed. The legacy bare
-// union keys (no language suffix) are deleted on every full scan so an in-place
-// upgrade leaves no stale meta to mislead a human inspecting sense_meta.
+// writeHarvestedMeta persists the languages whose names the walk recorded, plus
+// the detected frameworks. The names themselves are written before the files
+// they came from (see recordNames). Each key is independent, so a write failure
+// warns and the rest proceed. The legacy bare union keys (no language suffix)
+// are deleted on every full scan so an in-place upgrade leaves no stale meta to
+// mislead a human inspecting sense_meta.
 func writeHarvestedMeta(ctx context.Context, idx *sqlite.Adapter, h *harness) {
 	if fw := detectFrameworks(h.root); len(fw) > 0 {
 		if err := idx.WriteMeta(ctx, "frameworks", frameworksJSON(fw)); err != nil {
@@ -327,29 +329,7 @@ func writeHarvestedMeta(ctx context.Context, idx *sqlite.Adapter, h *harness) {
 		_ = idx.DeleteMeta(ctx, "frameworks")
 	}
 
-	// Each language is an independent sense_meta key, so map-iteration order is
-	// irrelevant — no write depends on another.
-	for lang, set := range h.dispatchNames {
-		warnMetaWrite(h.warn, "dispatch-names:"+lang, writeDispatchNames(ctx, idx, lang, set))
-	}
-	for lang, set := range h.mentionedNames {
-		warnMetaWrite(h.warn, "mentioned-names:"+lang, writeMentionedNames(ctx, idx, lang, set))
-	}
 	warnMetaWrite(h.warn, "harvested-langs", writeHarvestedLangs(ctx, idx, h.harvestedLangs))
-	warnMetaWrite(h.warn, "cgo-exports", writeCgoExports(ctx, idx, h.cgoExports))
-	warnMetaWrite(h.warn, "rust-exports", writeRustExports(ctx, idx, h.rustExports))
-	warnMetaWrite(h.warn, "rust-test-symbols", writeRustTestSymbols(ctx, idx, h.rustTestSymbols))
-	warnMetaWrite(h.warn, "rust-trait-impl-methods", writeRustTraitImplMethods(ctx, idx, h.rustTraitMethods))
-	warnMetaWrite(h.warn, "rust-allow-dead", writeRustAllowDead(ctx, idx, h.rustAllowDead))
-	warnMetaWrite(h.warn, "ts-decorated", writeTSDecorated(ctx, idx, h.tsDecorated))
-	warnMetaWrite(h.warn, "ts-default-exports", writeTSDefaultExports(ctx, idx, h.tsDefaultExports))
-	warnMetaWrite(h.warn, "py-decorated", writePythonDecorated(ctx, idx, h.pyDecorated))
-	warnMetaWrite(h.warn, "py-routes", writePythonRoutes(ctx, idx, h.pyRoutes))
-	warnMetaWrite(h.warn, "py-django", writePythonDjango(ctx, idx, h.pyDjango))
-	warnMetaWrite(h.warn, "py-all-exports", writePythonAllExports(ctx, idx, h.pyAllExports))
-	warnMetaWrite(h.warn, "langspec-annotated", writeLangspecAnnotated(ctx, idx, h.lsAnnotated))
-	warnMetaWrite(h.warn, "swift-runtime", writeNameSet(ctx, idx, swiftRuntimeMetaKey, h.swiftRuntime))
-	warnMetaWrite(h.warn, "swift-open-types", writeNameSet(ctx, idx, swiftOpenTypesMetaKey, h.swiftOpenTypes))
 	_ = idx.DeleteMeta(ctx, dispatchNamesMetaKey)
 	_ = idx.DeleteMeta(ctx, mentionedNamesMetaKey)
 }
@@ -905,6 +885,14 @@ func (h *harness) preloadHashes() (map[string]sqlite.CachedFile, error) {
 	return hashMap, nil
 }
 
+// namesRecorded reports whether the index holds the names of every file in it
+// (see namesRecordedMetaKey). An unreadable mark reads as absent: the cost is
+// one slower scan.
+func (h *harness) namesRecorded() bool {
+	mark, err := h.idx.ReadMeta(h.ctx, namesRecordedMetaKey)
+	return err == nil && mark != ""
+}
+
 // parseAllFiles parses and extracts every entry in parallel, returning a result
 // slice positionally aligned with entries (results[i] is entries[i]'s result, or
 // nil when the file was unchanged, unknown, or failed to parse). The contract
@@ -918,13 +906,20 @@ func (h *harness) preloadHashes() (map[string]sqlite.CachedFile, error) {
 //     the scan. The goroutines therefore never return an error; the only error
 //     g.Wait can surface is context cancellation.
 func (h *harness) parseAllFiles(entries []walkEntry, hashMap map[string]sqlite.CachedFile) ([]*fileResult, error) {
+	known := hashMap
+	if !h.namesRecorded() {
+		known = nil // parse the unchanged files too, for their names alone
+	}
 	results := make([]*fileResult, len(entries))
 	g, gctx := errgroup.WithContext(h.ctx)
 	g.SetLimit(runtime.NumCPU())
 
 	for i, entry := range entries {
 		g.Go(func() error {
-			fr := parseFileStandalone(gctx, entry.path, entry.rel, hashMap, h.maxFileSizeKB, h.collector, h.progress)
+			fr := parseFileStandalone(gctx, entry.path, entry.rel, known, h.maxFileSizeKB, h.collector, h.progress)
+			if cached, ok := hashMap[entry.rel]; ok && fr != nil && fr.Hash != "" && fr.Hash == cached.Hash {
+				fr.Unchanged = true
+			}
 			results[i] = fr
 			h.progress.inc()
 			return nil
@@ -936,31 +931,39 @@ func (h *harness) parseAllFiles(entries []walkEntry, hashMap map[string]sqlite.C
 	return results, nil
 }
 
-// accountAndWrite is the serial phase: it walks the parse results in entry
-// order, accounts for files the parse phase skipped because their hash was
-// unchanged, folds each freshly-parsed file's harvested names into the
-// project-wide sets, and writes parsed files in batched transactions.
+// accountAndWrite is the serial phase: it folds every parsed file's harvested
+// names into the project-wide sets and records them, then walks the parse
+// results in entry order, accounts for files whose hash was unchanged, and
+// writes the others in batched transactions.
 func (h *harness) accountAndWrite(entries []walkEntry, results []*fileResult, hashMap map[string]sqlite.CachedFile) error {
+	for _, fr := range results {
+		if fr != nil {
+			h.partitionHarvestedNames(fr)
+		}
+	}
+	if err := h.recordNames(); err != nil {
+		return err
+	}
+	if err := h.idx.WriteMeta(h.ctx, namesRecordedMetaKey, "1"); err != nil {
+		return fmt.Errorf("mark names recorded: %w", err)
+	}
+
 	var batch []*fileResult
 	for i, fr := range results {
 		rel := entries[i].rel
 		ex := extract.ForExtension(strings.ToLower(filepath.Ext(rel)))
 
-		if fr != nil && (fr.Generated || fr.Oversize) {
-			h.partitionHarvestedNames(fr)
-		}
 		if fr != nil && fr.Generated {
 			// Not indexed, and removed from the visit set so
 			// removeStaleFiles evicts any rows a pre-hygiene scan wrote.
 			delete(h.seenPaths, rel)
 			continue
 		}
-		if fr == nil || fr.Oversize {
+		if fr == nil || fr.Oversize || fr.Unchanged {
 			h.accountCachedFile(rel, ex, hashMap)
 			continue
 		}
 		h.markHarvested(ex)
-		h.partitionHarvestedNames(fr)
 
 		batch = append(batch, fr)
 		if len(batch) >= batchSize {
@@ -1072,7 +1075,10 @@ type fileResult struct {
 	Generated bool
 	// Oversize marks a file over the size limit: not indexed, its rows from a
 	// smaller version kept. Only MentionedNames is set.
-	Oversize          bool
+	Oversize bool
+	// Unchanged marks a file parsed for its names alone: the index already
+	// holds this version of it.
+	Unchanged         bool
 	Language          string
 	Source            []byte
 	Hash              string
@@ -1105,13 +1111,33 @@ type fileResult struct {
 // throughput gain) without risking large rollbacks on mid-batch failure.
 const batchSize = 100
 
-// processFile is the per-file pipeline: detect language, check size cap,
-// compare hash for incremental skip, parse, run the extractor, and write.
-// All per-file failures are soft — they bump h.warnings and return.
-// Used by RunIncremental for small change sets.
-func (h *harness) processFile(path, rel string) {
-	h.seenPaths[rel] = true
-	fr := h.parseFile(path, rel)
+// processFiles is RunIncremental's pipeline for a small change set: detect each
+// file's language, check the size cap, skip an unchanged hash, parse, record
+// the names, and only then write. A file's own failure is soft, a warning. A
+// failure to record names writes none of the files, so the next update or
+// scan still sees them as changed.
+func (h *harness) processFiles(root string, rels []string) error {
+	for batch := range slices.Chunk(rels, batchSize) {
+		results := make([]*fileResult, len(batch))
+		for i, rel := range batch {
+			h.seenPaths[rel] = true
+			if results[i] = h.parseFile(filepath.Join(root, rel), rel); results[i] != nil {
+				h.partitionHarvestedNames(results[i])
+			}
+		}
+		if err := h.recordNames(); err != nil {
+			return err
+		}
+		for i, rel := range batch {
+			h.commitFile(rel, results[i])
+		}
+	}
+	return nil
+}
+
+// commitFile writes one parsed file, or evicts it when it has become a
+// generated one.
+func (h *harness) commitFile(rel string, fr *fileResult) {
 	if fr == nil || fr.Oversize {
 		return
 	}
@@ -1137,7 +1163,7 @@ func (h *harness) processFile(path, rel string) {
 }
 
 // writeFileResult wraps writeFileInner in its own transaction.
-// Used by processFile (RunIncremental) where per-file transactions
+// Used by commitFile (RunIncremental) where per-file transactions
 // are appropriate for small change sets.
 func (h *harness) writeFileResult(fr *fileResult) error {
 	// Snapshot the in-memory buffers writeFileInner appends to, mirroring

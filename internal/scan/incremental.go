@@ -80,9 +80,8 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 	defer func() { h.symbolStmt = nil }()
 
 	t0 := time.Now()
-	for _, rel := range opts.Changed {
-		abs := filepath.Join(opts.Root, rel)
-		h.processFile(abs, rel)
+	if err := h.processFiles(opts.Root, opts.Changed); err != nil {
+		return nil, err
 	}
 	h.restampUnchanged()
 	phases.Walk = time.Since(t0)

@@ -65,7 +65,9 @@ func TestProcessFileWriteErrorWarns(t *testing.T) {
 	t.Cleanup(func() { _ = adapter.Close() })
 
 	h := newWalkHarness(&faultWriteStore{Adapter: adapter, failPath: "a.rb"})
-	h.processFile(filepath.Join(dir, "a.rb"), "a.rb")
+	if err := h.processFiles(dir, []string{"a.rb"}); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(h.closeParsers)
 
 	if h.indexed != 0 {

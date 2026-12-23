@@ -6,14 +6,11 @@ import (
 	"fmt"
 	"io"
 	"sort"
-
-	"github.com/luuuc/sense/internal/sqlite"
 )
 
-// warnMetaWrite reports a name-set meta-write failure to warn without failing
-// the scan. A meta-write failure degrades dead-code recall (a stale or missing
-// dispatch/mention set keeps a symbol open-world), so it is a warning, not a
-// fatal error — the index itself is already written. A nil err is a no-op.
+// warnMetaWrite reports a meta-write failure to warn without failing the scan.
+// It is for a key whose absence fails closed, as harvested_langs does. The
+// name sets are not such keys: see recordNames.
 func warnMetaWrite(warn io.Writer, label string, err error) {
 	if err != nil {
 		_, _ = fmt.Fprintf(warn, "warn: write %s meta: %v\n", label, err)
@@ -37,7 +34,7 @@ func dispatchNamesKey(lang string) string { return dispatchNamesMetaKey + ":" + 
 
 // writeDispatchNames persists one language's dispatch-name set gathered during
 // the walk, unioning with the existing set (see writeNameSet for the rationale).
-func writeDispatchNames(ctx context.Context, idx *sqlite.Adapter, lang string, collected map[string]struct{}) error {
+func writeDispatchNames(ctx context.Context, idx indexStore, lang string, collected map[string]struct{}) error {
 	return writeNameSet(ctx, idx, dispatchNamesKey(lang), collected)
 }
 
@@ -45,7 +42,7 @@ func writeDispatchNames(ctx context.Context, idx *sqlite.Adapter, lang string, c
 // empty set when the key is absent. A corrupt value is treated as empty rather
 // than fatal — a missing reflection signal degrades to recall loss, never a
 // crash.
-func readDispatchNames(ctx context.Context, idx *sqlite.Adapter, lang string) (map[string]struct{}, error) {
+func readDispatchNames(ctx context.Context, idx indexStore, lang string) (map[string]struct{}, error) {
 	return readNameSet(ctx, idx, dispatchNamesKey(lang))
 }
 
@@ -76,7 +73,7 @@ func mentionedNamesKey(lang string) string { return mentionedNamesMetaKey + ":" 
 
 // writeMentionedNames persists one language's broad mention set, unioning with
 // the existing set (see writeNameSet for the union rationale).
-func writeMentionedNames(ctx context.Context, idx *sqlite.Adapter, lang string, collected map[string]struct{}) error {
+func writeMentionedNames(ctx context.Context, idx indexStore, lang string, collected map[string]struct{}) error {
 	return writeNameSet(ctx, idx, mentionedNamesKey(lang), collected)
 }
 
@@ -93,7 +90,7 @@ const harvestedLangsMetaKey = "harvested_langs"
 // with the existing set (same self-heals-on-rebuild rationale as the name sets:
 // a language whose files were all removed lingers here until a full rebuild,
 // which only ever keeps a symbol open-world, never falsely `dead`).
-func writeHarvestedLangs(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
+func writeHarvestedLangs(ctx context.Context, idx indexStore, collected map[string]struct{}) error {
 	return writeNameSet(ctx, idx, harvestedLangsMetaKey, collected)
 }
 
@@ -107,12 +104,6 @@ func writeHarvestedLangs(ctx context.Context, idx *sqlite.Adapter, collected map
 // until the next full scan harvests it, never a crash.
 const cgoExportsMetaKey = "cgo_exports"
 
-// writeCgoExports persists the project-wide cgo-export set, unioning with the
-// existing set (same self-heals-on-rebuild rationale as the other name sets).
-func writeCgoExports(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, cgoExportsMetaKey, collected)
-}
-
 // rustExportsMetaKey is the sense_meta key holding the project-wide set of Rust
 // function/static names whose reachability the edge graph cannot see: functions
 // marked `#[no_mangle]` / `#[export_name]` (called across the FFI boundary) and
@@ -122,12 +113,6 @@ func writeCgoExports(ctx context.Context, idx *sqlite.Adapter, collected map[str
 // not per-language — these are Rust-only attributes, like cgo is Go-only.
 const rustExportsMetaKey = "rust_exports"
 
-// writeRustExports persists the project-wide Rust export/`#[used]` set, unioning
-// with the existing set (same self-heals-on-rebuild rationale as the other sets).
-func writeRustExports(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, rustExportsMetaKey, collected)
-}
-
 // rustTestSymbolsMetaKey is the sense_meta key holding the project-wide set of
 // Rust symbol names that are test-only: items marked `#[test]` / `#[bench]` or
 // nested under a `#[cfg(test)]` module. The test harness invokes them and
@@ -135,12 +120,6 @@ func writeRustExports(ctx context.Context, idx *sqlite.Adapter, collected map[st
 // (rust_test) rather than earning `dead` off an absent caller. Flat, like the
 // other Rust set.
 const rustTestSymbolsMetaKey = "rust_test_symbols"
-
-// writeRustTestSymbols persists the project-wide Rust test-symbol set, unioning
-// with the existing set (same self-heals-on-rebuild rationale as the other sets).
-func writeRustTestSymbols(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, rustTestSymbolsMetaKey, collected)
-}
 
 // rustTraitImplMethodsMetaKey is the sense_meta key holding the project-wide set
 // of method names defined in `impl Trait for Type` blocks. The Rust voice reads
@@ -150,24 +129,12 @@ func writeRustTestSymbols(ctx context.Context, idx *sqlite.Adapter, collected ma
 // the voice's static method-name table cannot enumerate.
 const rustTraitImplMethodsMetaKey = "rust_trait_impl_methods"
 
-// writeRustTraitImplMethods persists the project-wide Rust trait-impl method set,
-// unioning with the existing set (same self-heals-on-rebuild rationale as above).
-func writeRustTraitImplMethods(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, rustTraitImplMethodsMetaKey, collected)
-}
-
 // rustAllowDeadMetaKey is the sense_meta key holding the project-wide set of Rust
 // item names annotated `#[allow(dead_code)]` / `#[allow(unused)]`. The Rust voice
 // reads it: the author deliberately suppressed the lint, so rustc never warns the
 // item and it is absent from the cargo oracle — the voice keeps it open-world
 // (rust_allow_dead) rather than calling it dead.
 const rustAllowDeadMetaKey = "rust_allow_dead"
-
-// writeRustAllowDead persists the project-wide Rust `#[allow(dead_code)]` set,
-// unioning with the existing set (same self-heals-on-rebuild rationale as above).
-func writeRustAllowDead(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, rustAllowDeadMetaKey, collected)
-}
 
 // tsDecoratedMetaKey is the sense_meta key holding the project-wide set of TS/JS
 // class and method names carrying a decorator (`@Component` / `@Injectable` /
@@ -177,23 +144,11 @@ func writeRustAllowDead(ctx context.Context, idx *sqlite.Adapter, collected map[
 // decorators span the .ts/.tsx/.js family, which shares one extractor.
 const tsDecoratedMetaKey = "ts_decorated"
 
-// writeTSDecorated persists the project-wide TS decorated-name set, unioning with
-// the existing set (same self-heals-on-rebuild rationale as the other name sets).
-func writeTSDecorated(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, tsDecoratedMetaKey, collected)
-}
-
 // tsDefaultExportsMetaKey is the sense_meta key holding the project-wide set of
 // TS/JS names bound by an `export default` form. The dead-code TS voice reads it:
 // a default export is imported by path, not by name, so the voice raises the more
 // specific ts_default_export reason. Flat, like the decorated set.
 const tsDefaultExportsMetaKey = "ts_default_exports"
-
-// writeTSDefaultExports persists the project-wide TS default-export set, unioning
-// with the existing set (same self-heals-on-rebuild rationale as the other sets).
-func writeTSDefaultExports(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, tsDefaultExportsMetaKey, collected)
-}
 
 // pythonDecoratedMetaKey is the sense_meta key holding the project-wide set of
 // Python function/method/class names carrying any decorator. The dead-code
@@ -202,35 +157,17 @@ func writeTSDefaultExports(ctx context.Context, idx *sqlite.Adapter, collected m
 // (py_decorator) rather than earning `dead`. Flat, not per-language — Python-only.
 const pythonDecoratedMetaKey = "py_decorated"
 
-// writePythonDecorated persists the project-wide Python decorated-name set,
-// unioning with the existing set (same self-heals-on-rebuild rationale as above).
-func writePythonDecorated(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, pythonDecoratedMetaKey, collected)
-}
-
 // pythonRoutesMetaKey is the sense_meta key holding the project-wide set of
 // Python handler names carrying a route decorator (Flask `@app.route`, FastAPI
 // `@app.get`/`@router.post`). The Python voice reads it (py_route) so a
 // framework-dispatched handler stays open-world rather than earning `dead`.
 const pythonRoutesMetaKey = "py_routes"
 
-// writePythonRoutes persists the project-wide Python route-handler set, unioning
-// with the existing set (same self-heals-on-rebuild rationale as above).
-func writePythonRoutes(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, pythonRoutesMetaKey, collected)
-}
-
 // pythonDjangoMetaKey is the sense_meta key holding the project-wide set of
 // Python names carrying a Django-dispatch decorator (`@receiver` signal handler,
 // `@admin.register`). The Python voice reads it (py_django) so a symbol Django's
 // signal/admin machinery invokes invisibly stays open-world.
 const pythonDjangoMetaKey = "py_django"
-
-// writePythonDjango persists the project-wide Python Django-dispatch set, unioning
-// with the existing set (same self-heals-on-rebuild rationale as above).
-func writePythonDjango(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, pythonDjangoMetaKey, collected)
-}
 
 // pythonAllExportsMetaKey is the sense_meta key holding the project-wide set of
 // names Python modules declare public via `__all__`. The Python voice reads it
@@ -240,12 +177,6 @@ func writePythonDjango(ctx context.Context, idx *sqlite.Adapter, collected map[s
 // names as string literals).
 const pythonAllExportsMetaKey = "py_all_exports"
 
-// writePythonAllExports persists the project-wide Python `__all__` set, unioning
-// with the existing set (same self-heals-on-rebuild rationale as above).
-func writePythonAllExports(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, pythonAllExportsMetaKey, collected)
-}
-
 // langspecAnnotatedMetaKey is the sense_meta key holding the project-wide set of
 // langspec (Java/Kotlin/C#/Scala/C++/PHP/C) class/method/function names carrying
 // any annotation or attribute. The dead-code langspec voice reads it: with no
@@ -254,12 +185,6 @@ func writePythonAllExports(ctx context.Context, idx *sqlite.Adapter, collected m
 // (ls_annotated) rather than earning `dead`. Flat, not per-language — annotations
 // span the shared table-driven langspec extractor.
 const langspecAnnotatedMetaKey = "langspec_annotated"
-
-// writeLangspecAnnotated persists the project-wide langspec annotated-name set,
-// unioning with the existing set (same self-heals-on-rebuild rationale as above).
-func writeLangspecAnnotated(ctx context.Context, idx *sqlite.Adapter, collected map[string]struct{}) error {
-	return writeNameSet(ctx, idx, langspecAnnotatedMetaKey, collected)
-}
 
 // swiftRuntimeMetaKey and swiftOpenTypesMetaKey hold the Swift names that run
 // without being written (see extract.SwiftHarvestEmitter).
@@ -282,6 +207,51 @@ func addNamesByLang(byLang map[string]map[string]struct{}, lang string, names []
 	}
 }
 
+// namesRecordedMetaKey marks an index in which every file's names were recorded
+// no later than its hash. Without it, a file may have been written by a binary
+// whose live updates kept the hash and lost the names, so the next full scan
+// reads every file's names again (see parseAllFiles).
+const namesRecordedMetaKey = "names_recorded"
+
+// recordNames persists the name sets gathered so far. It runs BEFORE the files
+// they came from are written: once a file's hash is stored no scan reads it
+// again, and a name it uses that was never recorded leaves a live symbol
+// `dead`. A name recorded for a file that is then not written only keeps a
+// symbol open-world. An error therefore has to stop those files being written.
+func (h *harness) recordNames() error {
+	for lang, set := range h.dispatchNames {
+		if err := writeDispatchNames(h.ctx, h.idx, lang, set); err != nil {
+			return fmt.Errorf("record dispatch names: %w", err)
+		}
+	}
+	for lang, set := range h.mentionedNames {
+		if err := writeMentionedNames(h.ctx, h.idx, lang, set); err != nil {
+			return fmt.Errorf("record mentioned names: %w", err)
+		}
+	}
+	for key, set := range map[string]map[string]struct{}{
+		cgoExportsMetaKey:           h.cgoExports,
+		rustExportsMetaKey:          h.rustExports,
+		rustTestSymbolsMetaKey:      h.rustTestSymbols,
+		rustTraitImplMethodsMetaKey: h.rustTraitMethods,
+		rustAllowDeadMetaKey:        h.rustAllowDead,
+		tsDecoratedMetaKey:          h.tsDecorated,
+		tsDefaultExportsMetaKey:     h.tsDefaultExports,
+		pythonDecoratedMetaKey:      h.pyDecorated,
+		pythonRoutesMetaKey:         h.pyRoutes,
+		pythonDjangoMetaKey:         h.pyDjango,
+		pythonAllExportsMetaKey:     h.pyAllExports,
+		langspecAnnotatedMetaKey:    h.lsAnnotated,
+		swiftRuntimeMetaKey:         h.swiftRuntime,
+		swiftOpenTypesMetaKey:       h.swiftOpenTypes,
+	} {
+		if err := writeNameSet(h.ctx, h.idx, key, set); err != nil {
+			return fmt.Errorf("record %s: %w", key, err)
+		}
+	}
+	return nil
+}
+
 // writeNameSet persists a name set to a sense_meta key, UNIONing with the
 // already-persisted set rather than overwriting. An incremental scan only
 // re-walks changed files, so unioning keeps an unchanged file's names. The
@@ -289,13 +259,13 @@ func addNamesByLang(byLang map[string]map[string]struct{}, lang string, names []
 // a symbol open-world (a recall loss at worst), never a false `dead`. A full
 // rebuild re-walks everything and self-heals truly removed names. When the
 // collected set and the persisted set are both empty, the key is left absent.
-func writeNameSet(ctx context.Context, idx *sqlite.Adapter, key string, collected map[string]struct{}) error {
+func writeNameSet(ctx context.Context, idx indexStore, key string, collected map[string]struct{}) error {
 	existing, err := readNameSet(ctx, idx, key)
 	if err != nil {
 		return err
 	}
-	if len(collected) == 0 && len(existing) == 0 {
-		return nil
+	if !addsNames(existing, collected) {
+		return nil // nothing to say that the key does not, as on most saves
 	}
 	union := make(map[string]struct{}, len(existing)+len(collected))
 	for n := range existing {
@@ -316,17 +286,26 @@ func writeNameSet(ctx context.Context, idx *sqlite.Adapter, key string, collecte
 	return idx.WriteMeta(ctx, key, string(b))
 }
 
+func addsNames(existing, collected map[string]struct{}) bool {
+	for n := range collected {
+		if _, known := existing[n]; !known {
+			return true
+		}
+	}
+	return false
+}
+
 // readMentionedNames returns one language's persisted mention set, or an empty
 // set when the key is absent. A corrupt value is treated as empty — a missing
 // mention signal degrades to recall loss (a would-be `dead` stays open-world),
 // never a crash or a false `dead`.
-func readMentionedNames(ctx context.Context, idx *sqlite.Adapter, lang string) (map[string]struct{}, error) {
+func readMentionedNames(ctx context.Context, idx indexStore, lang string) (map[string]struct{}, error) {
 	return readNameSet(ctx, idx, mentionedNamesKey(lang))
 }
 
 // readNameSet reads a JSON string-array sense_meta value into a set, treating
 // an absent or corrupt value as empty (self-heals on the next scan).
-func readNameSet(ctx context.Context, idx *sqlite.Adapter, key string) (map[string]struct{}, error) {
+func readNameSet(ctx context.Context, idx indexStore, key string) (map[string]struct{}, error) {
 	raw, err := idx.ReadMeta(ctx, key)
 	if err != nil {
 		return nil, err
