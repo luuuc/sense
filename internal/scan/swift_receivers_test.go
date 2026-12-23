@@ -151,7 +151,7 @@ func TestSwiftCallOnAnAppleTypeIsNotTheProtocolsItAdopts(t *testing.T) {
 		"Opener.swift":         "protocol Opener { func openPage(); func store(); func isPad(); func announce() }\nextension Opener { func store() {} }\n",
 		"Opener+Default.swift": "extension Opener { func announce() {}; func shine() {} }\n",
 		"Apple.swift":          "extension UIApplication: Opener { func isPad() {}; func twice() { openPage(); store() } }\n",
-		"Browser.swift":        "class Browser: Opener {}\n",
+		"Browser.swift":        "class Browser: Opener { func openPage() {} }\n",
 		"Use.swift": `struct Use {
     let browser: Browser
     let app: UIApplication
@@ -173,12 +173,54 @@ func TestSwiftCallOnAnAppleTypeIsNotTheProtocolsItAdopts(t *testing.T) {
 		}
 	}
 	want := []string{
-		"calls UIApplication.twice->Opener.openPage@0.3", // a bare name is a guess, below blast's floor
+		"calls UIApplication.twice->Browser.openPage@0.3", // a bare name is a guess, below blast's floor
 		"calls Use.added->UIApplication.isPad@1.0",
 		"calls Use.appOnly->Opener.shine@1.0",
 		"calls Use.fallback->Opener.announce@0.3",
-		"calls Use.ours->Opener.openPage@1.0",
+		"calls Use.ours->Browser.openPage@1.0",
 		"calls Use.sameFile->Opener.store@0.3",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// A class or struct stores what its protocols ask for, and a stored property
+// is no symbol. Reading it is not a use of the protocol, nor of whatever else
+// has that name. A value typed as the protocol does use it.
+func TestSwiftStoredPropertyIsNotTheRequirementItMeets(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"Taxed.swift":  "protocol Taxed { var siteID: Int { get }; var onDone: (() -> Void)? { get }; func total() -> Int }\nextension Taxed { func label() {} }\n",
+		"Global.swift": "func onDone() {}\n",
+		"Alias.swift":  "typealias Order = Kit.Order\n",
+		"Order.swift":  "struct Order: Taxed { let siteID: Int; var onDone: (() -> Void)?; func total() -> Int { 1 } }\n",
+		"Order+Sync.swift": `extension Order {
+    func sync() { send(siteID); onDone?(); label() }
+}
+`,
+		"Use.swift": `struct Use {
+    let order: Order
+    let taxed: Taxed
+    func stored() { send(order.siteID); order.onDone?() }
+    func method() { order.total(); order.label() }
+    func throughTheProtocol() { send(taxed.siteID); taxed.total() }
+}
+`,
+	})
+	mustScan(t, root)
+	var got []string
+	for _, e := range swiftEdges(t, root) {
+		if strings.HasPrefix(e, "calls ") || strings.HasPrefix(e, "references ") {
+			got = append(got, e)
+		}
+	}
+	want := []string{
+		"calls Order.sync->Taxed.label@1.0",
+		"calls Use.method->Order.total@1.0",
+		"calls Use.method->Taxed.label@1.0",
+		"calls Use.throughTheProtocol->Taxed.total@1.0",
+		"references Use.throughTheProtocol->Taxed.siteID@1.0",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)

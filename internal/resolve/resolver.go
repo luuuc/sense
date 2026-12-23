@@ -366,7 +366,7 @@ func (ix *Index) applyLanguageLanes(req *Request) (refused bool) {
 	if req.Target, refused = ix.kotlinTarget(*req); refused {
 		return true
 	}
-	return ix.swiftTarget(req) || ix.swiftOutsideMember(req)
+	return ix.swiftTarget(req) || ix.swiftUnseenMember(req)
 }
 
 // resolveImportPath runs the import-path lane for the source's language. The

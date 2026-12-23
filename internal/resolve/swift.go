@@ -65,6 +65,9 @@ func (ix *Index) swiftTarget(req *Request) (refused bool) {
 		return false // already a guess at a member of an unknown type
 	}
 	written := req.Target
+	if ix.swiftOwnUnseen(req.SourceQualified, written) {
+		return true
+	}
 	if req.Target = ix.swiftQualified(req.SourceQualified, written); req.Target != written {
 		return false
 	}
@@ -79,22 +82,57 @@ func (ix *Index) swiftTarget(req *Request) (refused bool) {
 	return swiftGuess(req)
 }
 
-// swiftOutsideMember settles a call on a type the repo extends but does not
-// declare, `UIApplication.shared.open(url)`, when an extension makes it adopt
-// one of the repo's protocols. A member that protocol only asks for is the
-// outside type's own, so the call reaches nothing here: refused. One it also
-// implements runs only if the outside type has none, which cannot be read
-// here: a guess.
-func (ix *Index) swiftOutsideMember(req *Request) (refused bool) {
+// swiftUnseenMember settles a member that a protocol asks of a concrete type
+// and the index has no symbol for on it. The type has its own all the same, so
+// what the code reaches is not the protocol's declaration: refused. On a class
+// or struct of the repo that is a stored property, `order.siteID`; on a type
+// the repo only extends it is the framework's, `UIApplication.shared.open(url)`.
+// Such an outside type may also have its own version of a member the protocol
+// implements, which cannot be read here: a guess.
+func (ix *Index) swiftUnseenMember(req *Request) (refused bool) {
 	typ := trimLastSegment(req.Target, ".")
-	if typ == "" || !ix.IsSwiftFile(req.SourceFileID) || ix.swiftDeclares(typ) {
+	if typ == "" || !ix.IsSwiftFile(req.SourceFileID) || !ix.swiftConcrete(typ) {
 		return false
 	}
 	asked, implemented := ix.swiftAsksFor(typ, req.Target[len(typ)+1:])
-	if asked && implemented {
+	if asked && implemented && !ix.swiftDeclares(typ) {
 		req.BaseConfidence = extract.ConfidenceNameCollision
 	}
 	return asked && !implemented
+}
+
+// swiftOwnUnseen reports whether a bare name is a member of the innermost type
+// around scope that knows it, and one with no symbol: `siteID` in an extension
+// of Order, `show(next, sender: self)` in a view controller. No protocol, outer
+// type or global function of that name is what the code means.
+func (ix *Index) swiftOwnUnseen(scope, name string) bool {
+	for ; scope != ""; scope = trimLastSegment(scope, ".") {
+		if ix.swiftDeclares(scope) && ix.swiftConcrete(scope) {
+			if asked, implemented := ix.swiftAsksFor(scope, name); asked || implemented {
+				return !implemented
+			}
+		}
+	}
+	return false
+}
+
+// swiftConcrete reports whether typ has a member of its own for each one its
+// protocols ask for: a class or struct, whatever typealias shares its name, or
+// a type declared outside the repo. An enum stores nothing, so what it lacks a
+// symbol for is not known.
+func (ix *Index) swiftConcrete(typ string) bool {
+	class, declared := false, false
+	for _, m := range ix.byQualified[typ] {
+		if m.Language != "swift" {
+			continue
+		}
+		if m.Kind == model.KindInterface {
+			return false
+		}
+		class = class || m.Kind == model.KindClass
+		declared = declared || m.Kind == model.KindType
+	}
+	return class || !declared
 }
 
 // swiftAsksFor reports whether a protocol typ adopts requires name, and
@@ -158,11 +196,12 @@ func (ix *Index) swiftQualified(scope, written string) string {
 }
 
 // swiftOwner returns the type declaring name that typ is or inherits from,
-// or "". A type the repo only extends has its own version of what a protocol
-// asks of it, so that does not count there.
+// or "". A concrete type has its own version of what a protocol only asks of
+// it, so that does not count there (see swiftUnseenMember).
 func (ix *Index) swiftOwner(typ, name string) string {
-	if !ix.swiftDeclares(typ) {
-		if asked, _ := ix.swiftAsksFor(typ, name); asked {
+	if ix.swiftConcrete(typ) {
+		asked, implemented := ix.swiftAsksFor(typ, name)
+		if asked && (!implemented || !ix.swiftDeclares(typ)) {
 			return ""
 		}
 	}
