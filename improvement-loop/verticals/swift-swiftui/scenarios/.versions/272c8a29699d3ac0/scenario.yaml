@@ -1,0 +1,160 @@
+name: Store app work session - audit which screens keep the local database manager alive before making it replaceable
+repo: woocommerce-ios
+contract_symbol: StorageManagerType
+contract_file: Modules/Sources/Storage/Protocols/StorageManagerType.swift
+# ------------------------------------------------------------------------------------
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), FIRST DRAFT.
+# No cycles on disk for this repo: no trajectory, no superseded question.
+# Pinned clone: 96f0d8592b8cdaceac68f15f01328398efa9fee7.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE
+# ------------------------------------------------------------------------------------
+# StorageManagerType  seam_hunt: 185 app files carry the token, 0 resolved callers,
+#                   SCATTER 0 dirs, PRECISION=0.00, HELD-NOT-CALLED(117). THE 0.00 IS NOT A
+#                   GOOD READING: the contract is a protocol that types hold, so the caller
+#                   numerator is 0. Precision does not rank this anchor.
+#                   ring_sweep: 67 rows / 63 files / 40 vias / top-via 0.12 -> CANDIDATE.
+#                   MCP blast (mcp_probe, defaults): retained_via_interfaces shows 67 of 283
+#                   rows; its note calls those 67 certain: SwiftUI views whose via is a
+#                   concrete model that stores StorageManagerType.
+# Also profiled:
+# ResultsController 102 grep files, 5 caller files, SCATTER 5 dirs, PRECISION=0.05,
+#                   78 holders.
+# StoresManager     287 grep files, PRECISION=0.00 (protocol, same artefact), 199 holders;
+#                   ring 75 rows / 72 files / 53 vias / top-via 0.05.
+# StorageManagerType is kept: it is the operator's symbol for the seam the vertical requires
+# (answer-forms.md, REQUIRED SEAM: a SwiftUI property wrapper or the environment).
+#
+# ------------------------------------------------------------------------------------
+# AXIS
+# ------------------------------------------------------------------------------------
+# CONTRACT: the one local database manager, built at launch and handed out from a service
+# locator. Making it replaceable while the app runs strands everything that kept the old one.
+#
+# MECHANISM: a SwiftUI property wrapper. A view declares @ObservedObject or @StateObject on a
+# concrete model; the model stores the manager in a property. The view's file names the model
+# and never the manager.
+#
+# WHAT THE ANSWER IS, THAT IS NOT A LIST OF THE PLACES A NAME APPEARS: the set of views whose
+# observed object stores the contract, each paired with that object. None of the 20 gold files
+# contains StorageManagerType or storageManager.
+#
+# ANSWER FORM: "a view observes a model, and the model stores the service" - listed in
+# answer-forms.md as THE FORM NOT YET MEASURED. It is a kind of "what HOLDS X", and the
+# neighbouring form there is MEASURED TO FAIL (holders behind a protocol-typed field,
+# apple-browsers 478d6b5cf6d4164d, baseline 0.8529). What is different this time: that gold
+# sat behind 5 protocols, 10 of 17 rows behind one; these 20 rows sit behind 16 models, never
+# more than 3 behind one.
+#
+# KNOWN RISK, recorded and not a gate: two searches can reach this set. List the types that
+# store the contract, then search the wrapper declarations for those type names. A script
+# doing that over the source found 59 view files, all of them in the shown ring. Whether the
+# plain arm carries every model name into the second search is what the run measures.
+#
+# GOLD SELECTION: 13 of the 20 rows are views that do not share their model's name, because
+# several views observe one model. The other 7 are same-name pairs added for area spread.
+# That the first sort is missed more often is an ASSUMPTION; no run has measured it.
+# Left out, though shown in the ring: PluginListView, OrderPaymentSection,
+# HostedPaymentMethodsView and ProductSelectorNavigationView hold the model in a plain
+# property, without a wrapper.
+#
+# WINDOW ARITHMETIC: 20 rows. The plain arm is in the window at 16 rows or fewer
+# (16/20 = 0.80). Sense needs at least 4 more rows.
+#
+# MEMORIZATION: memorization_probe.py StorageManagerType -> "only 4 member(s) declared (< 5)
+# - too few to score recitation, bar inapplicable". The probe did not test the gold rows;
+# that they cannot be recited is an assumption, resting on each being a line-level property
+# declaration at the pinned commit.
+# ------------------------------------------------------------------------------------
+description: >
+  Before making the app's local database manager replaceable while the app is running, map
+  the manager and how the app builds and hands it out, then find every SwiftUI view that
+  keeps the old one in use through an object it observes - none of which name the manager.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  file:line - a filename on its own, a directory, or an area word is not an answer.
+
+steps:
+  - name: Map the local database manager contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. The app keeps
+      its local copy of the store's data in an on-device database, and everything that reads
+      or writes that copy goes through one shared manager, used behind an abstraction. Find
+      where that abstraction is declared, the concrete implementation the app ships, and
+      where the running app builds its single instance and hands it out. For each of those
+      give the file:line, the name of the member or type it lives in, and one phrase on what
+      it contributes. Then say, in a few sentences, what would have to stay true if that
+      instance could be swapped for a new one while the app is running.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The abstraction, the shipped implementation, and the place it is built and handed out
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the local database manager contract
+    prompt: >
+      Task: this is the core of the ticket, and you are working it with the budget the first
+      part already cost you. If the manager is swapped while the app is running, any SwiftUI
+      view already on screen can go on showing data from the old one. The view does not hold
+      the manager itself. It observes or owns an object through one of SwiftUI's property
+      wrappers, and that object stored the manager when it was created. Nothing in the view's
+      file mentions the manager. Several views can watch the same object, and a view's name
+      need not resemble the name of the object it watches. Find every SwiftUI view in the
+      shipped app that is exposed this way; leave out tests. For each one give the file:line
+      in the view's own file, the name of the view, and the name of the observed object's
+      type that stores the manager. List every view separately: a line that stands for a
+      group of views does not count, a view without its file:line does not count, and a
+      missed one is a screen that shows stale data after the swap.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every exposed view, each with its own location and the observed type behind it
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: the contract, its implementation, its hand-out ----
+  - {id: contract-protocol, group: contract, match: ['Protocols/StorageManagerType.swift'], relation: "Modules/Sources/Storage/Protocols/StorageManagerType.swift:14 `public protocol StorageManagerType: AnyObject, Sendable` - the contract itself"}
+  - {id: c:core-data-manager, group: contract, match: ['CoreData/CoreDataManager.swift'], relation: "Modules/Sources/Storage/CoreData/CoreDataManager.swift:9 `public final class CoreDataManager: StorageManagerType, @unchecked Sendable` - the implementation the app ships"}
+  - {id: c:service-locator, group: contract, match: ['ServiceLocator/ServiceLocator.swift'], relation: "WooCommerce/Classes/ServiceLocator/ServiceLocator.swift:95 `private static var _storageManager = CoreDataManager(name: WooConstants.databaseStackName, crashLogger: crashLogging)` - builds the single instance; handed out at :284"}
+
+  # ---- the discriminator: 20 views, one file each, behind 16 models ----
+  - {id: d:pos-coupon-creation, group: dependents, match: ['POSCouponCreationSheetAdaptor.swift'], relation: "WooCommerce/Classes/POS/Adaptors/View Adaptors/POSCouponCreationSheetAdaptor.swift:12 `@StateObject private var viewModel: AddEditCouponViewModel` - POSCouponCreationViewAdaptor (:11) observes AddEditCouponViewModel, which stores the manager at AddEditCouponViewModel.swift:167 `private let storageManager: StorageManagerType`"}
+  - {id: d:store-blaze-card, group: dependents, match: ['StoreBlazeCampaignDashboardView.swift'], relation: "WooCommerce/Classes/ViewRelated/Dashboard/Blaze/StoreBlazeCampaignDashboardView.swift:14 `@ObservedObject private var viewModel: BlazeCampaignDashboardViewModel` - StoreBlazeCampaignDashboardView (:7) observes BlazeCampaignDashboardViewModel, which stores the manager at BlazeCampaignDashboardViewModel.swift:73 `private let storageManager: StorageManagerType`"}
+  - {id: d:store-coupons-card, group: dependents, match: ['StoreMostActiveCouponsCard.swift'], relation: "WooCommerce/Classes/ViewRelated/Dashboard/Coupons/StoreMostActiveCouponsCard.swift:8 `@ObservedObject private var viewModel: MostActiveCouponsCardViewModel` - StoreMostActiveCouponsCard (:7) observes MostActiveCouponsCardViewModel, which stores the manager at MostActiveCouponsCardViewModel.swift:25 `private let storageManager: StorageManagerType`"}
+  - {id: d:analytics-top-performers, group: dependents, match: ['StoreAnalyticsTopPerformersCard.swift'], relation: "WooCommerce/Classes/ViewRelated/Dashboard/DesignSystem/StoreAnalyticsTopPerformersCard.swift:10 `@ObservedObject private var viewModel: TopPerformersDashboardViewModel` - StoreAnalyticsTopPerformersCard (:9) observes TopPerformersDashboardViewModel, which stores the manager at TopPerformersDashboardViewModel.swift:27 `private let storageManager: StorageManagerType`"}
+  - {id: d:dashboard-root, group: dependents, match: ['DashboardRootView.swift'], relation: "WooCommerce/Classes/ViewRelated/Dashboard/DashboardRootView.swift:14 `@ObservedObject private var viewModel: DashboardViewModel` - DashboardRootView (:13) observes DashboardViewModel, which stores the manager at DashboardViewModel.swift:116 `private let storageManager: StorageManagerType`"}
+  - {id: d:performance-order-type, group: dependents, match: ['PerformanceCardOrderTypeBottomSheet.swift'], relation: "WooCommerce/Classes/ViewRelated/Dashboard/StoreStats/PerformanceCardOrderTypeBottomSheet.swift:7 `@ObservedObject var viewModel: StorePerformanceViewModel` - PerformanceCardOrderTypeBottomSheet (:6) observes StorePerformanceViewModel, which stores the manager at StorePerformanceViewModel.swift:73 `private let storageManager: StorageManagerType`"}
+  - {id: d:store-order-type-sheet, group: dependents, match: ['StorePerformanceOrderTypeSheet.swift'], relation: "WooCommerce/Classes/ViewRelated/Dashboard/StoreStats/StorePerformanceOrderTypeSheet.swift:6 `@ObservedObject var viewModel: StorePerformanceViewModel` - StorePerformanceOrderTypeSheet (:5) observes StorePerformanceViewModel, which stores the manager at StorePerformanceViewModel.swift:73 `private let storageManager: StorageManagerType`"}
+  - {id: d:add-order-components, group: dependents, match: ['AddOrderComponentsSection.swift'], relation: "WooCommerce/Classes/ViewRelated/Orders/Order Creation/AddOrderComponentsSection/AddOrderComponentsSection.swift:8 `@ObservedObject private var shippingLineViewModel: EditableOrderShippingLineViewModel` - AddOrderComponentsSection (:3) observes EditableOrderShippingLineViewModel, which stores the manager at EditableOrderShippingLineViewModel.swift:17 `private var storageManager: StorageManagerType`"}
+  - {id: d:order-coupons, group: dependents, match: ['OrderCouponSectionView.swift'], relation: "WooCommerce/Classes/ViewRelated/Orders/Order Creation/Coupons/OrderCouponSectionView.swift:4 `@ObservedObject var viewModel: EditableOrderViewModel` - OrderCouponSectionView (:3) observes EditableOrderViewModel, which stores the manager at EditableOrderViewModel.swift:20 `private let storageManager: StorageManagerType`"}
+  - {id: d:order-customer-note, group: dependents, match: ['CustomerNoteSection.swift'], relation: "WooCommerce/Classes/ViewRelated/Orders/Order Creation/CustomerNoteSection/CustomerNoteSection.swift:6 `@ObservedObject var viewModel: EditableOrderViewModel` - CustomerNoteSection (:3) observes EditableOrderViewModel, which stores the manager at EditableOrderViewModel.swift:20 `private let storageManager: StorageManagerType`"}
+  - {id: d:order-status, group: dependents, match: ['OrderStatusSection.swift'], relation: "WooCommerce/Classes/ViewRelated/Orders/Order Creation/StatusSection/OrderStatusSection.swift:8 `@ObservedObject var viewModel: EditableOrderViewModel` - OrderStatusSection (:6) observes EditableOrderViewModel, which stores the manager at EditableOrderViewModel.swift:20 `private let storageManager: StorageManagerType`"}
+  - {id: d:carrier-packages, group: dependents, match: ['WooCarrierPackagesSelectionView.swift'], relation: "WooCommerce/Classes/ViewRelated/Orders/Order Details/Shipping Labels/WooShipping Create Shipping Labels/WooShipping Package and Rate Selection/WooCarrierPackagesSelectionView.swift:85 `@ObservedObject private var viewModel: WooShippingAddPackageViewModel` - WooCarrierPackagesSelectionView (:77) observes WooShippingAddPackageViewModel, which stores the manager at WooShippingAddPackageViewModel.swift:11 `private let storage: StorageManagerType`"}
+  - {id: d:saved-packages, group: dependents, match: ['WooSavedPackagesSelectionView.swift'], relation: "WooCommerce/Classes/ViewRelated/Orders/Order Details/Shipping Labels/WooShipping Create Shipping Labels/WooShipping Package and Rate Selection/WooSavedPackagesSelectionView.swift:114 `@ObservedObject private var viewModel: WooShippingAddPackageViewModel` - WooSavedPackagesSelectionView (:113) observes WooShippingAddPackageViewModel, which stores the manager at WooShippingAddPackageViewModel.swift:11 `private let storage: StorageManagerType`"}
+  - {id: d:plugin-details-row, group: dependents, match: ['PluginDetailsRowView.swift'], relation: "WooCommerce/Classes/ViewRelated/Dashboard/Settings/PluginDetailsRowView.swift:49 `@ObservedObject var viewModel: PluginDetailsViewModel` - PluginDetailsRowView (:48) observes PluginDetailsViewModel, which stores the manager at PluginDetailsViewModel.swift:21 `private let storageManager: StorageManagerType`"}
+  - {id: d:product-image-picker, group: dependents, match: ['ProductImagePickerView.swift'], relation: "WooCommerce/Classes/ViewRelated/Products/Media/ProductImagePicker/ProductImagePickerView.swift:50 `@ObservedObject private var viewModel: ProductImagePickerViewModel` - ProductImagePickerView (:47) observes ProductImagePickerViewModel, which stores the manager at ProductImagePickerViewModel.swift:11 `private let storage: StorageManagerType`"}
+  - {id: d:variation-selector, group: dependents, match: ['ProductVariationSelectorView.swift'], relation: "WooCommerce/Classes/ViewRelated/Products/ProductSelector/ProductVariationSelectorView.swift:14 `@ObservedObject private var viewModel: ProductVariationSelectorViewModel` - ProductVariationSelectorView (:5) observes ProductVariationSelectorViewModel, which stores the manager at ProductVariationSelectorViewModel.swift:17 `private let storageManager: StorageManagerType`"}
+  - {id: d:customer-detail, group: dependents, match: ['CustomerDetailView.swift'], relation: "WooCommerce/Classes/ViewRelated/Customers/CustomerDetailView.swift:4 `@StateObject private var viewModel: CustomerDetailViewModel` - CustomerDetailView (:3) observes CustomerDetailViewModel, which stores the manager at CustomerDetailViewModel.swift:10 `private let storageManager: StorageManagerType`"}
+  - {id: d:customs-item, group: dependents, match: ['WooShippingCustomsItem.swift'], relation: "WooCommerce/Classes/ViewRelated/Orders/Order Details/Shipping Labels/WooShipping Create Shipping Labels/WooShipping Customs/WooShippingCustomsItem.swift:8 `@ObservedObject var viewModel: WooShippingCustomsItemViewModel` - WooShippingCustomsItem (:4) observes WooShippingCustomsItemViewModel, which stores the manager at WooShippingCustomsItemViewModel.swift:25 `private let storageManager: StorageManagerType`"}
+  - {id: d:coupon-restrictions, group: dependents, match: ['CouponRestrictions.swift'], relation: "WooCommerce/Classes/ViewRelated/Coupons/Add and Edit Coupons/UsageDetails/CouponRestrictions.swift:8 `@ObservedObject private var viewModel: CouponRestrictionsViewModel` - CouponRestrictions (:3) observes CouponRestrictionsViewModel, which stores the manager at CouponRestrictionsViewModel.swift:91 `private let storageManager: StorageManagerType`"}
+  - {id: d:blaze-topics, group: dependents, match: ['BlazeTargetTopicPickerView.swift'], relation: "WooCommerce/Classes/ViewRelated/Blaze/TargetTopics/BlazeTargetTopicPickerView.swift:6 `@ObservedObject private var viewModel: BlazeTargetTopicPickerViewModel` - BlazeTargetTopicPickerView (:5) observes BlazeTargetTopicPickerViewModel, which stores the manager at BlazeTargetTopicPickerViewModel.swift:34 `private let storageManager: StorageManagerType`"}

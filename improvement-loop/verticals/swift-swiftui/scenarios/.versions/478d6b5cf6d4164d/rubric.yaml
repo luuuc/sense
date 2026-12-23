@@ -1,0 +1,70 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis is RETENTION BEHIND AN ABSTRACTION: most places that matter never name the
+# bookmark-owning object; they store a different abstraction whose implementation stores it.
+#
+# Step names MUST match scenarios/apple-browsers.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to safely make the Mac app's bookmark-owning
+  object replaceable while the app is running. Score for that agent, not a human reader. A
+  perfect answer leaves the agent knowing two things. First, the object's interface, its real
+  implementation, and where the live one is created and kept, each at file:line. Second, every
+  type that would keep the old object alive at one remove: a stored property typed to a
+  different abstraction, whose implementation itself stores the object, each pinned to that
+  property with the abstraction and the implementation named. A weak answer lists only the
+  types that name the object; counts weak back-references as holds; mixes in the mobile app;
+  or collapses a set into "the importers" without naming its members.
+
+steps:
+  - name: Map the bookmark-owning object contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the interface, the real implementation, the launch-time
+          creation and the place the app keeps the live object? Does it say what a swap must
+          preserve, and stay on the Mac app?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each element pinned to a file:line and the type or member it lives in, rather than
+          to a file or a description?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain why each piece matters to replacing the object, rather than
+          listing them?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag what it assumed about creation or ownership without checking, rather than
+          presenting a guess as fact?
+
+  - name: Audit every dependent of the bookmark-owning object contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the types that keep the object alive through a property typed to a
+          different abstraction, across several abstractions and not just one? For each, does it
+          name the abstraction and the implementation that stores the object? Does it leave out
+          weak references, test doubles and the mobile app?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each holder reported individually and pinned to the file:line of the stored property
+          that creates the hold, not to the type's declaration or the file alone?
+      justification:
+        weight: 0.20
+        question: |
+          Does it say what would go wrong in each holder if it kept using the old object, and why
+          the implementation behind the property makes it a real hold?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag where the implementation behind a property is chosen at runtime (an optional
+          slot, a default argument, a value supplied by a caller) instead of asserting one?

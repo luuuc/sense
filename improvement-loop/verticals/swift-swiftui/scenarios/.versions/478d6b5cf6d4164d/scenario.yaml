@@ -1,0 +1,171 @@
+name: Mac browser work session - audit what keeps the bookmark-owning object alive before making it replaceable
+repo: apple-browsers
+contract_symbol: BookmarkManager
+contract_file: macOS/DuckDuckGo/Bookmarks/Model/BookmarkManager.swift
+# ------------------------------------------------------------------------------------
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), FIRST DRAFT.
+# No cycles on disk: no trajectory, no superseded question.
+# Pinned clone: 520ec8979428342fa58d59268e3001319394a070.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE
+# ------------------------------------------------------------------------------------
+# BookmarkManager   seam_hunt: 'BookmarkManager' in 56 app files, SCATTER 0 dirs,
+#                   PRECISION=0.00, HELD-NOT-CALLED(43). THE 0.00 IS NOT A GOOD READING:
+#                   the contract is a protocol, nothing resolves as a direct CALLER of it,
+#                   so the numerator is 0. Its 43 dependents are holders. Precision does
+#                   not rank this anchor; the ring below does.
+#                   MCP blast (mcp_probe, defaults): affected_files 43, composition 42,
+#                   retained_via_interfaces 101 of 101 rows shown.
+#                   ring_sweep: 101 rows / 99 files / 64 vias / top-via 0.16 -> CANDIDATE.
+# Also profiled:
+# SettingsViewModel (operator hint)  40 caller files, 25 dirs, 57 grep files, PRECISION=0.70;
+#                   ring 3 rows, trimmed to 0 shown. Every dependent names the type.
+# TabCollectionViewModel  SCATTER 22 dirs, 55 grep files, PRECISION=0.53; ring 110 rows,
+#                   22 shown, without carriers or chains.
+# SubscriptionManager     113 grep files, PRECISION=0.00 (protocol, same artefact);
+#                   ring 183 rows, 24 shown.
+#
+# THE RING IS NOISY, AND GOLD DOES NOT TRUST IT. Many of the 101 rows are wrong for this
+# question: iOS types reached because the iOS and macOS MainViewController share a name,
+# test doubles, and `weak` delegate slots that keep nothing alive (e.g.
+# BookmarkTreeController.swift:37, DDGSync.swift:88). Every gold row was opened: the slot is
+# strong, and the implementation behind it is constructed with the contract. Some holders are
+# short-lived (row view models, importers, the fetch operation); the ask says they count.
+#
+# ------------------------------------------------------------------------------------
+# AXIS
+# ------------------------------------------------------------------------------------
+# CONTRACT: the one object, built at launch, through which the macOS app reads and changes
+# the user's bookmarks. Making it replaceable at runtime breaks everything that keeps the
+# old one.
+#
+# MECHANISM: a narrowed protocol retained in a stored property. The holder declares a slot
+# typed to some OTHER protocol; the implementation the app puts there strongly stores the
+# contract. The holder's file never names it. Carriers, each opened:
+#   FaviconManagement / Bookmarks.FaviconStoring -> FaviconManager.swift:155
+#   BookmarkImporter             -> CoreDataBookmarkImporter.swift:24
+#   FireProtocol                 -> Fire.swift:187
+#   DataImportStatusProviding    -> DataImportStatusProviding.swift:33
+#   OnboardingActionsManaging    -> OnboardingActionsManager.swift:192
+#
+# WHAT THE ANSWER IS, THAT IS NOT A LIST OF THE PLACES A NAME APPEARS: the set of objects
+# whose strong references reach the contract through a slot typed to something else, each
+# with the abstraction it declares and the implementation that carries the reference.
+# 0 of the 17 gold files contain the string BookmarkManager.
+#
+# ANSWER FORM: "what HOLDS X, and what stays alive when X goes away" - UNMEASURED in this
+# vertical (answer-forms.md: every section "nothing measured yet").
+#
+# KNOWN RISK, recorded and not a gate: once a reader has the carriers, one search per
+# abstraction lists its holders; seven rows sit behind FaviconManagement and four behind
+# BookmarkImporter. The run decides whether the plain arm closes that second hop.
+#
+# WINDOW ARITHMETIC: 17 rows. The plain arm is in the window at 13 rows or fewer
+# (13/17 = 0.76; 14/17 = 0.82 is over). Sense needs at least 4 more rows (4/17 = 0.24).
+#
+# MEMORIZATION: memorization_probe.py BookmarkManager recited the contract's own MEMBERS at
+# 0.857 / 0.893 / 0.893 (28 members). No gold row is a member of the contract. The probe did
+# not test the gold rows themselves; that they cannot be recited is an assumption, resting
+# on each being a line-level property declaration in another file.
+#
+# Left out on purpose: SuggestionContainer.swift and UserContentUpdating.swift hold at one
+# remove too, but their files name the contract. PageContextTabExtension.swift also
+# qualifies but is absent from the shown blast.
+# ------------------------------------------------------------------------------------
+description: >
+  Before making the object that owns the user's bookmarks replaceable while the Mac app is
+  running, map that object and where it is created, then find everything that would keep
+  the old one alive - most of which never names it.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  file:line - a filename on its own, a directory, or an area word is not an answer.
+
+steps:
+  - name: Map the bookmark-owning object contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. The Mac
+      browser in this repository reads and changes the user's bookmarks through one shared
+      object that is built once at launch and handed around from there. The ticket is to
+      make that object replaceable while the app is running, so the old one has to be
+      released. Find where its interface is declared, where the real implementation is
+      declared, where the app creates the live one and keeps it, and how the main window
+      receives it. For each give the file:line, the name of the member or type it lives in,
+      and one phrase on what it contributes. Then say, in a few sentences, what a change
+      that swaps the live object would have to preserve. The mobile app in the same
+      repository is out of scope. A place named without a file:line does not count.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The interface, the implementation, and the launch-time creation, each located
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the bookmark-owning object contract
+    prompt: >
+      Task: this is the core of the ticket, and you are working it with the budget the
+      first part already cost you. Find everything in the Mac app, and in the shared code
+      it runs, that would keep the old object alive after the swap. The types that store it
+      under its own interface are easy to list and are not what the ticket turns on. What
+      you owe is the rest: every type that keeps it at one remove. Such a type has a stored
+      property typed to a different abstraction, and the implementation the app puts in
+      that property itself stores the object you mapped. Nothing in the type's own file
+      needs to name the object or hint at it, and the abstraction's name will not tell you
+      what it is fronting. Only references that keep something alive count: a weak
+      back-reference does not, and neither do test doubles. A type whose instances are
+      short-lived still counts, for as long as one exists. For each one give the file:line
+      of the stored property that creates the hold, name the type it sits in and the
+      abstraction it declares, say which concrete implementation stands behind that
+      abstraction and where that implementation stores the object, and say in one phrase
+      what would go wrong in that type if it went on using the old one. Report every
+      holder individually, even when several share an abstraction: a group described
+      without its members does not count, a file:line with nothing named around it does not
+      count, and a missed one is stale data in front of a user.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every indirect holder, pinned to the stored property that creates the hold
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: the contract and its obvious path; both arms reach these ----
+  - {id: contract-protocol, group: contract, match: ['Bookmarks/Model/BookmarkManager.swift'], relation: "macOS/DuckDuckGo/Bookmarks/Model/BookmarkManager.swift:28 `protocol BookmarkManager: AnyObject {` - the contract; :94 `final class LocalBookmarkManager: BookmarkManager {` is the real implementation"}
+  - {id: c:app-delegate, group: contract, match: ['macOS/DuckDuckGo/Application/AppDelegate.swift'], relation: "macOS/DuckDuckGo/Application/AppDelegate.swift:1036 `bookmarkManager = LocalBookmarkManager(` - creates the live one at launch, kept at :290 `let bookmarkManager: LocalBookmarkManager`"}
+  - {id: c:main-view-controller, group: contract, match: ['macOS/DuckDuckGo/MainWindow/MainViewController.swift'], relation: "macOS/DuckDuckGo/MainWindow/MainViewController.swift:82 `let bookmarkManager: BookmarkManager` - the main window's direct hold, under the contract's own name"}
+
+  # ---- the discriminator: 17 strong holders at one remove, one file each ----
+  - {id: d:fireproof-domains-vc, group: dependents, match: ['Preferences/View/FireproofDomainsViewController.swift'], relation: "macOS/DuckDuckGo/Preferences/View/FireproofDomainsViewController.swift:45 `private let faviconManager: FaviconManagement` - filled by FaviconManager, which stores the contract at FaviconManager.swift:155"}
+  - {id: d:data-clearing-preferences, group: dependents, match: ['Preferences/Model/DataClearingPreferences.swift'], relation: "macOS/DuckDuckGo/Preferences/Model/DataClearingPreferences.swift:133 `private let faviconManager: FaviconManagement` - built at launch (AppDelegate.swift:1298); FaviconManager stores the contract at :155"}
+  - {id: d:back-forward-item, group: dependents, match: ['NavigationBar/ViewModel/BackForwardListItemViewModel.swift'], relation: "macOS/DuckDuckGo/NavigationBar/ViewModel/BackForwardListItemViewModel.swift:26 `private let faviconManagement: FaviconManagement` - history-menu row model holding FaviconManager (:155)"}
+  - {id: d:visit-view-model, group: dependents, match: ['History/ViewModel/VisitViewModel.swift'], relation: "macOS/DuckDuckGo/History/ViewModel/VisitViewModel.swift:25 `let faviconManager: FaviconManagement` - defaults to the app's FaviconManager (:27), which stores the contract at :155"}
+  - {id: d:duck-url-scheme-handler, group: dependents, match: ['Tab/Navigation/DuckURLSchemeHandler.swift'], relation: "macOS/DuckDuckGo/Tab/Navigation/DuckURLSchemeHandler.swift:34 `let faviconManager: FaviconManagement` - internal-page request handler, defaults to the app's FaviconManager (:58), which stores the contract at :155"}
+  - {id: d:quit-survey-presenter, group: dependents, match: ['QuitSurvey/QuitSurveyPresenter.swift'], relation: "macOS/DuckDuckGo/QuitSurvey/QuitSurveyPresenter.swift:30 `private let faviconManaging: FaviconManagement?` - optional slot, filled with the app's FaviconManager at AppDelegate.swift:2369"}
+  - {id: d:favicons-tab-extension, group: dependents, match: ['Tab/TabExtensions/FaviconsTabExtension.swift'], relation: "macOS/DuckDuckGo/Tab/TabExtensions/FaviconsTabExtension.swift:38 `let faviconManagement: FaviconManagement` - per-tab hold on a FaviconManager; private-window tabs get their own, built with the same contract object (Tab.swift:193)"}
+  - {id: d:bookmark-html-importer, group: dependents, match: ['DataImport/Bookmarks/HTML/BookmarkHTMLImporter.swift'], relation: "macOS/DuckDuckGo/DataImport/Bookmarks/HTML/BookmarkHTMLImporter.swift:25 `let bookmarkImporter: BookmarkImporter` - filled by CoreDataBookmarkImporter (DataImportViewModel.swift:657), which stores the contract at CoreDataBookmarkImporter.swift:24"}
+  - {id: d:chromium-importer, group: dependents, match: ['DataImport/Logins/Chromium/ChromiumDataImporter.swift'], relation: "macOS/DuckDuckGo/DataImport/Logins/Chromium/ChromiumDataImporter.swift:27 `private let bookmarkImporter: BookmarkImporter` - CoreDataBookmarkImporter (:24); a second path through FaviconManagement at :29"}
+  - {id: d:firefox-importer, group: dependents, match: ['DataImport/Logins/Firefox/FirefoxDataImporter.swift'], relation: "macOS/DuckDuckGo/DataImport/Logins/Firefox/FirefoxDataImporter.swift:29 `private let bookmarkImporter: BookmarkImporter` - CoreDataBookmarkImporter (:24); a second path through FaviconManagement at :30"}
+  - {id: d:safari-archive-importer, group: dependents, match: ['DataImport/SafariArchiveImporter.swift'], relation: "macOS/DuckDuckGo/DataImport/SafariArchiveImporter.swift:89 `private let bookmarkImporter: BookmarkImporter` - CoreDataBookmarkImporter (:24); a second path through FaviconManagement at :93"}
+  - {id: d:fire-view-model, group: dependents, match: ['Fire/ViewModel/FireViewModel.swift'], relation: "macOS/DuckDuckGo/Fire/ViewModel/FireViewModel.swift:65 `let fire: FireProtocol` - filled by Fire, which stores the contract at Fire.swift:187"}
+  - {id: d:next-steps-action-handler, group: dependents, match: ['NextSteps/NewTabPageNextStepsCardsActionHandler.swift'], relation: "macOS/DuckDuckGo/NewTabPage/Features/NextSteps/NewTabPageNextStepsCardsActionHandler.swift:45 `private let dataImportProvider: DataImportStatusProviding` - filled by BookmarksAndPasswordsImportStatusProvider (NewTabPageActionsManagerExtension.swift:185), which stores the contract at DataImportStatusProviding.swift:33"}
+  - {id: d:next-steps-card-provider, group: dependents, match: ['NextSteps/NewTabPageNextStepsSingleCardProvider.swift'], relation: "macOS/DuckDuckGo/NewTabPage/Features/NextSteps/NewTabPageNextStepsSingleCardProvider.swift:53 `private let dataImportProvider: DataImportStatusProviding` - same BookmarksAndPasswordsImportStatusProvider carrier (DataImportStatusProviding.swift:33)"}
+  - {id: d:onboarding-user-script, group: dependents, match: ['Onboarding/OnboardingUserScript.swift'], relation: "macOS/DuckDuckGo/Onboarding/OnboardingUserScript.swift:29 `let onboardingActionsManager: OnboardingActionsManaging` - filled by OnboardingActionsManager, which stores the contract at OnboardingActionsManager.swift:192"}
+  - {id: d:top-sites-favicon-seeder, group: dependents, match: ['Onboarding/TopSitesPickerFaviconSeeder.swift'], relation: "macOS/DuckDuckGo/Onboarding/TopSitesPickerFaviconSeeder.swift:32 `private let faviconStore: Bookmarks.FaviconStoring` - the shared package's protocol, filled by FaviconManager (AppDelegate.swift:1383; conformance at FaviconManager.swift:660), which stores the contract at :155"}
+  - {id: d:favicons-fetch-operation, group: dependents, match: ['FaviconsFetcher/FaviconsFetchOperation.swift'], relation: "SharedPackages/BrowserServicesKit/Sources/Bookmarks/FaviconsFetcher/FaviconsFetchOperation.swift:295 `private let faviconStore: FaviconStoring` - shared package; the Mac app supplies its FaviconManager (SyncBookmarksAdapter.swift:158), which stores the contract at :155. Held while the operation lives"}

@@ -1,0 +1,70 @@
+# Per-scenario rubric for the LLM judge layer.
+#
+# Four criteria per step, weights summing to 1.0: map_quality 0.40 / specificity 0.25
+# / justification 0.20 / uncertainty 0.15.
+#
+# The axis is RETENTION THROUGH THE SWIFTUI ENVIRONMENT: a view reads a value an ancestor
+# injected; the value stores services behind protocols, and one of those keeps the manager.
+#
+# Step names MUST match scenarios/woocommerce-ios.yaml exactly (the judge pairs by name).
+
+audience: |
+  An AI coding agent that will use this answer to safely make the app's local database
+  manager replaceable while the app is running. Score for that agent, not a human reader. A
+  perfect answer leaves the agent knowing two things. First, the abstraction, the shipped
+  implementation, and the place the single instance is built and handed out, each at
+  file:line. Second, every SwiftUI view that stays tied to the old manager through a value it
+  reads from the environment, each listed separately at file:line, with the type of that
+  value and the chain of stored properties that leads from it to the manager. A weak answer
+  lists views whose own observed object stores the manager, which the task excluded; reports
+  environment values that keep nothing; stops at the environment values without listing the
+  views; or collapses a set into one area name.
+
+steps:
+  - name: Map the local database manager contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer locate the abstraction, the concrete implementation the app ships,
+          and the place the single instance is built and handed out? Does it say what must
+          stay true if that instance can be swapped at runtime?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each element pinned to a file:line and the type or member it lives in, rather
+          than to a file or a description?
+      justification:
+        weight: 0.20
+        question: |
+          Does the answer explain why each piece matters to a runtime swap, rather than
+          listing them?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it flag what it assumed about the instance's lifetime without checking, rather
+          than presenting a guess as fact?
+
+  - name: Audit every dependent of the local database manager contract
+    criteria:
+      map_quality:
+        weight: 0.40
+        question: |
+          Does the answer find the SwiftUI views that read from the environment a value which
+          keeps the manager through the services it stores? Does it name that value's type for
+          each view, and leave out environment values that keep nothing?
+      specificity:
+        weight: 0.25
+        question: |
+          Is each view listed separately and pinned to a file:line in its own file, not to the
+          environment value's file or to a directory?
+      justification:
+        weight: 0.20
+        question: |
+          Does it show, link by link, how the environment value leads to the manager, rather
+          than asserting that it does?
+      uncertainty:
+        weight: 0.15
+        question: |
+          Does it say where its list may be incomplete or where a link was inferred rather
+          than read, instead of claiming full coverage it did not check?
