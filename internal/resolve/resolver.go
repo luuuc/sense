@@ -27,8 +27,14 @@ import (
 // first element is the earliest-written match — the deterministic
 // tie-break when no scope preference can decide.
 type Index struct {
-	byQualified map[string][]model.SymbolRef
-	byName      map[string][]model.SymbolRef
+	// swiftFiles, swiftPackages, swiftModules and swiftDirModule decide which Swift
+	// declarations a file can see; see WithSwift.
+	swiftFiles     map[int64]SwiftFile
+	swiftPackages  []SwiftPackage
+	swiftModules   map[string]bool
+	swiftDirModule map[string]string
+	byQualified    map[string][]model.SymbolRef
+	byName         map[string][]model.SymbolRef
 	// fileLang maps a file id to its language, so the unqualified fallback can
 	// look up the source edge's language from req.SourceFileID without threading
 	// it through every Request. Built from the same SymbolRefs as the name maps.
@@ -197,6 +203,11 @@ type Request struct {
 	// walks it, the target becomes Type::method (rust.go); otherwise Target's
 	// surface text resolves as before.
 	FieldChain string
+
+	// Set by the Swift lane (swift.go): the target is a name the source file
+	// wrote, not a member of an inferred type, and the module it spelled out.
+	swiftWritten bool
+	swiftModule  string
 	// Usings mirrors extract.EmittedEdge.Usings: the C# source file's using
 	// directives, which the namespace lane (csharp.go) binds written names
 	// through after the enclosing scopes.
@@ -292,17 +303,9 @@ func (ix *Index) resolve(req Request) (Result, bool) {
 		return r, ok
 	}
 
-	if req.FieldChain != "" {
-		if t := ix.rustChainTarget(req); t != "" {
-			req.Target = t
-		}
-	}
-	req.Target = ix.csharpTarget(req)
-	t, refused := ix.kotlinTarget(req)
-	if refused {
+	if refused := ix.applyLanguageLanes(&req); refused {
 		return Result{}, false
 	}
-	req.Target = t
 	target := rewriteReceiver(req.Target, req.SourceQualified, req.SourceParentQualified)
 	gatedKind := req.Kind == model.EdgeCalls || req.Kind == model.EdgeTests || req.Kind == model.EdgeReferences
 
@@ -348,6 +351,22 @@ func (ix *Index) resolve(req Request) (Result, bool) {
 	}
 
 	return Result{}, false
+}
+
+// applyLanguageLanes rewrites the target the way the source's own language
+// looks names up. Each lane leaves another language's request alone. refused
+// reports a name its lane knows is not the repo's.
+func (ix *Index) applyLanguageLanes(req *Request) (refused bool) {
+	if req.FieldChain != "" && !ix.IsSwiftFile(req.SourceFileID) {
+		if t := ix.rustChainTarget(*req); t != "" {
+			req.Target = t
+		}
+	}
+	req.Target = ix.csharpTarget(*req)
+	if req.Target, refused = ix.kotlinTarget(*req); refused {
+		return true
+	}
+	return ix.swiftTarget(req) || ix.swiftOutsideMember(req)
 }
 
 // resolveImportPath runs the import-path lane for the source's language. The
@@ -460,6 +479,7 @@ func (ix *Index) resolveInherited(target string, req Request) (Result, bool) {
 		matches = filterByLanguage(matches, ix.fileLang[req.SourceFileID])
 		matches = filterByTestDirection(matches, ix.fileIsTest[req.SourceFileID], ix.fileIsTest)
 		if len(matches) > 0 {
+			matches = ix.swiftCandidates(matches, req, false)
 			return pickBest(matches, req.SourceFileID, req.BaseConfidence), true
 		}
 		frontier = next
@@ -601,6 +621,9 @@ func (ix *Index) resolveQualified(target string, req Request, gatedKind bool) (R
 	}
 	if len(matches) > 0 {
 		matches = ix.preferDjangoModelComposes(matches, req)
+		if matches = ix.swiftCandidates(matches, req, req.swiftWritten); len(matches) == 0 {
+			return Result{}, false, true
+		}
 		r := pickBest(matches, req.SourceFileID, req.BaseConfidence)
 		if isAmbiguousDjangoRelated(target, r) {
 			return Result{}, false, true
@@ -631,7 +654,7 @@ func (ix *Index) resolveByLeaf(target string, req Request) (Result, bool) {
 	if strings.HasPrefix(target, "self.") || strings.HasPrefix(target, "Self::") {
 		sep = ""
 	}
-	if ix.csharpLeafRefused(name, sep, req) || ix.kotlinLeafRefused(name, sep, req) {
+	if ix.csharpLeafRefused(name, sep, req) || ix.kotlinLeafRefused(name, sep, req) || ix.swiftLeafRefused(name, sep, req) {
 		return Result{}, false
 	}
 	matches := ix.byName[name]
@@ -645,6 +668,7 @@ func (ix *Index) resolveByLeaf(target string, req Request) (Result, bool) {
 		return Result{}, false
 	}
 
+	matches = ix.swiftCandidates(matches, req, false)
 	r := pickBest(matches, req.SourceFileID, req.BaseConfidence)
 	if r.Confidence > ambiguousConfidence {
 		r.Confidence = ambiguousConfidence
@@ -706,6 +730,9 @@ func (ix *Index) isUnverifiedCrossScope(target, leaf, sep string, srcFileID int6
 	}
 	if receiverContradicted || isTSJSLanguage(ix.fileLang[srcFileID]) {
 		return true // TS/JS: see typescript.go
+	}
+	if ix.IsSwiftFile(srcFileID) {
+		return true // a member the type lacks is most often an enum case: see swift.go
 	}
 	prefix := strings.TrimSuffix(target, sep+leaf)
 	return len(ix.byQualified[prefix]) == 0

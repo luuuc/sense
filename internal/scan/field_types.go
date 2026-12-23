@@ -10,21 +10,24 @@ import (
 	"github.com/luuuc/sense/internal/model"
 )
 
-// rust_fields.go builds the struct-field table (struct name → field name →
-// held type) that Rust FieldChain calls walk (resolve/rust.go): the handler's
-// `app.orders.insert()` binds OrderRepo::insert because AppState's `orders`
-// field holds an OrderRepo.
+// field_types.go builds the field table (type name → field name → held type)
+// that Rust and Swift FieldChain edges walk (resolve/rust.go, resolve/swift.go):
+// a Rust handler's `app.orders.insert()` binds OrderRepo::insert because
+// AppState's `orders` field holds an OrderRepo.
 //
 // The table must be whole on every scan, or a rescan that re-extracts only the
 // handler would bind differently from a fresh scan. Fresh composes edges carry
 // their field; persisted ones do not (the schema has no column for it), so for
 // a file this scan did not re-extract the field name is read back from the
-// declaration line the edge already points at: a Rust field declaration starts
-// with its name.
+// declaration line the edge already points at.
 
-// rustFieldDecl matches the start of a field declaration line:
-// `pub(crate) orders: Arc<dyn OrderRepo>,` gives "orders".
-var rustFieldDecl = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:`)
+// fieldDecls match a field declaration line, by language:
+// `pub(crate) orders: Arc<dyn OrderRepo>,` and `@State private var orders =
+// OrderRepo()` both give "orders".
+var fieldDecls = map[string]*regexp.Regexp{
+	"rust":  regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:`),
+	"swift": regexp.MustCompile("\\b(?:var|let)\\s+`?([A-Za-z_][A-Za-z0-9_]*)"),
+}
 
 // fieldTable collects holder/field/type triples; a field two same-named
 // structs declare with different types is dropped, because the walk cannot
@@ -74,7 +77,7 @@ func (h *harness) hasFieldChains() bool {
 	return false
 }
 
-// addPersistedFields adds the Rust composes edges of files this scan did not
+// addPersistedFields adds the composes edges of files this scan did not
 // re-extract. Their fresh counterparts are in pendingEdges already.
 func (h *harness) addPersistedFields(t *fieldTable, refs []model.SymbolRef) error {
 	edges, err := h.idx.EdgesOfKind(h.ctx, model.EdgeComposes)
@@ -95,20 +98,20 @@ func (h *harness) addPersistedFields(t *fieldTable, refs []model.SymbolRef) erro
 			continue
 		}
 		holder, ok := byID[*e.SourceID]
-		if !ok || holder.Language != "rust" {
+		if !ok || fieldDecls[holder.Language] == nil {
 			continue
 		}
-		if field := h.rustFieldAt(lines, holder, *e.Line); field != "" {
+		if field := h.fieldAt(lines, holder, *e.Line); field != "" {
 			t.add(holder.Qualified, field, byID[e.TargetID].Qualified)
 		}
 	}
 	return nil
 }
 
-// rustFieldAt reads the field name on line (1-based) of the holder's file,
+// fieldAt reads the field name on line (1-based) of the holder's file,
 // caching each file's lines. An unreadable file or a line that is not a
 // field declaration gives "".
-func (h *harness) rustFieldAt(cache map[int64][]string, holder model.SymbolRef, line int) string {
+func (h *harness) fieldAt(cache map[int64][]string, holder model.SymbolRef, line int) string {
 	src, ok := cache[holder.FileID]
 	if !ok {
 		data, _ := os.ReadFile(filepath.Join(h.root, holder.Path))
@@ -118,7 +121,7 @@ func (h *harness) rustFieldAt(cache map[int64][]string, holder model.SymbolRef, 
 	if line < 1 || line > len(src) {
 		return ""
 	}
-	if m := rustFieldDecl.FindStringSubmatch(src[line-1]); m != nil {
+	if m := fieldDecls[holder.Language].FindStringSubmatch(src[line-1]); m != nil {
 		return m[1]
 	}
 	return ""

@@ -24,6 +24,8 @@ type collector struct {
 	pyDjango         []string
 	pyAllExports     []string
 	lsAnnotated      []string
+	swiftRuntime     []string
+	swiftOpenTypes   []string
 }
 
 func (c *collector) Symbol(s extract.EmittedSymbol) error {
@@ -163,6 +165,20 @@ func (c *collector) LangspecAnnotatedName(name string) error {
 	return nil
 }
 
+// SwiftRuntimeName implements extract.SwiftHarvestEmitter: a member the
+// runtime reaches without a caller naming it.
+func (c *collector) SwiftRuntimeName(name string) error {
+	c.swiftRuntime = append(c.swiftRuntime, name)
+	return nil
+}
+
+// SwiftOpenType implements extract.SwiftHarvestEmitter: a type a framework may
+// find or call into through its base.
+func (c *collector) SwiftOpenType(name string) error {
+	c.swiftOpenTypes = append(c.swiftOpenTypes, name)
+	return nil
+}
+
 // ---- harvested-name partition ----
 
 // partitionHarvestedNames folds one parsed file's harvested name sets into the
@@ -199,6 +215,8 @@ func (h *harness) partitionHarvestedNames(fr *fileResult) {
 	addFlatNames(&h.pyDjango, fr.PyDjango)
 	addFlatNames(&h.pyAllExports, fr.PyAllExports)
 	addFlatNames(&h.lsAnnotated, fr.LangspecAnnotated)
+	addFlatNames(&h.swiftRuntime, fr.SwiftRuntime)
+	addFlatNames(&h.swiftOpenTypes, fr.SwiftOpenTypes)
 }
 
 // addFlatNames merges names into a project-wide flat set, lazily allocating the

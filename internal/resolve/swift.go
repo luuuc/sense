@@ -1,0 +1,216 @@
+package resolve
+
+// swift.go binds what Swift code reaches through a property. The extractor
+// types a receiver from what its own file declares and leaves the rest as a
+// FieldChain: `model.client.fetch()` is "OrdersModel.client" when model is an
+// OrdersModel declared elsewhere, and a call in an extension names a property
+// of a type in another file. The lane walks the field table scan builds from
+// composes edges (WithFieldTypes) and binds Client.fetch.
+//
+// A typed call whose type has no such member, itself or by inheritance, is a
+// guess however certain the type: `Endpoint.translate(id: 1)` builds an enum
+// case, which is no symbol. The leaf fallback keeps it below blast's floor
+// (isUnverifiedCrossScope).
+
+import (
+	"strings"
+	"unicode"
+
+	"github.com/luuuc/sense/internal/extract"
+	"github.com/luuuc/sense/internal/extract/swift"
+	"github.com/luuuc/sense/internal/model"
+)
+
+// IsSwiftFile reports whether fileID is a Swift source.
+func (ix *Index) IsSwiftFile(fileID int64) bool { return ix.fileLang[fileID] == "swift" }
+
+// WithSwiftBases adds the bases of Swift types whose files this scan did not
+// read to the inheritance the lane walks, and returns the Index for chaining.
+func (ix *Index) WithSwiftBases(bases map[string][]string) *Index {
+	if ix.ancestry == nil {
+		ix.ancestry = map[string][]string{}
+	}
+	for typ, names := range bases {
+		ix.ancestry[typ] = append(ix.ancestry[typ], names...)
+	}
+	return ix
+}
+
+// swiftTarget rewrites a Swift request to the symbol Swift lookup reaches:
+// the member a field chain ends on, a member or nested type of an enclosing
+// type for a bare name, or the name without its module. A receiver without a
+// witness leaves the bare name at ConfidenceNameCollision, refused for a
+// common one. refused also covers an import, since a module has no symbol,
+// and a type name no scope declares, since a nested type of some other type
+// cannot be reached by its bare name.
+func (ix *Index) swiftTarget(req *Request) (refused bool) {
+	if !ix.IsSwiftFile(req.SourceFileID) {
+		return false
+	}
+	switch {
+	case req.Kind == model.EdgeImports:
+		return true
+	case req.FieldChain != "":
+		typ := ix.swiftChainType(*req)
+		switch {
+		case req.Target == "": // the type itself, `.environmentObject(app.session)`
+			req.Target = typ
+			return typ == ""
+		case typ != "":
+			req.Target = typ + "." + req.Target
+			return false
+		}
+		return swiftGuess(req)
+	case req.BaseConfidence <= extract.ConfidenceUnresolved && !strings.Contains(req.Target, "."):
+		return false // already a guess at a member of an unknown type
+	}
+	written := req.Target
+	if req.Target = ix.swiftQualified(req.SourceQualified, written); req.Target != written {
+		return false
+	}
+	req.Target, req.swiftModule = ix.swiftWithoutModule(written)
+	req.swiftWritten = true
+	if strings.Contains(req.Target, ".") || len(ix.byQualified[req.Target]) > 0 {
+		return false
+	}
+	if unicode.IsUpper([]rune(req.Target + "_")[0]) {
+		return true
+	}
+	return swiftGuess(req)
+}
+
+// swiftOutsideMember settles a call on a type the repo extends but does not
+// declare, `UIApplication.shared.open(url)`, when an extension makes it adopt
+// one of the repo's protocols. A member that protocol only asks for is the
+// outside type's own, so the call reaches nothing here: refused. One it also
+// implements runs only if the outside type has none, which cannot be read
+// here: a guess.
+func (ix *Index) swiftOutsideMember(req *Request) (refused bool) {
+	typ := trimLastSegment(req.Target, ".")
+	if typ == "" || !ix.IsSwiftFile(req.SourceFileID) || ix.swiftDeclares(typ) {
+		return false
+	}
+	asked, implemented := ix.swiftAsksFor(typ, req.Target[len(typ)+1:])
+	if asked && implemented {
+		req.BaseConfidence = extract.ConfidenceNameCollision
+	}
+	return asked && !implemented
+}
+
+// swiftAsksFor reports whether a protocol typ adopts requires name, and
+// whether anything in typ's lineage implements it.
+func (ix *Index) swiftAsksFor(typ, name string) (asked, implemented bool) {
+	if len(ix.byQualified[typ+"."+name]) > 0 {
+		return false, true // an extension of typ adds it
+	}
+	for _, t := range ix.swiftLineage(typ) {
+		for _, m := range ix.byQualified[t+"."+name] {
+			asked = asked || m.Receiver == extract.ReceiverRequirement || m.Receiver == extract.ReceiverDefault
+			implemented = implemented || m.Receiver != extract.ReceiverRequirement
+		}
+	}
+	return asked, implemented
+}
+
+// swiftGuess leaves req to the leaf fallback, below blast's floor.
+func swiftGuess(req *Request) (refused bool) {
+	req.BaseConfidence = extract.ConfidenceNameCollision
+	return swift.IsCommonName(req.Target)
+}
+
+// swiftChainType walks a chain to the type its last property holds, or "".
+// A field's type is written in the scope of the type that declares it.
+func (ix *Index) swiftChainType(req Request) string {
+	hops := strings.Split(req.FieldChain, ".")
+	typ, rest := hops[0], hops[1:]
+	// The root may itself be dotted (`Shop.Cart.items`): take every hop that
+	// still names a type.
+	typ = ix.swiftQualified(req.SourceQualified, typ)
+	for len(rest) > 1 && ix.swiftDeclares(typ+"."+rest[0]) {
+		typ, rest = typ+"."+rest[0], rest[1:]
+	}
+	for _, field := range rest {
+		held := ix.fieldTypes[typ][field]
+		if held == "" {
+			return ""
+		}
+		held, _ = ix.swiftWithoutModule(held)
+		typ = ix.swiftQualified(typ, held)
+	}
+	if !ix.swiftDeclares(typ) {
+		return ""
+	}
+	return typ
+}
+
+// swiftQualified returns the name a written one has where scope sees it:
+// `Cart` inside Shop is Shop.Cart when Shop declares one, and a bare call
+// `pay()` is the enclosing type's, its base's, or its protocol's. The
+// innermost scope wins, and a name no scope has comes back as written.
+func (ix *Index) swiftQualified(scope, written string) string {
+	head, _, _ := strings.Cut(written, ".")
+	for ; scope != ""; scope = trimLastSegment(scope, ".") {
+		if owner := ix.swiftOwner(scope, head); owner != "" {
+			return owner + "." + written
+		}
+	}
+	return written
+}
+
+// swiftOwner returns the type declaring name that typ is or inherits from,
+// or "". A type the repo only extends has its own version of what a protocol
+// asks of it, so that does not count there.
+func (ix *Index) swiftOwner(typ, name string) string {
+	if !ix.swiftDeclares(typ) {
+		if asked, _ := ix.swiftAsksFor(typ, name); asked {
+			return ""
+		}
+	}
+	for _, t := range ix.swiftLineage(typ) {
+		for _, m := range ix.byQualified[t+"."+name] {
+			if m.Language == "swift" {
+				return t
+			}
+		}
+	}
+	return ""
+}
+
+// swiftLineage lists typ and what it inherits from, nearest first.
+func (ix *Index) swiftLineage(typ string) []string {
+	var out []string
+	seen := map[string]bool{}
+	frontier := []string{typ}
+	for depth := 0; depth <= maxAncestryDepth && len(frontier) > 0; depth++ {
+		var next []string
+		for _, t := range frontier {
+			if seen[t] {
+				continue
+			}
+			seen[t] = true
+			out = append(out, t)
+			next = append(next, ix.ancestry[t]...)
+		}
+		frontier = next
+	}
+	return out
+}
+
+// swiftDeclares reports whether some Swift file declares the type qualified.
+func (ix *Index) swiftDeclares(qualified string) bool {
+	for _, m := range ix.byQualified[qualified] {
+		if m.Language == "swift" && isCSharpType(m.Kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// swiftLeafRefused keeps two kinds of Swift edge out of the leaf fallback. A
+// property read names one member of one type, and a stored property has no
+// symbol, so matching it by name alone would bind an unrelated type's. A
+// common name on a type the repo does not declare it on is decision 0003's.
+func (ix *Index) swiftLeafRefused(name, sep string, req Request) bool {
+	return ix.IsSwiftFile(req.SourceFileID) &&
+		(req.Kind == model.EdgeReferences || sep != "" && swift.IsCommonName(name))
+}

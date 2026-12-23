@@ -71,6 +71,35 @@ func (f *faultContainerStore) ContainerRefs(_ context.Context) ([]sqlite.Contain
 	return nil, errInjectedContainers
 }
 
+// A Swift extension names a type anywhere in its module: the nearest
+// directory wins, and a tie (one type per platform target) links nothing.
+func TestPickParentForASwiftExtension(t *testing.T) {
+	ref := func(id int64, path string) sqlite.ContainerRef {
+		return sqlite.ContainerRef{ID: id, FileID: id, Qualified: "Shop", Path: path}
+	}
+	p := pendingParent{ParentQualified: "Shop", FileID: 99, Dir: "ios/App/Views", AnyDir: true}
+	for _, tc := range []struct {
+		name       string
+		candidates []sqlite.ContainerRef
+		wantID     int64
+		wantOK     bool
+	}{
+		{"none", nil, 0, false},
+		{"only one, far away", []sqlite.ContainerRef{ref(1, "Shared/Shop.swift")}, 1, true},
+		{"nearest wins", []sqlite.ContainerRef{ref(1, "macos/App/Shop.swift"), ref(2, "ios/Shop.swift")}, 2, true},
+		{"nearest wins in any order", []sqlite.ContainerRef{ref(2, "ios/Shop.swift"), ref(1, "macos/App/Shop.swift")}, 2, true},
+		{"tie", []sqlite.ContainerRef{ref(1, "macos/Shop.swift"), ref(2, "tvos/Shop.swift")}, 0, false},
+		{"same directory beats nearest", []sqlite.ContainerRef{ref(1, "ios/App/Shop.swift"), ref(2, "ios/App/Views/Shop.swift")}, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, ok := pickParent(p, tc.candidates)
+			if id != tc.wantID || ok != tc.wantOK {
+				t.Errorf("pickParent = (%d, %v), want (%d, %v)", id, ok, tc.wantID, tc.wantOK)
+			}
+		})
+	}
+}
+
 // TestDeriveIncrementalParentLinkError pins the incremental pipeline's
 // error wrap: a failing container load surfaces as a resolve-parent-links
 // error instead of being swallowed.

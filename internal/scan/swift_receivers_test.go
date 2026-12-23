@@ -1,0 +1,186 @@
+package scan_test
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// One small SwiftUI module spread the way Swift code is: a model in one file,
+// its methods and conformance in an extension two folders away, a view that
+// reaches the client through it, and decoys sharing the names.
+var swiftShop = map[string]string{
+	"App/Models/OrdersModel.swift": `final class OrdersModel: ObservableObject {
+    @Published var orders: [Order] = []
+    let client: Client
+    let session: URLSession
+    var isStale: Bool { orders.isEmpty }
+}
+`,
+	"App/Services/Orders+Sync.swift": `extension OrdersModel: Syncable {
+    func sync() { client.push() }
+    func ping() { session.push() }
+}
+`,
+	"App/Services/Client.swift": `struct Client { func push() {} }
+struct Decoy { func push() {}; var isStale: Bool { true }; var orders: Int { 0 } }
+protocol Syncable { func sync() }
+`,
+	"App/Views/OrderList.swift": `struct OrderList: View {
+    @StateObject private var model = OrdersModel()
+    var body: some View {
+        header
+        Text(model.orders)
+        Button("Sync") { model.sync() }
+        Button("Push") { model.client.push() }
+    }
+    var header: some View { Badge(model.isStale) }
+}
+`,
+}
+
+func swiftEdges(t *testing.T, root string) []string {
+	t.Helper()
+	rows, err := openSnapshotDB(t, root).Query(`
+		SELECT e.kind || ' ' || s.qualified || '->' || d.qualified || '@' || round(e.confidence, 1)
+		FROM sense_edges e
+		JOIN sense_symbols s ON s.id = e.source_id
+		JOIN sense_symbols d ON d.id = e.target_id ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+var swiftShopEdges = []string{
+	"calls OrderList->OrdersModel@1.0",
+	"calls OrderList.body->Client.push@1.0",
+	"calls OrderList.body->OrdersModel.sync@1.0",
+	"calls OrdersModel.sync->Client.push@1.0",
+	"composes OrderList->OrdersModel@1.0",
+	"composes OrdersModel->Client@1.0",
+	"inherits OrdersModel->Syncable@1.0",
+	"references OrderList.body->OrderList.header@1.0",
+	"references OrderList.header->OrdersModel.isStale@1.0",
+}
+
+func TestSwiftMembersBindAcrossFiles(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, swiftShop)
+	mustScan(t, root)
+	got := swiftEdges(t, root)
+	for _, want := range swiftShopEdges {
+		if !slices.Contains(got, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, e := range got {
+		// session is a URLSession, no type of this repo: its push is a guess,
+		// kept below what blast follows.
+		guess := strings.HasPrefix(e, "calls OrdersModel.ping->") && strings.HasSuffix(e, "@0.3")
+		if !slices.Contains(swiftShopEdges, e) && !guess {
+			t.Errorf("unexpected edge %q", e)
+		}
+	}
+	if p := parentFileOf(t, root, "OrdersModel.sync"); p != filepath.FromSlash("App/Models/OrdersModel.swift") {
+		t.Errorf("extension method's parent is in %q", p)
+	}
+}
+
+// A rescan of any one file has to leave the graph a fresh scan would build,
+// though the files its chains walk through were not read again.
+func TestSwiftSingleFileRescanMatchesAFreshScan(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, swiftShop)
+	mustScan(t, root)
+	want := swiftEdges(t, root)
+	for path, src := range swiftShop {
+		writeFile(t, filepath.Join(root, path), src+"// edited\n")
+		mustScan(t, root)
+		if got := swiftEdges(t, root); !slices.Equal(got, want) {
+			t.Errorf("after editing %s:\ngot  %q\nwant %q", path, got, want)
+		}
+	}
+}
+
+// Two shapes that must not fall back to a same-named member. An enum case
+// with a payload is written like a call on its type. And a file that only
+// adds an init has no symbol of its own, yet it is Swift like any other.
+func TestSwiftMissedMemberIsNoConfidentEdge(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"Endpoint.swift":   "enum Endpoint { case translate(id: Int) }\n",
+		"Row.swift":        "struct Row { func translate() {}; var id: Int { 1 } }\n",
+		"Use.swift":        "struct Use { func run() { send(Endpoint.translate(id: 1)) } }\n",
+		"Item.swift":       "struct Item { let name: String }\n",
+		"Item+Mock.swift":  "extension Item { init(other: Remote) { self.init(name: other.id) } }\n",
+		"RemoteItem.swift": "struct Remote { let id: Int }\n",
+	})
+	mustScan(t, root)
+	for _, e := range swiftEdges(t, root) {
+		if strings.HasSuffix(e, "->Row.translate@0.3") {
+			continue
+		}
+		if strings.Contains(e, "->Row.") {
+			t.Errorf("fell back by name: %q", e)
+		}
+	}
+}
+
+// An app adds its own protocol to an Apple type to stand in for it in tests.
+// A call on the Apple type still runs Apple's method: the protocol only asks
+// for one of that shape. One the protocol implements too may be either's, so it
+// is a guess. What only the app implements is the app's, on any type, and so is
+// what it adds to the Apple type itself.
+func TestSwiftCallOnAnAppleTypeIsNotTheProtocolsItAdopts(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"Opener.swift":         "protocol Opener { func openPage(); func store(); func isPad(); func announce() }\nextension Opener { func store() {} }\n",
+		"Opener+Default.swift": "extension Opener { func announce() {}; func shine() {} }\n",
+		"Apple.swift":          "extension UIApplication: Opener { func isPad() {}; func twice() { openPage(); store() } }\n",
+		"Browser.swift":        "class Browser: Opener {}\n",
+		"Use.swift": `struct Use {
+    let browser: Browser
+    let app: UIApplication
+    func apple() { UIApplication.shared.openPage() }
+    func field() { app.openPage() }
+    func fallback() { UIApplication.shared.announce() }
+    func sameFile() { UIApplication.shared.store() }
+    func appOnly() { UIApplication.shared.shine() }
+    func added() { UIApplication.shared.isPad() }
+    func ours() { browser.openPage() }
+}
+`,
+	})
+	mustScan(t, root)
+	var got []string
+	for _, e := range swiftEdges(t, root) {
+		if strings.HasPrefix(e, "calls ") {
+			got = append(got, e)
+		}
+	}
+	want := []string{
+		"calls UIApplication.twice->Opener.openPage@0.3", // a bare name is a guess, below blast's floor
+		"calls Use.added->UIApplication.isPad@1.0",
+		"calls Use.appOnly->Opener.shine@1.0",
+		"calls Use.fallback->Opener.announce@0.3",
+		"calls Use.ours->Opener.openPage@1.0",
+		"calls Use.sameFile->Opener.store@0.3",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}

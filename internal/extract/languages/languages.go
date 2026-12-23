@@ -13,5 +13,6 @@ import (
 	_ "github.com/luuuc/sense/internal/extract/python"
 	_ "github.com/luuuc/sense/internal/extract/ruby"
 	_ "github.com/luuuc/sense/internal/extract/rust"
+	_ "github.com/luuuc/sense/internal/extract/swift"
 	_ "github.com/luuuc/sense/internal/extract/tsjs"
 )

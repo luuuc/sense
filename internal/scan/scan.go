@@ -348,6 +348,8 @@ func writeHarvestedMeta(ctx context.Context, idx *sqlite.Adapter, h *harness) {
 	warnMetaWrite(h.warn, "py-django", writePythonDjango(ctx, idx, h.pyDjango))
 	warnMetaWrite(h.warn, "py-all-exports", writePythonAllExports(ctx, idx, h.pyAllExports))
 	warnMetaWrite(h.warn, "langspec-annotated", writeLangspecAnnotated(ctx, idx, h.lsAnnotated))
+	warnMetaWrite(h.warn, "swift-runtime", writeNameSet(ctx, idx, swiftRuntimeMetaKey, h.swiftRuntime))
+	warnMetaWrite(h.warn, "swift-open-types", writeNameSet(ctx, idx, swiftOpenTypesMetaKey, h.swiftOpenTypes))
 	_ = idx.DeleteMeta(ctx, dispatchNamesMetaKey)
 	_ = idx.DeleteMeta(ctx, mentionedNamesMetaKey)
 }
@@ -694,6 +696,12 @@ type harness struct {
 	// container, test runner, or router may dispatch it with no source caller.
 	lsAnnotated map[string]struct{}
 
+	// swiftRuntime and swiftOpenTypes are the Swift names that run without being
+	// written: members the runtime reaches, and types a framework may find or
+	// call into. Flat sense_meta keys the dead-code Swift voice reads.
+	swiftRuntime   map[string]struct{}
+	swiftOpenTypes map[string]struct{}
+
 	// harvestedLangs is the set of languages whose mention harvest RAN this
 	// scan — every indexed file whose extractor is an extract.MentionHarvester
 	// marks its language here, regardless of how many names it produced. Written
@@ -938,13 +946,16 @@ func (h *harness) accountAndWrite(entries []walkEntry, results []*fileResult, ha
 		rel := entries[i].rel
 		ex := extract.ForExtension(strings.ToLower(filepath.Ext(rel)))
 
+		if fr != nil && (fr.Generated || fr.Oversize) {
+			h.partitionHarvestedNames(fr)
+		}
 		if fr != nil && fr.Generated {
 			// Not indexed, and removed from the visit set so
 			// removeStaleFiles evicts any rows a pre-hygiene scan wrote.
 			delete(h.seenPaths, rel)
 			continue
 		}
-		if fr == nil {
+		if fr == nil || fr.Oversize {
 			h.accountCachedFile(rel, ex, hashMap)
 			continue
 		}
@@ -1058,7 +1069,10 @@ type fileResult struct {
 	// Generated marks a file carrying the generated-code marker: never
 	// indexed, and evicted if a prior scan indexed it. All other fields
 	// are zero when set.
-	Generated         bool
+	Generated bool
+	// Oversize marks a file over the size limit: not indexed, its rows from a
+	// smaller version kept. Only MentionedNames is set.
+	Oversize          bool
 	Language          string
 	Source            []byte
 	Hash              string
@@ -1078,6 +1092,8 @@ type fileResult struct {
 	PyDjango          []string
 	PyAllExports      []string
 	LangspecAnnotated []string
+	SwiftRuntime      []string
+	SwiftOpenTypes    []string
 	// ParseErrors marks a best-effort extraction from a tree with syntax
 	// errors (often a half-written save). Its symbols are written but the
 	// file's missing ones are not pruned, so callers elsewhere keep their
@@ -1096,7 +1112,7 @@ const batchSize = 100
 func (h *harness) processFile(path, rel string) {
 	h.seenPaths[rel] = true
 	fr := h.parseFile(path, rel)
-	if fr == nil {
+	if fr == nil || fr.Oversize {
 		return
 	}
 	if fr.Generated {
@@ -1210,6 +1226,7 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 				ParentQualified: s.ParentQualified,
 				FileID:          fileID,
 				Dir:             filepath.Dir(fr.Rel),
+				AnyDir:          fr.Language == "swift",
 			})
 		}
 		symsWritten++
@@ -1393,6 +1410,11 @@ func (h *harness) resolveAndWriteEdges() error {
 		return fmt.Errorf("load symbols for edge resolution: %w", err)
 	}
 	resolver := h.buildResolver(refs, ts)
+	bases, err := h.persistedSwiftBases(refs)
+	if err != nil {
+		return err
+	}
+	resolver.WithSwiftBases(bases)
 	fields, err := h.buildFieldTypes(refs)
 	if err != nil {
 		return err
@@ -1420,6 +1442,7 @@ func (h *harness) resolveAndWriteEdges() error {
 		qualByID:           qualByID,
 		macroCallers:       macroCallers,
 		macroCollaborators: macroCollaborators,
+		swiftWritten:       map[edgeKey]float64{},
 	}
 	err = h.idx.InTx(h.ctx, func() error {
 		// The changed files' own edges are rewritten below from the fresh
@@ -1482,6 +1505,16 @@ type edgeResolveState struct {
 	macroCollaborators map[int64][]int64
 	written, ambiguous int
 	drops              dropCounts
+	// swiftWritten is the confidence each Swift edge was last written at; see
+	// writeResolvedEdge.
+	swiftWritten map[edgeKey]float64
+}
+
+// edgeKey is what makes a row of sense_edges unique.
+type edgeKey struct {
+	sourceID, targetID int64
+	kind               model.EdgeKind
+	fileID             int64
 }
 
 // resolveIncludesPhase resolves and writes every pending includes edge, and,
@@ -1584,7 +1617,10 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 	return r.SymbolID, h.writeResolvedEdge(st, pe, r.SymbolID, r.Confidence)
 }
 
-// writeResolvedEdge persists one resolved edge of pe.
+// writeResolvedEdge persists one resolved edge of pe. Two calls from one
+// symbol to another share a row and the last written wins, so a Swift guess
+// is skipped once a surer call has bound the same pair: in
+// `Order.fixture(items: .fixture())` only the first names its type.
 func (h *harness) writeResolvedEdge(st *edgeResolveState, pe pendingEdge, targetID int64, confidence float64) error {
 	edge := &model.Edge{
 		SourceID:   int64Ptr(pe.SourceID),
@@ -1593,6 +1629,13 @@ func (h *harness) writeResolvedEdge(st *edgeResolveState, pe pendingEdge, target
 		FileID:     pe.FileID,
 		Line:       pe.Line,
 		Confidence: confidence,
+	}
+	if st.resolver.IsSwiftFile(pe.FileID) {
+		key := edgeKey{pe.SourceID, targetID, pe.Kind, pe.FileID}
+		if confidence < st.swiftWritten[key] {
+			return nil
+		}
+		st.swiftWritten[key] = confidence
 	}
 	if edge.SourceID != nil {
 		if _, werr := sqlite.ExecEdgeStmt(h.ctx, st.edgeStmt, edge); werr != nil {
@@ -1628,6 +1671,9 @@ func (d *dropCounts) record(external bool) {
 // (each disk walk is skipped entirely when no edge of its language needs it).
 func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables) *resolve.Index {
 	resolver := resolve.NewIndex(refs)
+	if files := h.swiftFiles(); len(files) > 0 {
+		resolver.WithSwift(files, h.collectSwiftPackages())
+	}
 	resolver.WithInheritance(h.buildAncestry(resolver))
 	h.goLaneActive = false
 	tsLane, rustLane := false, false

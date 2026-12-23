@@ -261,6 +261,13 @@ func writeLangspecAnnotated(ctx context.Context, idx *sqlite.Adapter, collected 
 	return writeNameSet(ctx, idx, langspecAnnotatedMetaKey, collected)
 }
 
+// swiftRuntimeMetaKey and swiftOpenTypesMetaKey hold the Swift names that run
+// without being written (see extract.SwiftHarvestEmitter).
+const (
+	swiftRuntimeMetaKey   = "swift_runtime"
+	swiftOpenTypesMetaKey = "swift_open_types"
+)
+
 // addNamesByLang unions names into byLang[lang], creating the language's set on
 // first use. Both per-language name accumulators (dispatch, mention) share it so
 // the handler keeps each language's names apart for per-language meta writes.

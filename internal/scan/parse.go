@@ -38,7 +38,7 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 	}
 
 	if skipForSize(po, path, rel) {
-		return nil
+		return unindexed(ex, path, &fileResult{Rel: rel, Oversize: true})
 	}
 
 	if po.ctx.Err() != nil {
@@ -52,7 +52,7 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 	}
 
 	if isGeneratedSource(source) {
-		return &fileResult{Rel: rel, Generated: true}
+		return unindexed(ex, path, &fileResult{Rel: rel, Generated: true})
 	}
 
 	newHash := hashSource(source)
@@ -120,8 +120,25 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 		PyDjango:          collected.pyDjango,
 		PyAllExports:      collected.pyAllExports,
 		LangspecAnnotated: collected.lsAnnotated,
+		SwiftRuntime:      collected.swiftRuntime,
+		SwiftOpenTypes:    collected.swiftOpenTypes,
 		ParseErrors:       parseErrors,
 	}
+}
+
+// unindexed adds to the result of a file the scan leaves out the names it
+// mentions, for a language that can list them. An oversize file with none is
+// reported as no result, as a file that could not be read is.
+func unindexed(ex extract.Extractor, path string, fr *fileResult) *fileResult {
+	if tm, ok := ex.(extract.TextMentioner); ok {
+		if source, err := os.ReadFile(path); err == nil {
+			fr.Language, fr.MentionedNames = ex.Language(), tm.MentionsInText(source)
+		}
+	}
+	if fr.Oversize && len(fr.MentionedNames) == 0 {
+		return nil
+	}
+	return fr
 }
 
 // skipForSize reports whether the file must be skipped for the size cap
