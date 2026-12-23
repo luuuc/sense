@@ -32,12 +32,17 @@ func (h *harness) swiftFiles() map[int64]resolve.SwiftFile {
 	return files
 }
 
+// hasSwift reports whether this scan read any Swift file.
+func (h *harness) hasSwift() bool {
+	return slices.ContainsFunc(h.indexedFiles, func(f indexedFile) bool { return f.Language == "swift" })
+}
+
 // persistedSwiftBases maps each Swift type to its bases, from the inherits
 // edges of files this scan did not read. A bare call is looked up on the
 // types its own type inherits from, so a rescan of one file has to know the
 // whole chain a fresh scan would.
 func (h *harness) persistedSwiftBases(refs []model.SymbolRef) (map[string][]string, error) {
-	if !slices.ContainsFunc(h.indexedFiles, func(f indexedFile) bool { return f.Language == "swift" }) {
+	if !h.hasSwift() {
 		return nil, nil
 	}
 	edges, err := h.idx.EdgesOfKind(h.ctx, model.EdgeInherits)

@@ -367,7 +367,8 @@ type EmittedEdge struct {
 	// Language-neutral by contract; today only the Go extractor emits it.
 	TargetImportPath string
 	TargetInPackage  string
-	// Field names the struct field that holds the target, on a composes edge
+	// Field names the struct field that holds the target, on a composes edge,
+	// or on a references edge for a Swift weak or unowned property
 	// (`orders: Arc<dyn OrderRepo>` composes OrderRepo with Field "orders").
 	// Scan builds the struct-field table FieldChain walks from it. The Rust and
 	// Swift extractors emit it.

@@ -33,19 +33,24 @@ type swiftUIRing struct {
 	next map[int64]int64
 	// views maps each view to the model it holds.
 	views map[int64]int64
+	// links is how surely the index bound each hop between two of these types.
+	links map[holderPair]float64
 }
+
+// guessedLink is the confidence of an edge bound to the nearest of several
+// types of one name. A row with such a link, or a weaker one, is no certainty.
+const guessedLink = 0.8
 
 // loadSwiftUIRing finds the views one model away from the subject. It stops
 // at the first model: a view further out holds a coordinator that holds a
 // model, and following those lists most of an app for any service.
 func loadSwiftUIRing(ctx context.Context, db *sql.DB, subject model.Symbol, seedIDs, directComposerIDs []int64, excludeGrouped map[int64]struct{}) (swiftUIRing, error) {
 	r := swiftUIRing{next: map[int64]int64{}, views: map[int64]int64{}}
-	var language string
-	err := db.QueryRowContext(ctx, `SELECT language FROM sense_files WHERE id = ?`, subject.FileID).Scan(&language)
-	if err != nil || language != "swift" {
+	if !inSwiftFile(ctx, db, subject) {
 		return r, nil // best-effort, like the other advisory lookups
 	}
 	r.swift = true
+	var err error
 	if r.models, err = r.modelsStoring(ctx, db, seedIDs); err != nil {
 		return r, fmt.Errorf("blast: models: %w", err)
 	}
@@ -212,12 +217,15 @@ func (r *swiftUIRing) loadViews(ctx context.Context, db *sql.DB, grouped map[int
 	if err != nil {
 		return err
 	}
+	if err := r.loadLinks(ctx, db, held); err != nil {
+		return err
+	}
 	model := map[int64]int64{}
 	for _, p := range held {
 		if _, skip := grouped[p.source]; skip {
 			continue
 		}
-		if cur, ok := model[p.source]; !ok || r.nearer(p.target, cur) {
+		if cur, ok := model[p.source]; !ok || r.nearer(p.source, p.target, cur) {
 			model[p.source] = p.target
 		}
 	}
@@ -233,9 +241,74 @@ func viewsQuery(placeholders string) string {
 	          AND s.name = '` + model.SwiftUIViewBody + `' AND f.language = 'swift'`
 }
 
-// nearer reports whether model a is the better one to show than b: one that
-// stores the subject before one that stores its protocol, then the lowest ID.
-func (r *swiftUIRing) nearer(a, b int64) bool {
+// loadLinks reads the confidence of every hop from a view in held to the
+// subject. A hop onto a protocol follows its conformance backwards.
+func (r *swiftUIRing) loadLinks(ctx context.Context, db *sql.DB, held []holderPair) error {
+	sources := map[int64]struct{}{}
+	for _, p := range held {
+		sources[p.source] = struct{}{}
+	}
+	for from, to := range r.next {
+		sources[from], sources[to] = struct{}{}, struct{}{}
+	}
+	r.links = map[holderPair]float64{}
+	ids := sortedIDSet(sources)
+	const chunk = 500
+	for batch := range slices.Chunk(ids, chunk) {
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		rows, err := db.QueryContext(ctx, `SELECT source_id, target_id, MAX(confidence) FROM sense_edges
+			WHERE source_id IN (?`+strings.Repeat(",?", len(batch)-1)+`)
+			  AND kind IN ('composes', 'includes', 'inherits') GROUP BY source_id, target_id`, args...)
+		if err != nil {
+			return err
+		}
+		if err := r.scanLinks(rows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *swiftUIRing) scanLinks(rows *sql.Rows) error {
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var p holderPair
+		var confidence float64
+		if err := rows.Scan(&p.source, &p.target, &confidence); err != nil {
+			return err
+		}
+		r.links[p] = confidence
+	}
+	return rows.Err()
+}
+
+// guessed reports whether a link on the way from view through model to the
+// subject could be another type of the same name.
+func (r *swiftUIRing) guessed(view, model int64) bool {
+	from, to := view, model
+	for range retentionMaxLevels + 2 {
+		if max(r.links[holderPair{source: from, target: to}], r.links[holderPair{source: to, target: from}]) <= guessedLink {
+			return true
+		}
+		next, more := r.next[to]
+		if !more {
+			return false
+		}
+		from, to = to, next
+	}
+	return false
+}
+
+// nearer reports whether model a is the better one to show for view than b: a
+// certain one before a guess, one that stores the subject before one that
+// stores its protocol, then the lowest ID.
+func (r *swiftUIRing) nearer(view, a, b int64) bool {
+	if ga, gb := r.guessed(view, a), r.guessed(view, b); ga != gb {
+		return gb
+	}
 	_, aStores := r.models[a]
 	_, bStores := r.models[b]
 	if aStores != bStores {
@@ -280,7 +353,7 @@ func (r *swiftUIRing) addViews(kept []int64, routes map[int64]retainedRoute) ([]
 		if !slices.Contains(kept, view) {
 			kept = append(kept, view)
 		}
-		routes[view] = retainedRoute{via: r.views[view], carrier: r.views[view]}
+		routes[view] = retainedRoute{via: r.views[view], carrier: r.views[view], guess: r.guessed(view, r.views[view])}
 	}
 	return kept, routes
 }

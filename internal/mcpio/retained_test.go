@@ -765,3 +765,45 @@ func TestAnswerWithoutViewsKeepsFullRows(t *testing.T) {
 		t.Errorf("may-retain rows survived a budget of 1: %+v", resp.RetainedViaInterfaces)
 	}
 }
+
+// A view behind a model the index picked among several of one name is neither
+// certain nor doubtful the way an interface row is, so the note says which
+// doubt it carries.
+func TestRetainedNoteNamesTheDoubtOfAGuessedModel(t *testing.T) {
+	r := retainedResult(true)
+	settings := model.Symbol{ID: 9, Name: "SettingsModel", Qualified: "SettingsModel", Kind: model.KindClass, FileID: 1}
+	r.RetainedViaInterfaces[0].Via, r.RetainedViaInterfaces[0].Carrier = settings, settings
+	r.RetainedViaInterfaces[0].Guess = true
+	note := BuildBlastResponse(context.Background(), r, retainedFiles, nil).RetainedNote
+	if strings.Contains(note, "are certain") || !strings.Contains(note, "same name") {
+		t.Errorf("note = %s, want no certain row and the shared name disclosed", note)
+	}
+}
+
+// The ring counts every view, the page shows what fits: the note speaks of the
+// rows on the page.
+func TestCertainRowCountIsThePagesOwn(t *testing.T) {
+	r := retainedResult(false)
+	settings := model.Symbol{ID: 9, Name: "SettingsModel", Kind: model.KindClass, FileID: 1}
+	for i := range 400 {
+		row := model.Symbol{ID: int64(100 + i), Name: "View", Qualified: fmt.Sprintf("SettingsScreen.Section%d.View", i), FileID: 2, LineStart: 7}
+		r.RetainedViaInterfaces = append(r.RetainedViaInterfaces, blast.RetainedHolder{Symbol: row, Via: settings, Carrier: settings})
+	}
+	r.RetainedCount, r.RetainedViews = 400, 400
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	ApplyBlastBudget(&resp, 2000)
+	shown := len(resp.RetainedViaInterfaces)
+	if want := fmt.Sprintf("the first %d row(s)", shown); shown == 400 || !strings.Contains(resp.RetainedNote, want) {
+		t.Errorf("%d rows shown, note = %s", shown, resp.RetainedNote)
+	}
+}
+
+func TestReferenceIsNotReportedAsACall(t *testing.T) {
+	r := retainedResult(false)
+	for refers, want := range map[bool]string{true: "references Widget", false: "calls Widget"} {
+		r.DirectReferences = map[int64]bool{2: refers}
+		if got := BuildBlastResponse(context.Background(), r, retainedFiles, nil).DirectCallers[0].Relation; got != want {
+			t.Errorf("relation = %q, want %q", got, want)
+		}
+	}
+}

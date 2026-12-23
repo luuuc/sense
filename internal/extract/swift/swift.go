@@ -316,7 +316,11 @@ func isPositional(name string) bool {
 	return len(name) > 1 && name[0] == '$' && name[1] >= '0' && name[1] <= '9'
 }
 
+// childOfKind returns n's first child of a kind, or nil, also for a nil n.
 func childOfKind(n *sitter.Node, kind string) *sitter.Node {
+	if n == nil {
+		return nil
+	}
 	for i := uint(0); i < n.NamedChildCount(); i++ {
 		if c := n.NamedChild(i); c.Kind() == kind {
 			return c

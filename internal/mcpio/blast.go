@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -342,7 +343,7 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		entry := BlastCaller{
 			Symbol:      qualifiedOrName(c),
 			File:        file,
-			Relation:    "calls " + r.Symbol.Name,
+			Relation:    directRelation(r, c.ID),
 			LineStart:   c.LineStart,
 			LineEnd:     c.LineEnd,
 			Ref:         FormatRef(file, c.LineStart),
@@ -515,6 +516,9 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		for i := range leadingViewRows(r.RetainedViaInterfaces) {
 			resp.RetainedViaInterfaces[i].certain = true
 		}
+		for i, h := range r.RetainedViaInterfaces {
+			resp.RetainedViaInterfaces[i].guess = h.Guess
+		}
 		resp.hasViews = r.RetainedViews > 0
 		resp.retainedBaseNote = retainedNote(r)
 		resolveRetainedPage(&resp)
@@ -577,10 +581,6 @@ func retainedNote(r blast.Result) string {
 			"unverified part: which satisfier the field holds at runtime, so each row may retain " + r.Symbol.Name +
 			", one interface indirection deep. Not in total_affected; blast a listed holder to go deeper.")
 	}
-	if n := leadingViewRows(r.RetainedViaInterfaces); n > 0 {
-		fmt.Fprintf(&b, " Except the first %d row(s), which are certain: SwiftUI views whose `via` is a concrete model "+
-			"that stores %s: itself, by inheritance, in a nested type, or as a protocol only %[2]s implements.", n, r.Symbol.Name)
-	}
 	if excl := retainedExclusionClause(r.RetainedPurity); excl != "" {
 		if b.Len() > 0 {
 			b.WriteString(" ")
@@ -606,6 +606,14 @@ func shortenHolderRows(resp *BlastResponse, budget int) {
 			}
 		}
 	}
+}
+
+// directRelation says how a direct caller reaches the subject.
+func directRelation(r blast.Result, caller int64) string {
+	if r.DirectReferences[caller] {
+		return "references " + r.Symbol.Name
+	}
+	return "calls " + r.Symbol.Name
 }
 
 // certainRows counts the leading rows that are declared facts.
@@ -653,7 +661,7 @@ func resolveRetainedPage(resp *BlastResponse) {
 		resp.RetainedFingerprint = resp.retainedFingerprint
 	}
 
-	clauses := []string{resp.retainedBaseNote}
+	clauses := append([]string{resp.retainedBaseNote}, viewClauses(resp)...)
 	if anyRetainedStamped(resp.RetainedViaInterfaces) {
 		clauses = append(clauses, "`via_satisfiers` counts concretes satisfying `via` index-wide (higher = "+
 			"likelier to hold something else).")
@@ -666,6 +674,22 @@ func resolveRetainedPage(resp *BlastResponse) {
 		}
 	}
 	resp.RetainedNote = strings.Join(out, " ")
+}
+
+// viewClauses says how sure the SwiftUI views on the page are. It counts the
+// rows shown, not the ring's, so the count never points past the page.
+func viewClauses(resp *BlastResponse) []string {
+	var out []string
+	if n := certainRows(resp.RetainedViaInterfaces); n > 0 {
+		out = append(out, fmt.Sprintf("Except the first %d row(s), which are certain: SwiftUI views whose `via` is a "+
+			"concrete model that stores %s: itself, by inheritance, in a nested type, or as a protocol only %[2]s "+
+			"implements.", n, resp.Symbol))
+	}
+	if slices.ContainsFunc(resp.RetainedViaInterfaces, func(r BlastRetained) bool { return r.guess }) {
+		out = append(out, "A later row whose `via` is a class is a view behind a model, where several types have the "+
+			"same name and the index took the nearest: open it to confirm.")
+	}
+	return out
 }
 
 // anyRetainedStamped reports whether at least one shown row still carries its

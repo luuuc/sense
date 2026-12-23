@@ -507,6 +507,9 @@ type BlastRetained struct {
 	// certain marks a SwiftUI view held through a concrete model: a declared
 	// fact among may-retain rows, so the last to shed.
 	certain bool
+	// guess marks one whose path has a link to one of several types of the
+	// same name.
+	guess bool
 }
 
 // Completeness is a single, machine-branchable verdict on whether the

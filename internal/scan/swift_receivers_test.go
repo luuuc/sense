@@ -184,3 +184,32 @@ func TestSwiftCallOnAnAppleTypeIsNotTheProtocolsItAdopts(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
+
+// A weak or unowned property keeps nothing alive, so its type does not hold
+// the object, but a call through it is as typed as any other. A rescan that
+// does not re-read the property's file must type it the same.
+func TestSwiftNonOwningPropertyTypesCallsWithoutHolding(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"Store.swift": "final class Store { func push() {} }\nfinal class Other { func push() {} }\n",
+		"Model.swift": "final class Model {\n    weak var store: Store?\n    unowned let other: Other\n}\n",
+		"Sync.swift":  "extension Model {\n    func sync() { store?.push(); other.push() }\n}\n",
+	})
+	want := []string{
+		"calls Model.sync->Other.push@1.0",
+		"calls Model.sync->Store.push@1.0",
+		"references Model->Other@1.0",
+		"references Model->Store@1.0",
+	}
+	mustScan(t, root)
+	if got := swiftEdges(t, root); !slices.Equal(got, want) {
+		t.Errorf("fresh scan:\n got %v\nwant %v", got, want)
+	}
+	writeTree(t, root, map[string]string{
+		"Sync.swift": "extension Model {\n    func sync() { store?.push(); other.push() }\n}\n// touched\n",
+	})
+	mustScan(t, root)
+	if got := swiftEdges(t, root); !slices.Equal(got, want) {
+		t.Errorf("after rescanning the extension alone:\n got %v\nwant %v", got, want)
+	}
+}

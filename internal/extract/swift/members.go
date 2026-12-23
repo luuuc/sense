@@ -103,13 +103,18 @@ func annotation(n *sitter.Node) *sitter.Node {
 }
 
 // receiverType reduces a written type to the one its members belong to:
-// `Repo?`, `any Repo` and `some Repo` are Repo. A collection's members are
+// `Repo?`, `any Repo`, `(any Repo)?` and `some Repo` are Repo. A collection's members are
 // the standard library's, and a composition has several types, so both are "".
 func (w *walker) receiverType(n *sitter.Node) string {
 	switch n.Kind() {
 	case "optional_type", "existential_type", "opaque_type":
 		if inner := n.NamedChild(0); inner != nil {
 			return w.receiverType(inner)
+		}
+		return ""
+	case "tuple_type", "tuple_type_item":
+		if n.NamedChildCount() == 1 { // only parentheses, as `(any Repo)?` needs
+			return w.receiverType(n.NamedChild(0))
 		}
 		return ""
 	}
@@ -149,7 +154,8 @@ func (w *walker) heldTypes(n *sitter.Node) []string {
 	return nil
 }
 
-// walkStored emits what a stored property holds, then the calls its
+// walkStored emits what a stored property holds, or only refers to when it is
+// weak or unowned and so keeps nothing alive, then the calls its
 // initializer and observers make, which belong to the type. The edge names
 // its field only when a call through the property lands on the held type:
 // the resolver walks fields from one file into another by it.
@@ -162,6 +168,10 @@ func (w *walker) walkStored(n *sitter.Node, s scope) error {
 	if t := annotation(n); t != nil {
 		held = w.heldTypes(t)
 	}
+	kind := model.EdgeComposes
+	if childOfKind(childOfKind(n, "modifiers"), "ownership_modifier") != nil {
+		kind = model.EdgeReferences
+	}
 	at := n
 	if binding := childOfKind(n, "value_binding_pattern"); binding != nil {
 		at = binding // the line with the name, below any attributes
@@ -171,7 +181,7 @@ func (w *walker) walkStored(n *sitter.Node, s scope) error {
 		if h == typ {
 			field = name
 		}
-		if err := w.holds(at, s, h, field); err != nil {
+		if err := w.holds(at, s, h, field, kind); err != nil {
 			return err
 		}
 	}
@@ -192,7 +202,7 @@ func (w *walker) walkCases(n *sitter.Node, s scope) error {
 		}
 		for j := uint(0); j < payload.NamedChildCount(); j++ {
 			for _, h := range w.heldTypes(payload.NamedChild(j)) {
-				if err := w.holds(payload, s, h, ""); err != nil {
+				if err := w.holds(payload, s, h, "", model.EdgeComposes); err != nil {
 					return err
 				}
 			}
@@ -201,14 +211,14 @@ func (w *walker) walkCases(n *sitter.Node, s scope) error {
 	return nil
 }
 
-// holds emits that a type holds another. Its own type (a singleton's
+// holds emits that a type holds another, or refers to it. Its own type (a singleton's
 // `shared`) is no relationship.
-func (w *walker) holds(at *sitter.Node, s scope, held, field string) error {
+func (w *walker) holds(at *sitter.Node, s scope, held, field string, kind model.EdgeKind) error {
 	if held == s.typ {
 		return nil
 	}
 	return w.send(at, extract.EmittedEdge{
 		SourceQualified: s.typ, TargetQualified: held, Field: field,
-		Kind: model.EdgeComposes, Confidence: extract.ConfidenceStatic,
+		Kind: kind, Confidence: extract.ConfidenceStatic,
 	})
 }

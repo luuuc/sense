@@ -6,6 +6,7 @@ package blast_test
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -319,5 +320,40 @@ func TestViewShowsTheModelNearestTheService(t *testing.T) {
 	}
 	if got := rows(t, fix, service); !slices.Contains(got, "ListView via FirstModel") {
 		t.Errorf("got %q", got)
+	}
+}
+
+// Two types of one name leave the index to pick the nearer, at 0.8. A row
+// with such a link anywhere on its path is listed after the certain ones, and
+// a view that also holds a certain model is shown through that one.
+func TestViewBehindAGuessedLinkIsNotCertain(t *testing.T) {
+	const guessed = 0.8
+	fix := inSwift(t, newFixtureDB(t))
+	service := fix.addSymbol(t, "Storage")
+	unsure, sure := fix.addSymbol(t, "UnsureModel"), fix.addSymbol(t, "SureModel")
+	fix.addEdge(t, unsure, service, model.EdgeComposes, guessed)
+	fix.addEdge(t, sure, service, model.EdgeComposes, 1)
+	hold := func(name string, conf float64, models ...int64) {
+		view := fix.addView(t, name+".swift", name)
+		for _, m := range models {
+			fix.addEdge(t, view, m, model.EdgeComposes, conf)
+		}
+	}
+	hold("FarGuess", 1, unsure)
+	hold("NearGuess", guessed, sure)
+	hold("Both", 1, unsure, sure)
+
+	got := map[string]bool{}
+	var order []string
+	for _, h := range computeRetention(t, fix, service).RetainedViaInterfaces {
+		got[h.Symbol.Name+" via "+h.Via.Name] = h.ThroughModel()
+		order = append(order, h.Symbol.Name)
+	}
+	want := map[string]bool{"Both via SureModel": true, "FarGuess via UnsureModel": false, "NearGuess via SureModel": false}
+	if !maps.Equal(got, want) {
+		t.Errorf("certain = %v, want %v", got, want)
+	}
+	if len(order) == 0 || order[0] != "Both" {
+		t.Errorf("order = %q, want the certain row first", order)
 	}
 }

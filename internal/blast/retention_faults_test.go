@@ -215,6 +215,30 @@ func TestSwiftUIRingPropagatesFaults(t *testing.T) {
 			t.Errorf("no model, no query: %v", err)
 		}
 	})
+	t.Run("links", func(t *testing.T) {
+		db, subject, _ := swift(t)
+		held := []holderPair{{source: subject.ID, target: subject.ID}}
+		armBlastQueryFault(`MAX(confidence)`)
+		t.Cleanup(disarmBlastFaults)
+		r := swiftUIRing{}
+		if err := r.loadLinks(context.Background(), db, held); err == nil {
+			t.Error("expected the query error")
+		}
+		disarmBlastFaults()
+		armBlastRowsFault(`MAX(confidence)`, blastRowsScan)
+		if err := r.loadLinks(context.Background(), db, held); err == nil {
+			t.Error("expected the rows error")
+		}
+	})
+	t.Run("references", func(t *testing.T) {
+		db, subject, _ := swift(t)
+		armBlastQueryFault(`e.kind = 'calls'`)
+		t.Cleanup(disarmBlastFaults)
+		s := &bfsState{childSet: map[int64]struct{}{}}
+		if got := s.swiftReferences(context.Background(), db, subject, []int64{subject.ID}, nil); got != nil {
+			t.Errorf("a failed lookup marks nothing, got %v", got)
+		}
+	})
 	t.Run("views among the holders", func(t *testing.T) {
 		db, subject, _ := swift(t)
 		armBlastQueryFault(`s.name = 'body'`)

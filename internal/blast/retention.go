@@ -59,6 +59,9 @@ type RetainedHolder struct {
 	// fact. The tree records one deterministic path among possibly
 	// several. Only the runtime choice of satisfier stays a may-claim.
 	Chain []model.Symbol
+	// Guess marks a view whose path to the subject has a link the index bound
+	// to one of several types of the same name.
+	Guess bool
 	// view marks a SwiftUI view, which the ring lists before other holders.
 	view bool
 }
@@ -70,6 +73,7 @@ type retainedRoute struct {
 	via     int64
 	carrier int64
 	view    bool // the holder is a SwiftUI view
+	guess   bool // see RetainedHolder.Guess
 }
 
 // RetentionPurity records the satisfiers the ring refused to launder through:
@@ -526,7 +530,7 @@ func hydrateRetained(ctx context.Context, db *sql.DB, kept []int64, holderVia ma
 			continue
 		}
 		route := holderVia[id]
-		holders = append(holders, RetainedHolder{Symbol: sym, Via: syms[route.via], Carrier: syms[route.carrier], Chain: assembleChain(syms, chainByHolder[id]), view: route.view})
+		holders = append(holders, RetainedHolder{Symbol: sym, Via: syms[route.via], Carrier: syms[route.carrier], Chain: assembleChain(syms, chainByHolder[id]), view: route.view, Guess: route.guess})
 	}
 	fullCount := len(holders)
 	orderRetained(ctx, db, holders)
@@ -611,11 +615,12 @@ func assembleChain(syms map[int64]model.Symbol, ids []int64) []model.Symbol {
 	return chain
 }
 
-// ThroughModel reports whether the holder is a SwiftUI view holding the
-// subject through a concrete model. Every hop of such a row is declared, so
-// it carries none of the doubt an interface-typed field does.
+// ThroughModel reports whether the holder is a SwiftUI view certain to hold
+// the subject through a concrete model. Every hop of such a row is declared
+// and names one type, so it carries none of the doubt an interface-typed
+// field does.
 func (h RetainedHolder) ThroughModel() bool {
-	return h.Via.Kind == model.KindClass || h.Via.Kind == model.KindType
+	return !h.Guess && (h.Via.Kind == model.KindClass || h.Via.Kind == model.KindType)
 }
 
 // orderRetained sorts holders production-first, then views held through a
