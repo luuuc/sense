@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -221,21 +222,23 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	// The sentence is re-rendered INSIDE the loop so every estimate prices
 	// the disclosure it will actually ship with; deferring it to after the
 	// loop would grow the response past the fit the loop just found.
-	for estimateBlastWireTokens(resp) > budget && len(resp.RetainedViaInterfaces) > 0 {
-		// ONE row per pass, not the trimStep batch the other lists use: a
-		// batch overshoots by up to 10% of the ring, and on a ring that
-		// saturates the budget exactly (dolt: 53 rows) that overshoot is
-		// measured in gold holders. The extra marshals buy back real answer.
-		resp.RetainedViaInterfaces = resp.RetainedViaInterfaces[:len(resp.RetainedViaInterfaces)-1]
-		resp.Truncated = true
-		resolveRetainedPage(resp)
+	limit := budget
+	if resp.hasViews {
+		limit = fitViews(resp, budget)
+	} else {
+		shedRetainedRows(resp, budget, 0)
 	}
 	// 8. Direct callers last; keep at least one. total_affected still
 	// reports how many exist beyond what is shown.
-	for estimateBlastWireTokens(resp) > budget && len(resp.DirectCallers) > 1 {
+	for estimateBlastWireTokens(resp) > limit && len(resp.DirectCallers) > 1 {
 		n := len(resp.DirectCallers)
 		resp.DirectCallers = resp.DirectCallers[:n-trimStep(n-1)]
 		resp.Truncated = true
+	}
+	// 9. The certain views go last. One row stays, or the next page would
+	// start where this one did.
+	if resp.hasViews {
+		shedRetainedRows(resp, limit, 1)
 	}
 	// Budget trimming may have dropped callers — recompute the verdict so
 	// "complete" never survives a trim that actually shed dependents.
@@ -326,7 +329,7 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		entry := BlastCaller{
 			Symbol:      qualifiedOrName(c),
 			File:        file,
-			Relation:    "calls " + r.Symbol.Name,
+			Relation:    directRelation(r, c.ID),
 			LineStart:   c.LineStart,
 			LineEnd:     c.LineEnd,
 			Ref:         FormatRef(file, c.LineStart),
@@ -440,7 +443,7 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		if path, ok := files(s.FileID); ok {
 			file = path
 		}
-		entry := BlastCaller{Symbol: qualifiedOrName(s), File: file, Relation: "composes " + r.Symbol.Name, LineStart: s.LineStart, LineEnd: s.LineEnd, Ref: FormatRef(file, s.LineStart)}
+		entry := BlastCaller{Symbol: qualifiedOrName(s), File: file, Relation: "composes " + r.Symbol.Name, LineStart: s.LineStart, LineEnd: s.LineEnd, Ref: FormatRef(file, s.LineStart), id: s.ID}
 		resp.AffectedViaComposition = append(resp.AffectedViaComposition, entry)
 		tier2All = append(tier2All, entry)
 	}
@@ -466,29 +469,7 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 			"recorded evidence. Not counted in total_affected."
 	}
 
-	for _, rh := range r.RetainedViaInterfaces {
-		var file string
-		if path, ok := files(rh.Symbol.FileID); ok {
-			file = path
-		}
-		entry := BlastRetained{
-			Symbol:        qualifiedOrName(rh.Symbol),
-			Ref:           FormatRef(file, rh.Symbol.LineStart),
-			Via:           rh.Via.Name,
-			ViaSatisfiers: rh.ViaSatisfiers,
-		}
-		if rh.Carrier.ID != 0 {
-			entry.Carrier = qualifiedOrName(rh.Carrier)
-		}
-		if len(rh.Chain) > 0 {
-			names := make([]string, 0, len(rh.Chain))
-			for _, s := range rh.Chain {
-				names = append(names, qualifiedOrName(s))
-			}
-			entry.Chain = strings.Join(names, " > ")
-		}
-		resp.RetainedViaInterfaces = append(resp.RetainedViaInterfaces, entry)
-	}
+	resp.RetainedViaInterfaces = retainedRows(r, files)
 	// The note is emitted for an excluded-but-empty ring too: a ring emptied
 	// by the purity filter is indistinguishable from a subject nothing
 	// launders, and the difference is exactly what the consumer must see.
@@ -496,6 +477,7 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		resp.RetainedCount = r.RetainedCount
 		resp.RetainedOffset = r.RetainedOffset
 		resp.retainedFingerprint = r.RetainedFingerprint
+		resp.hasViews = r.RetainedViews > 0
 		resp.retainedBaseNote = retainedNote(r)
 		resolveRetainedPage(&resp)
 	}
@@ -566,6 +548,146 @@ func retainedNote(r blast.Result) string {
 	return b.String()
 }
 
+// shortenHolderRows drops from each holder row what the answer says elsewhere:
+// ref carries the file and line, and the group's name the relation. A SwiftUI
+// app's hub service has over a hundred holders and as many views behind them;
+// at full length the two together outgrow what a client shows inline. It runs
+// after every count that reads a row's file.
+func shortenHolderRows(resp *BlastResponse, budget int) {
+	if estimateBlastWireTokens(resp) <= budget {
+		return
+	}
+	for _, group := range [][]BlastCaller{resp.AffectedSubclasses, resp.AffectedViaComposition, resp.AffectedViaIncludes} {
+		for i, row := range group {
+			if row.Ref != "" {
+				group[i] = BlastCaller{Symbol: row.Symbol, Ref: row.Ref, ViaTemporal: row.ViaTemporal, id: row.id}
+			}
+		}
+	}
+}
+
+// dropRepeatedHolders leaves out of the composition rows each holder that a
+// certain view row on this page names as its `via`: the view row says the same,
+// and on a hub service these repeats take the room of the next page's views. A
+// nested holder keeps its row, since `via` gives only its last name.
+func dropRepeatedHolders(resp *BlastResponse) {
+	named := map[int64]string{}
+	for _, row := range resp.RetainedViaInterfaces {
+		if row.certain {
+			named[row.viaID] = row.Via
+		}
+	}
+	kept := make([]BlastCaller, 0, len(resp.allHolders))
+	for _, h := range resp.allHolders {
+		if via, ok := named[h.id]; !ok || via != h.Symbol {
+			kept = append(kept, h)
+		}
+	}
+	resp.AffectedViaComposition = kept
+	resp.repeatedHolders = len(resp.allHolders) - len(kept)
+	resolveRetainedPage(resp)
+}
+
+// retainedRows words the holders of the retained ring.
+func retainedRows(r blast.Result, files FileLookup) []BlastRetained {
+	var rows []BlastRetained
+	certain := leadingViewRows(r.RetainedViaInterfaces)
+	for i, rh := range r.RetainedViaInterfaces {
+		file, _ := files(rh.Symbol.FileID)
+		row := BlastRetained{
+			Symbol:        qualifiedOrName(rh.Symbol),
+			Ref:           FormatRef(file, rh.Symbol.LineStart),
+			Via:           rh.Via.Name,
+			ViaSatisfiers: rh.ViaSatisfiers,
+			viaID:         rh.Via.ID,
+			view:          rh.View,
+			certain:       i < certain,
+			guess:         rh.Guess,
+		}
+		if rh.Carrier.ID != 0 {
+			row.Carrier = qualifiedOrName(rh.Carrier)
+		}
+		names := make([]string, 0, len(rh.Chain))
+		for _, s := range rh.Chain {
+			names = append(names, qualifiedOrName(s))
+		}
+		row.Chain = strings.Join(names, " > ")
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// directRelation says how a direct caller reaches the subject.
+func directRelation(r blast.Result, caller int64) string {
+	if r.DirectReferences[caller] {
+		return "references " + r.Symbol.Name
+	}
+	return "calls " + r.Symbol.Name
+}
+
+// shedRetainedRows drops rows off the end of the ring, never the first keep,
+// until the answer fits limit.
+//
+// ONE row per pass, not the trimStep batch the other lists use: a batch
+// overshoots by up to 10% of the ring, and on a ring that saturates the budget
+// exactly (dolt: 53 rows) that overshoot is measured in gold holders. The extra
+// marshals buy back real answer.
+func shedRetainedRows(resp *BlastResponse, limit, keep int) {
+	for len(resp.RetainedViaInterfaces) > keep && estimateBlastWireTokens(resp) > limit {
+		resp.RetainedViaInterfaces = resp.RetainedViaInterfaces[:len(resp.RetainedViaInterfaces)-1]
+		resp.Truncated = true
+		if resp.repeatedHolders > 0 {
+			dropRepeatedHolders(resp) // a model whose views all went is a row again
+		}
+		resolveRetainedPage(resp)
+	}
+}
+
+// fitViews makes room for SwiftUI views and returns the limit the rest of the
+// answer has to fit. Views get half as much again as the budget, which a client
+// still shows inline; every other uncertain row stays within the budget itself.
+// The uncertain views go first, the certain ones not here: they are declared
+// facts, like the composition rows, and outlive the direct callers.
+func fitViews(resp *BlastResponse, budget int) int {
+	limit := budget * 3 / 2
+	shortenHolderRows(resp, budget)
+	shedRetainedRows(resp, budget, max(1, viewRows(resp.RetainedViaInterfaces)))
+	if estimateBlastWireTokens(resp) > limit {
+		resp.allHolders = resp.AffectedViaComposition
+		dropRepeatedHolders(resp)
+	}
+	shedRetainedRows(resp, limit, max(1, certainRows(resp.RetainedViaInterfaces)))
+	return limit
+}
+
+// viewRows counts the leading rows that are SwiftUI views, certain or not.
+func viewRows(rows []BlastRetained) int {
+	n := 0
+	for n < len(rows) && (rows[n].certain || rows[n].view) {
+		n++
+	}
+	return n
+}
+
+// certainRows counts the leading rows that are declared facts.
+func certainRows(rows []BlastRetained) int {
+	n := 0
+	for n < len(rows) && rows[n].certain {
+		n++
+	}
+	return n
+}
+
+// leadingViewRows counts the SwiftUI views held through a model at the head of
+// the page, where the ring's order puts them.
+func leadingViewRows(rows []blast.RetainedHolder) int {
+	n := 0
+	for n < len(rows) && rows[n].ThroughModel() {
+		n++
+	}
+	return n
+}
+
 // resolveRetainedPage recomputes everything that depends on WHICH ring rows
 // actually survived: the resume offset, the page fingerprint, and the note.
 // Re-run after every pass that drops rows or annotations, so none of the three
@@ -592,7 +714,7 @@ func resolveRetainedPage(resp *BlastResponse) {
 		resp.RetainedFingerprint = resp.retainedFingerprint
 	}
 
-	clauses := []string{resp.retainedBaseNote}
+	clauses := append([]string{resp.retainedBaseNote}, viewClauses(resp)...)
 	if anyRetainedStamped(resp.RetainedViaInterfaces) {
 		clauses = append(clauses, "`via_satisfiers` counts concretes satisfying `via` index-wide (higher = "+
 			"likelier to hold something else).")
@@ -605,6 +727,26 @@ func resolveRetainedPage(resp *BlastResponse) {
 		}
 	}
 	resp.RetainedNote = strings.Join(out, " ")
+}
+
+// viewClauses says how sure the SwiftUI views on the page are. It counts the
+// rows shown, not the ring's, so the count never points past the page.
+func viewClauses(resp *BlastResponse) []string {
+	var out []string
+	if n := certainRows(resp.RetainedViaInterfaces); n > 0 {
+		out = append(out, fmt.Sprintf("Except the first %d row(s), which are certain: SwiftUI views whose `via` is a "+
+			"concrete model that stores %s: itself, by inheritance, in a nested type, or as a protocol only %[2]s "+
+			"implements.", n, resp.Symbol))
+	}
+	if resp.repeatedHolders > 0 {
+		out = append(out, fmt.Sprintf("%d of those models hold %s directly and are not repeated in affected_via_composition.",
+			resp.repeatedHolders, resp.Symbol))
+	}
+	if slices.ContainsFunc(resp.RetainedViaInterfaces, func(r BlastRetained) bool { return r.guess }) {
+		out = append(out, "A later row whose `via` is a class is a view behind a model, where several types have the "+
+			"same name and the index took the nearest: open it to confirm.")
+	}
+	return out
 }
 
 // anyRetainedStamped reports whether at least one shown row still carries its
@@ -663,7 +805,8 @@ func blastCompleteness(resp *BlastResponse, totalAffected int) *Completeness {
 	// dolt 162 where 113 were truly absent. Dedup by symbol name so the count
 	// stays honest if the groups ever DO overlap, which is what keeps "complete"
 	// from masking a caller the tier cap or a trim dropped.
-	enumerated := countDistinctEnumerated(resp) + seenCollapsed
+	// A holder left out because a view row names it is on the page all the same.
+	enumerated := countDistinctEnumerated(resp) + seenCollapsed + resp.repeatedHolders
 	hidden := totalAffected - enumerated
 	if hidden < 0 {
 		hidden = 0

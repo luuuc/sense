@@ -1,0 +1,220 @@
+name: Store app work session - audit which screens keep the local database manager alive through the SwiftUI environment
+repo: woocommerce-ios
+contract_symbol: StorageManagerType
+contract_file: Modules/Sources/Storage/Protocols/StorageManagerType.swift
+# ------------------------------------------------------------------------------------
+# TWO-STEP PROBE SCENARIO (plans/cycle-1-craft-the-scenario/01-author.md), SECOND DRAFT.
+# Pinned clone: 96f0d8592b8cdaceac68f15f01328398efa9fee7.
+#
+# ------------------------------------------------------------------------------------
+# TRAJECTORY
+# ------------------------------------------------------------------------------------
+#   cycle 1, 272c8a29699d3ac0, n=2 per arm: baseline 1.00 and 1.00, sense 1.00 and 1.00.
+#     OUTSIDE the window, on the "plain arm got everything" side.
+# SUPERSEDED QUESTION: "which SwiftUI views observe an object that stored the manager".
+# Killed by baseline 1.00: two links, each a type name on a property line, joined by a script
+# in about 75 seconds. Kept as woocommerce-ios.yaml.wrapper-view.bak.
+#
+# CORRECTING FROM the "plain arm got everything" side. The anchor stays. Intended move:
+# baseline from 1.00 to 0.80 or below (15 of 19 rows), by making the plain arm establish a
+# chain of several protocol-typed links before any view can be listed. HOW FAR IT REALLY
+# MOVES IS NOT KNOWN; see KNOWN RISK.
+#
+# ------------------------------------------------------------------------------------
+# AXIS
+# ------------------------------------------------------------------------------------
+# MECHANISM: the SwiftUI environment. An ancestor injects an object; a view elsewhere reads it
+# back. The object does not store the manager. It stores services behind protocols, and a
+# concrete service supplied by another module is what stores it.
+#
+# THE CHAINS, each hop opened by hand:
+#   POSPaymentModel.swift:140 `receiptSender: POSReceiptSending`
+#     -> POSReceiptSender.swift:34 `pluginsService: PluginsServiceProtocol`
+#     -> PluginsService.swift:25 `storageManager: StorageManagerType`
+#     (built with the manager at POSTabCoordinator.swift:281)
+#   PointOfSaleAggregateModel.swift:88 `settingsController: POSSettingsControllerProtocol`
+#     -> PointOfSaleSettingsController.swift:38 `storeViewModel`
+#     -> POSSettingsStoreViewModel.swift:19 `pluginsService` -> PluginsService as above.
+#     It also holds POSPaymentModel, built at :208.
+#   POSOrderListModel.swift:11 `receiptSender: POSReceiptSending` -> as above.
+#   Injected at PointOfSaleEntryPointView.swift:228, :229 and :317.
+#
+# WHAT THE ANSWER IS, THAT IS NOT A LIST OF THE PLACES A NAME APPEARS: the environment reads
+# whose value keeps the manager, separated from the environment reads whose value does not.
+# The second set is the larger: the point-of-sale key-path adaptors
+# (POSServiceLocatorAdaptor.swift) are stateless and look services up when called, so
+# analytics, currency, feature flags, connectivity and external views do NOT qualify. No gold
+# file contains storageManager, CoreDataManager or CardPresentPaymentFacade.
+#
+# ANSWER FORM: "a view reads an object from the environment, and the object keeps the service
+# several protocol-typed links down". UNMEASURED: answer-forms.md has no run for it. Two
+# neighbours there are MEASURED TO FAIL, and one stack fact argues against it:
+#   - "what holds a service behind a protocol-typed field" (baseline 0.8529). Different here:
+#     that gold was the holders of the protocol; these rows are readers of an object that
+#     holds a protocol whose implementer holds another protocol.
+#   - "views keep a service through an observed model" (baseline 1.00). Different here: the
+#     model stores no manager, so a one-pass join on StorageManagerType finds none of these.
+#   - "a set behind few abstractions is one search", and `@Environment` reads print in one
+#     grep. BOTH STILL APPLY to the last hop. See KNOWN RISK.
+#
+# KNOWN RISK, recorded and not a gate: the 19 rows sit behind TWO models. Once an arm decides
+# that those models keep the manager, one grep per model prints every row. An arm that lists
+# every by-type read without checking the chain also gets them all, and recall does not charge
+# it for being unverified. The bet is on depth, not spread: that the plain arm does not
+# establish the chain, or not in time. No run has tested that.
+#
+# WHAT THE EARLIER RUNS SAY: no run cited PointOfSaleEntryPointView, and one baseline answer
+# examined the area and set it aside. That is WEAK evidence: the old question asked only for
+# objects that store the manager themselves, so leaving these views out was correct.
+#
+# ------------------------------------------------------------------------------------
+# WHAT SENSE SHOWS, AND WHAT IT DOES NOT
+# ------------------------------------------------------------------------------------
+# NONE of the gold is in the first call. READ THIS BEFORE CREDITING A WIN OR A LOSS.
+#   call 1: sense_blast(StorageManagerType), page 1, lists the holders POSPaymentModel and
+#           PointOfSaleAggregateModel, both with via CardPresentPaymentFacade.
+#   call 2: sense_blast(CardPresentPaymentFacade) lists all 19 gold files, as
+#           SwiftUI views marked certain. (A blast on either model also lists readers.)
+# gold_confidence_check.py passes on CardPresentPaymentFacade and FAILS on the contract symbol
+# StorageManagerType. The sense arm must make the second call by itself.
+#
+# COMPLETENESS: 25 files qualify. 19 are the `dependents` gold. 6 qualify and are not in
+# call 2, so they sit in the non-scoring group `qualifying-unshown`:
+#   4 read POSOrderListModel only; 2 read \.assistantExternalNavigation, whose adaptor stores
+#   StoresManager (AIAssistantExternalNavigationAdaptor.swift:13), whose logged-in state keeps
+#   stores that hold the manager (AuthenticatedState.swift:40, Store.swift:19).
+# RULED OUT by opening it: POSPaymentContentView.swift. It reads POSPaymentModel and the blast
+#   lists it, but no code builds it, so it is not a screen in the shipped app.
+# READ THE DELTA BOTH WAYS: on `dependents` (19) and on dependents plus qualifying-unshown (25).
+# The 25 come from every by-type environment read in the source plus every custom key whose
+# injected value was opened. That no further key qualifies is an ASSUMPTION for keys that
+# carry layout values only; those were not opened one by one.
+#
+# ------------------------------------------------------------------------------------
+# SEAM PROFILE (seam_hunt.py)
+# ------------------------------------------------------------------------------------
+# StorageManagerType         185 grep files, 0 resolved callers, SCATTER 0, PRECISION=0.00.
+#                            NOT A GOOD READING: types hold the protocol, nothing calls it, so
+#                            the numerator is 0. ring_sweep: 118 rows / 114 files / 57 vias.
+# CardPresentPaymentFacade   10 grep files, 0 callers, PRECISION=0.00, same artefact.
+# PointOfSaleAggregateModel  19 grep files, 17 caller files, SCATTER 10, PRECISION=0.89: near
+#                            transcription, which is the KNOWN RISK in one number.
+# ResultsController          102 grep files, 56 caller files, SCATTER 56, PRECISION=0.55.
+# Also counted on the index and dropped: views reaching a contract by CALLING a method on a
+# wrapped model. No contract in this repo has more than 13 such view files, and those 13 go
+# through one method.
+#
+# WINDOW ARITHMETIC: 19 rows. The plain arm is in the window at 15 or fewer. Sense needs at
+# least 4 more rows than it.
+#
+# MEMORIZATION, a real caveat: memorization_probe.py, closed book, reports both types RECITED:
+#   CardPresentPaymentFacade 0.778 (7 of 9 members), PointOfSaleAggregateModel 0.375
+#   (21 of 56), against a bar of 0.3. StorageManagerType has under 5 members, so no bar.
+#   So a model may already know that these two point-of-sale types exist, which could shorten
+#   the search for BOTH arms. The probe tests member names, not gold rows. That the file:line
+#   of each environment read cannot be recited is an ASSUMPTION; no row was probed.
+# ------------------------------------------------------------------------------------
+description: >
+  Before making the app's local database manager replaceable while the app is running, map
+  the manager and how the app builds and hands it out, then find every SwiftUI view that
+  keeps the old one in use through something it reads from the environment, where the value
+  read does not store the manager itself.
+
+system_prompt: >
+  You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact
+  file:line - a filename on its own, a directory, or an area word is not an answer.
+
+steps:
+  - name: Map the local database manager contract
+    prompt: >
+      Task: orient, and be thorough - the rest of the ticket is built on this. The app keeps
+      its local copy of the store's data in an on-device database, and everything that reads
+      or writes that copy goes through one shared manager, used behind an abstraction. Find
+      where that abstraction is declared, the concrete implementation the app ships, and
+      where the running app builds its single instance and hands it out. For each of those
+      give the file:line, the name of the member or type it lives in, and one phrase on what
+      it contributes. Then say, in a few sentences, what would have to stay true if that
+      instance could be swapped for a new one while the app is running.
+    checks:
+      - type: response_richness
+        value: "3"
+        required: true
+        description: The abstraction, the shipped implementation, and the place it is built and handed out
+      - type: mcp_tool_used
+        value: sense_graph
+        required: false
+        layer: adoption
+      - type: mcp_tool_used
+        value: sense_search
+        required: false
+        layer: adoption
+
+  - name: Audit every dependent of the local database manager contract
+    prompt: >
+      Task: this is the core of the ticket, and you are working it with the budget the first
+      part already cost you. The views that watch an object storing the manager directly are
+      already on the list, so leave those out. What is missing is the quieter kind. A view
+      reads something from the SwiftUI environment that an ancestor put there. The value it
+      reads does not store the manager either: it stores services behind abstractions, and one
+      of those services, or something that service stores in turn, is what holds on to the
+      manager it was given at creation. The code around the view may never mention the manager
+      at all, and the concrete service may be supplied from a different module. Much of what
+      views read from the environment is harmless, because it keeps nothing or looks the
+      manager up afresh each time it is used; do not report those. Find every SwiftUI view in
+      the shipped app that would go on using the old manager this way; leave out tests and
+      previews. For each one give the file:line in the view's own file, the name of the view,
+      and the type of the environment value that keeps the manager. For each such type, give
+      the chain of stored properties that leads to the manager, each link at file:line. List
+      every view separately: a line that stands for a group of views does not count, a view
+      without its file:line does not count, and a missed one is a screen that goes on using
+      the old data after the swap.
+    checks:
+      - type: response_richness
+        value: "12"
+        required: true
+        description: Every exposed view, each with its own location and the environment value behind it
+      - type: mcp_tool_used
+        value: sense_blast
+        required: false
+        layer: adoption
+
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # ---- non-scoring anchors: the contract, its implementation, its hand-out ----
+  - {id: contract-protocol, group: contract, match: ['Protocols/StorageManagerType.swift'], relation: "Modules/Sources/Storage/Protocols/StorageManagerType.swift:14 `public protocol StorageManagerType: AnyObject, Sendable` - the contract itself"}
+  - {id: c:core-data-manager, group: contract, match: ['CoreData/CoreDataManager.swift'], relation: "Modules/Sources/Storage/CoreData/CoreDataManager.swift:9 `public final class CoreDataManager: StorageManagerType, @unchecked Sendable` - the implementation the app ships"}
+  - {id: c:service-locator, group: contract, match: ['ServiceLocator/ServiceLocator.swift'], relation: "WooCommerce/Classes/ServiceLocator/ServiceLocator.swift:95 `private static var _storageManager = CoreDataManager(name: WooConstants.databaseStackName, crashLogger: crashLogging)` - builds the single instance; handed out at :284"}
+
+  # ---- the discriminator: 19 view files behind 2 environment models ----
+  - {id: d:collect-cash, group: dependents, match: ['Presentation/PointOfSaleCollectCashView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/PointOfSaleCollectCashView.swift:10 `@Environment(POSPaymentModel.self) private var paymentModel` - PointOfSaleCollectCashView (:5) reads POSPaymentModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:scan-to-pay, group: dependents, match: ['Presentation/PointOfSaleScanToPayView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/PointOfSaleScanToPayView.swift:19 `@Environment(POSPaymentModel.self) private var paymentModel` - PointOfSaleScanToPayView (:16) reads POSPaymentModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:inline-message, group: dependents, match: ['UI States/PointOfSaleCardPresentPaymentInLineMessage.swift'], relation: "Modules/Sources/PointOfSale/Presentation/CardReaderConnection/UI States/PointOfSaleCardPresentPaymentInLineMessage.swift:6 `@Environment(POSPaymentModel.self) private var paymentModel` - PointOfSaleCardPresentPaymentInLineMessage (:3) reads POSPaymentModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:refund-modal, group: dependents, match: ['Refund/POSRefundModalContentView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Orders/Refund/POSRefundModalContentView.swift:78 `@Environment(POSPaymentModel.self) private var paymentModel` - POSRefundModalContentView (:73) reads POSPaymentModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:totals, group: dependents, match: ['Presentation/TotalsView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/TotalsView.swift:8 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - TotalsView (:6) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:navigation-router, group: dependents, match: ['Presentation/POSNavigationRouter.swift'], relation: "Modules/Sources/PointOfSale/Presentation/POSNavigationRouter.swift:42 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - POSNavigationDestinationCashPaymentView (:40) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:floating-control, group: dependents, match: ['Presentation/POSFloatingControlView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/POSFloatingControlView.swift:9 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - POSFloatingControlView (:4) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:item-list-view, group: dependents, match: ['Presentation/ItemListView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/ItemListView.swift:12 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - ItemListView (:6) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:pre-search, group: dependents, match: ['Item Search/POSPreSearchView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Item Search/POSPreSearchView.swift:7 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - POSPreSearchView (:5) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:reader-status, group: dependents, match: ['CardReaderConnection/CardReaderConnectionStatusView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/CardReaderConnection/CardReaderConnectionStatusView.swift:6 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - CardReaderConnectionStatusView (:3) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:item-row, group: dependents, match: ['Item Selector/ItemList.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Item Selector/ItemList.swift:116 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - ItemListRow (:110) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:coupons-error, group: dependents, match: ['Order Messages/PointOfSaleOrderSyncCouponsErrorMessageView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Order Messages/PointOfSaleOrderSyncCouponsErrorMessageView.swift:9 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - PointOfSaleOrderSyncCouponsErrorMessageView (:3) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:missing-products-error, group: dependents, match: ['Order Messages/PointOfSaleOrderSyncMissingProductsErrorMessageView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Order Messages/PointOfSaleOrderSyncMissingProductsErrorMessageView.swift:8 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - PointOfSaleOrderSyncMissingProductsErrorMessageView (:3) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:dashboard, group: dependents, match: ['Presentation/PointOfSaleDashboardView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/PointOfSaleDashboardView.swift:6 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - PointOfSaleDashboardView (:4) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:cart, group: dependents, match: ['Presentation/CartView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/CartView.swift:6 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - CartView (:4) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:hardware-settings, group: dependents, match: ['Settings/POSSettingsHardwareDetailView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Settings/POSSettingsHardwareDetailView.swift:6 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - POSSettingsHardwareDetailView (:4) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:payment-success, group: dependents, match: ['Reader Messages/PointOfSalePaymentSuccessView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/CardReaderConnection/UI States/Reader Messages/PointOfSalePaymentSuccessView.swift:19 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - PointOfSalePaymentSuccessView (:4) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:parked-carts, group: dependents, match: ['ParkedCarts/POSParkedCartsListView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/ParkedCarts/POSParkedCartsListView.swift:12 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - POSParkedCartsListView (:6) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+  - {id: d:custom-amount, group: dependents, match: ['Custom Amount/POSCustomAmountFlowView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Custom Amount/POSCustomAmountFlowView.swift:7 `@Environment(PointOfSaleAggregateModel.self) private var posModel` - POSCustomAmountFlowView (:6) reads PointOfSaleAggregateModel from the environment, and that model keeps the manager through its services"}
+
+  # ---- qualify, but not in the blast that shows the 19: NON-SCORING ----
+  - {id: u:order-details, group: qualifying-unshown, match: ['Orders/POSOrderDetailsView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Orders/POSOrderDetailsView.swift:30 `@Environment(POSOrderListModel.self) private var orderListModel` - POSOrderDetailsView (:15) reads POSOrderListModel from the environment"}
+  - {id: u:refund-items, group: qualifying-unshown, match: ['Refund/POSRefundItemsSelectionView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Orders/Refund/POSRefundItemsSelectionView.swift:10 `@Environment(POSOrderListModel.self) private var orderListModel` - POSRefundItemsSelectionView (:4) reads POSOrderListModel from the environment"}
+  - {id: u:order-list, group: qualifying-unshown, match: ['Orders/POSOrderListView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Orders/POSOrderListView.swift:14 `@Environment(POSOrderListModel.self) private var orderListModel` - POSOrderListView (:7) reads POSOrderListModel from the environment"}
+  - {id: u:orders, group: qualifying-unshown, match: ['Orders/POSOrdersView.swift'], relation: "Modules/Sources/PointOfSale/Presentation/Orders/POSOrdersView.swift:8 `@Environment(POSOrderListModel.self) private var orderListModel` - POSOrdersView (:6) reads POSOrderListModel from the environment"}
+  - {id: u:assistant-list, group: qualifying-unshown, match: ['Presentation/MessageListView.swift'], relation: "Modules/Sources/WooAIAssistant/Presentation/MessageListView.swift:13 `@Environment(\\.assistantExternalNavigation) private var externalNavigation` - MessageListView (:3) reads AIAssistantExternalNavigationAdaptor from the environment"}
+  - {id: u:assistant-cards, group: qualifying-unshown, match: ['Presentation/MessageCardHost.swift'], relation: "Modules/Sources/WooAIAssistant/Presentation/MessageCardHost.swift:43 `@Environment(\\.assistantExternalNavigation) private var externalNavigation` - OrderCardSection (:37) reads AIAssistantExternalNavigationAdaptor from the environment"}

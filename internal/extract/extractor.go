@@ -50,6 +50,7 @@ var languageTiers = map[string]Tier{
 	"kotlin":     TierFull,
 	"php":        TierFull,
 	"scala":      TierStandard,
+	"swift":      TierStandard,
 }
 
 // LanguageTier returns the support tier for a language name.
@@ -117,6 +118,12 @@ const (
 const (
 	ReceiverInstance  = "instance"
 	ReceiverSingleton = "singleton"
+	// ReceiverRequirement marks a member a Swift protocol only asks for, as
+	// opposed to one its extension implements. Only the Swift lane reads it.
+	ReceiverRequirement = "requirement"
+	// ReceiverDefault marks one it asks for and implements in the same file,
+	// where the two share a symbol.
+	ReceiverDefault = "default"
 )
 
 // Synthetic qualified-name prefixes for cross-language resolution.
@@ -360,17 +367,23 @@ type EmittedEdge struct {
 	// Language-neutral by contract; today only the Go extractor emits it.
 	TargetImportPath string
 	TargetInPackage  string
-	// Field names the struct field that holds the target, on a composes edge
+	// Field names the struct field that holds the target, on a composes edge,
+	// or on a references edge for a Swift weak or unowned property
 	// (`orders: Arc<dyn OrderRepo>` composes OrderRepo with Field "orders").
-	// Scan builds the struct-field table FieldChain walks from it. Today only
-	// the Rust extractor emits it.
+	// Scan builds the struct-field table FieldChain walks from it. The Rust and
+	// Swift extractors emit it.
 	Field string
 	// FieldChain is set on a calls edge whose receiver is a field chain off a
 	// typed root: "AppState.orders" for `app.orders.insert()` where app is an
 	// AppState. The resolver walks the field table to the last field's type
 	// and binds Type::method (method = TargetQualified's last segment); an
-	// unwalkable chain keeps TargetQualified's surface text. Today only Rust.
+	// unwalkable chain keeps TargetQualified's surface text. Swift emits it too,
+	// on calls and property reads, with the bare member name as the target: an
+	// unwalkable chain there falls to decision 0003 (resolve/swift.go).
 	FieldChain string
+	// Labels is a Swift call's argument labels, `(for:)`, or "" when unknown
+	// (see extract/swift/labels.go).
+	Labels string
 	// Usings lists the emitting file's using directives, so the resolver can
 	// bind a written name (`IOrderService`) to the namespaced symbol it means
 	// (`Shop.Orders.IOrderService`). Today only the C# extractor emits it;
@@ -543,6 +556,25 @@ type LangspecHarvestEmitter interface {
 	LangspecAnnotatedName(name string) error
 }
 
+// SwiftHarvestEmitter is an optional Emitter extension for streaming what
+// Swift code can run without writing its name, which the dead-code Swift voice
+// reads:
+//
+//   - SwiftRuntimeName: a member the runtime reaches, an override or an
+//     attributed one (`@objc`, `@IBAction`).
+//   - SwiftOpenType: a type that states a superclass, or a protocol whose reach
+//     is not known. A framework may find the type, or call its members.
+//   - SwiftSignature: a function an extension declares, with its argument
+//     labels, `Task.sleep(for:)`. The resolver reads these: a call on a type
+//     the repo only extends may be to the framework's function of that name.
+//
+// Returning an error aborts extraction.
+type SwiftHarvestEmitter interface {
+	SwiftRuntimeName(name string) error
+	SwiftOpenType(name string) error
+	SwiftSignature(signature string) error
+}
+
 // MentionHarvester marks an Extractor whose Extract streams the broad mention
 // set (via MentionEmitter) for every file it processes. The scan records such a
 // language as harvested even on a scan that yields zero mentions for it, so the
@@ -554,6 +586,14 @@ type LangspecHarvestEmitter interface {
 // given scan happens to produce, which is exactly why the two facts can differ.
 type MentionHarvester interface {
 	HarvestsMentions() bool
+}
+
+// TextMentioner is implemented by an Extractor that can list the names in a
+// file the scan will not index: one over the size limit, or generated. Such a
+// file still calls the code around it, so without its names the dead-code gate
+// would prove against part of the program.
+type TextMentioner interface {
+	MentionsInText(source []byte) []string
 }
 
 // Extractor walks a parsed tree and emits symbols + edges for one language.

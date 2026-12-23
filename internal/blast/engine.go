@@ -206,6 +206,11 @@ type Result struct {
 	// relevant callers, not an arbitrary (ID-ordered) prefix.
 	DirectConfidence map[int64]float64
 
+	// DirectReferences marks the direct callers of a Swift subject that name it
+	// without calling it: a weak property, a property read, a method passed as
+	// a value. nil for every other language.
+	DirectReferences map[int64]bool
+
 	// CallerFan records each capped caller's in-degree, keyed by symbol ID.
 	// Populated only when the result cap engaged (nil otherwise): the same
 	// tie-break capResults uses among equal-confidence callers, exported so
@@ -258,6 +263,9 @@ type Result struct {
 	// from (see indexFingerprint). Pages sharing it are unionable; a
 	// mismatch means the index moved and the pages must not be merged.
 	RetainedFingerprint string
+	// RetainedViews is how many of the ring's rows are SwiftUI views held
+	// through a concrete model, on any page.
+	RetainedViews int
 
 	// ImportersNotReached lists FILES that carry an inbound `imports` edge to the
 	// subject and appear nowhere in the caller lists. On a Laravel facade this is the
@@ -423,6 +431,7 @@ func Compute(ctx context.Context, db *sql.DB, symbolIDs []int64, opts Options) (
 		DirectTemporalIDs:        directTemporalIDs,
 		DirectEdgeSites:          directEdgeSites,
 		DirectConfidence:         directConfidence,
+		DirectReferences:         state.swiftReferences(ctx, db, subject, symbolIDs, directIDs),
 		CallerFan:                state.fanIn,
 		AffectedSubclasses:       subclasses,
 		AffectedViaComposition:   viaComposition,
@@ -432,6 +441,7 @@ func Compute(ctx context.Context, db *sql.DB, symbolIDs []int64, opts Options) (
 		RetainedPurity:           retention.purity,
 		RetainedOffset:           retention.offset,
 		RetainedFingerprint:      retention.fingerprint,
+		RetainedViews:            retention.views,
 		SymbolTiers:              symbolTiers,
 		ImportersNotReached:      importerFiles,
 		ImportersNotReachedCount: importerCount,

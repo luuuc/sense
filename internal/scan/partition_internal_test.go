@@ -45,6 +45,8 @@ func TestPartitionHarvestedNamesNoCrossLanguageLeakage(t *testing.T) {
 		TSDecorated:       []string{"ts_decorated"},
 		TSDefaultExports:  []string{"ts_default"},
 		LangspecAnnotated: []string{"ls_annotated"},
+		SwiftRuntime:      []string{"swift_runtime"},
+		SwiftOpenTypes:    []string{"swift_open"},
 	}
 
 	h := &harness{}
@@ -77,6 +79,8 @@ func TestPartitionHarvestedNamesNoCrossLanguageLeakage(t *testing.T) {
 	assertFlat(t, "pyDjango", h.pyDjango, "py_django")
 	assertFlat(t, "pyAllExports", h.pyAllExports, "py_all")
 	assertFlat(t, "lsAnnotated", h.lsAnnotated, "ls_annotated")
+	assertFlat(t, "swiftRuntime", h.swiftRuntime, "swift_runtime")
+	assertFlat(t, "swiftOpenTypes", h.swiftOpenTypes, "swift_open")
 
 	// The negative, stated globally: collect every name that landed anywhere and
 	// confirm no sentinel reached a set it was never handed to. Each sentinel is
@@ -88,6 +92,7 @@ func TestPartitionHarvestedNamesNoCrossLanguageLeakage(t *testing.T) {
 		"rust_trait": "rustTraitMethods", "rust_allow_dead": "rustAllowDead",
 		"ts_decorated": "tsDecorated", "ts_default": "tsDefaultExports",
 		"py_decorated": "pyDecorated", "py_route": "pyRoutes", "py_django": "pyDjango", "py_all": "pyAllExports",
+		"swift_runtime": "swiftRuntime", "swift_open": "swiftOpenTypes",
 	}
 	got := map[string][]string{}
 	for lang, set := range h.dispatchNames {
@@ -105,6 +110,7 @@ func TestPartitionHarvestedNamesNoCrossLanguageLeakage(t *testing.T) {
 		"rustTraitMethods": h.rustTraitMethods, "rustAllowDead": h.rustAllowDead, "tsDecorated": h.tsDecorated,
 		"tsDefaultExports": h.tsDefaultExports, "pyDecorated": h.pyDecorated, "pyRoutes": h.pyRoutes,
 		"pyDjango": h.pyDjango, "pyAllExports": h.pyAllExports, "lsAnnotated": h.lsAnnotated,
+		"swiftRuntime": h.swiftRuntime, "swiftOpenTypes": h.swiftOpenTypes,
 	} {
 		for n := range set {
 			got[n] = append(got[n], name)

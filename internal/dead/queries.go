@@ -66,7 +66,8 @@ var reachabilityKinds = []model.EdgeKind{
 func queryCandidates(ctx context.Context, db *sql.DB, opts Options) ([]Symbol, error) {
 	edgeFilter := `SELECT 1 FROM sense_edges e
 			WHERE e.target_id = s.id
-			AND e.kind IN (` + model.SQLKindList(reachabilityKinds) + `)`
+			AND e.kind IN (` + model.SQLKindList(reachabilityKinds) + `)
+			AND NOT (` + swiftUsesItself + `)`
 	if opts.ExcludeTestRefs {
 		edgeFilter += `
 			AND NOT EXISTS (

@@ -156,6 +156,7 @@ func TestIndexCaveatUnchangedForOtherLanguages(t *testing.T) {
 // a decision, because TestCaveatCoversEveryRegisteredLanguage fails otherwise.
 var languagesWithoutCaveatYet = map[string]bool{
 	"c": true, "cpp": true, "csharp": true, "erb": true, "rust": true, "scala": true,
+	"swift": true,
 }
 
 // TestCaveatCoversEveryRegisteredLanguage is the anti-drift gate. detectLanguage is a

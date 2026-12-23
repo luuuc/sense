@@ -30,6 +30,7 @@ func TestAllGrammarsParse(t *testing.T) {
 		{"php", PHP, "<?php class Foo {}\n"},
 		{"kotlin", Kotlin, "fun main() {}\n"},
 		{"scala", Scala, "object Foo {}\n"},
+		{"swift", Swift, "struct Foo { var x: Int }\n"},
 	}
 
 	for _, tc := range cases {

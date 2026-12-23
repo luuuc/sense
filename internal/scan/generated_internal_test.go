@@ -143,7 +143,9 @@ func TestProcessFileWarnsWhenEvictionDeleteFails(t *testing.T) {
 		collector: newWarningCollector(),
 		progress:  &progress{},
 	}
-	h.processFile(path, "gen.pb.go")
+	if err := h.processFiles(dir, []string{"gen.pb.go"}); err != nil {
+		t.Fatal(err)
+	}
 
 	if h.removed != 0 {
 		t.Errorf("removed = %d, want 0 (failed delete must not count)", h.removed)

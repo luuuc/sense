@@ -55,7 +55,7 @@ func isEntryPoint(s Symbol, f entryPointFilters) bool {
 	if isInTestFile(s) {
 		return true
 	}
-	if isConstructor(s) {
+	if isConstructor(s) || isSwiftEntryPoint(s) {
 		return true
 	}
 	if s.Kind != "constant" {

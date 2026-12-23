@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -313,11 +314,12 @@ func prepareIndex(ctx context.Context, opts Options, senseDir string, out io.Wri
 	return idx, nil
 }
 
-// writeHarvestedMeta persists every per-language and flat harvested-name set the
-// walk accumulated into sense_meta, plus the detected frameworks. Each key is
-// independent, so a write failure warns and the rest proceed. The legacy bare
-// union keys (no language suffix) are deleted on every full scan so an in-place
-// upgrade leaves no stale meta to mislead a human inspecting sense_meta.
+// writeHarvestedMeta persists the languages whose names the walk recorded, plus
+// the detected frameworks. The names themselves are written before the files
+// they came from (see recordNames). Each key is independent, so a write failure
+// warns and the rest proceed. The legacy bare union keys (no language suffix)
+// are deleted on every full scan so an in-place upgrade leaves no stale meta to
+// mislead a human inspecting sense_meta.
 func writeHarvestedMeta(ctx context.Context, idx *sqlite.Adapter, h *harness) {
 	if fw := detectFrameworks(h.root); len(fw) > 0 {
 		if err := idx.WriteMeta(ctx, "frameworks", frameworksJSON(fw)); err != nil {
@@ -327,27 +329,7 @@ func writeHarvestedMeta(ctx context.Context, idx *sqlite.Adapter, h *harness) {
 		_ = idx.DeleteMeta(ctx, "frameworks")
 	}
 
-	// Each language is an independent sense_meta key, so map-iteration order is
-	// irrelevant — no write depends on another.
-	for lang, set := range h.dispatchNames {
-		warnMetaWrite(h.warn, "dispatch-names:"+lang, writeDispatchNames(ctx, idx, lang, set))
-	}
-	for lang, set := range h.mentionedNames {
-		warnMetaWrite(h.warn, "mentioned-names:"+lang, writeMentionedNames(ctx, idx, lang, set))
-	}
 	warnMetaWrite(h.warn, "harvested-langs", writeHarvestedLangs(ctx, idx, h.harvestedLangs))
-	warnMetaWrite(h.warn, "cgo-exports", writeCgoExports(ctx, idx, h.cgoExports))
-	warnMetaWrite(h.warn, "rust-exports", writeRustExports(ctx, idx, h.rustExports))
-	warnMetaWrite(h.warn, "rust-test-symbols", writeRustTestSymbols(ctx, idx, h.rustTestSymbols))
-	warnMetaWrite(h.warn, "rust-trait-impl-methods", writeRustTraitImplMethods(ctx, idx, h.rustTraitMethods))
-	warnMetaWrite(h.warn, "rust-allow-dead", writeRustAllowDead(ctx, idx, h.rustAllowDead))
-	warnMetaWrite(h.warn, "ts-decorated", writeTSDecorated(ctx, idx, h.tsDecorated))
-	warnMetaWrite(h.warn, "ts-default-exports", writeTSDefaultExports(ctx, idx, h.tsDefaultExports))
-	warnMetaWrite(h.warn, "py-decorated", writePythonDecorated(ctx, idx, h.pyDecorated))
-	warnMetaWrite(h.warn, "py-routes", writePythonRoutes(ctx, idx, h.pyRoutes))
-	warnMetaWrite(h.warn, "py-django", writePythonDjango(ctx, idx, h.pyDjango))
-	warnMetaWrite(h.warn, "py-all-exports", writePythonAllExports(ctx, idx, h.pyAllExports))
-	warnMetaWrite(h.warn, "langspec-annotated", writeLangspecAnnotated(ctx, idx, h.lsAnnotated))
 	_ = idx.DeleteMeta(ctx, dispatchNamesMetaKey)
 	_ = idx.DeleteMeta(ctx, mentionedNamesMetaKey)
 }
@@ -694,6 +676,15 @@ type harness struct {
 	// container, test runner, or router may dispatch it with no source caller.
 	lsAnnotated map[string]struct{}
 
+	// swiftRuntime and swiftOpenTypes are the Swift names that run without being
+	// written: members the runtime reaches, and types a framework may find or
+	// call into. Flat sense_meta keys the dead-code Swift voice reads.
+	swiftRuntime   map[string]struct{}
+	swiftOpenTypes map[string]struct{}
+	// swiftSignatures is the functions the Swift extensions of each file read
+	// declare, with their argument labels, for the resolver.
+	swiftSignatures map[string][]string
+
 	// harvestedLangs is the set of languages whose mention harvest RAN this
 	// scan — every indexed file whose extractor is an extract.MentionHarvester
 	// marks its language here, regardless of how many names it produced. Written
@@ -758,6 +749,7 @@ type pendingEdge struct {
 	// composes edge, and a call's receiver field chain (buildFieldTypes).
 	Field      string
 	FieldChain string
+	Labels     string // extract.EmittedEdge.Labels
 	// Usings mirrors extract.EmittedEdge.Usings: the C# file's using
 	// directives, which the resolver's namespace lane binds written names through.
 	Usings []extract.Using
@@ -897,6 +889,14 @@ func (h *harness) preloadHashes() (map[string]sqlite.CachedFile, error) {
 	return hashMap, nil
 }
 
+// namesRecorded reports whether the index holds the names of every file in it
+// (see namesRecordedMetaKey). An unreadable mark reads as absent: the cost is
+// one slower scan.
+func (h *harness) namesRecorded() bool {
+	mark, err := h.idx.ReadMeta(h.ctx, namesRecordedMetaKey)
+	return err == nil && mark != ""
+}
+
 // parseAllFiles parses and extracts every entry in parallel, returning a result
 // slice positionally aligned with entries (results[i] is entries[i]'s result, or
 // nil when the file was unchanged, unknown, or failed to parse). The contract
@@ -910,13 +910,20 @@ func (h *harness) preloadHashes() (map[string]sqlite.CachedFile, error) {
 //     the scan. The goroutines therefore never return an error; the only error
 //     g.Wait can surface is context cancellation.
 func (h *harness) parseAllFiles(entries []walkEntry, hashMap map[string]sqlite.CachedFile) ([]*fileResult, error) {
+	known := hashMap
+	if !h.namesRecorded() {
+		known = nil // parse the unchanged files too, for their names alone
+	}
 	results := make([]*fileResult, len(entries))
 	g, gctx := errgroup.WithContext(h.ctx)
 	g.SetLimit(runtime.NumCPU())
 
 	for i, entry := range entries {
 		g.Go(func() error {
-			fr := parseFileStandalone(gctx, entry.path, entry.rel, hashMap, h.maxFileSizeKB, h.collector, h.progress)
+			fr := parseFileStandalone(gctx, entry.path, entry.rel, known, h.maxFileSizeKB, h.collector, h.progress)
+			if cached, ok := hashMap[entry.rel]; ok && fr != nil && fr.Hash != "" && fr.Hash == cached.Hash {
+				fr.Unchanged = true
+			}
 			results[i] = fr
 			h.progress.inc()
 			return nil
@@ -928,11 +935,23 @@ func (h *harness) parseAllFiles(entries []walkEntry, hashMap map[string]sqlite.C
 	return results, nil
 }
 
-// accountAndWrite is the serial phase: it walks the parse results in entry
-// order, accounts for files the parse phase skipped because their hash was
-// unchanged, folds each freshly-parsed file's harvested names into the
-// project-wide sets, and writes parsed files in batched transactions.
+// accountAndWrite is the serial phase: it folds every parsed file's harvested
+// names into the project-wide sets and records them, then walks the parse
+// results in entry order, accounts for files whose hash was unchanged, and
+// writes the others in batched transactions.
 func (h *harness) accountAndWrite(entries []walkEntry, results []*fileResult, hashMap map[string]sqlite.CachedFile) error {
+	for _, fr := range results {
+		if fr != nil {
+			h.partitionHarvestedNames(fr)
+		}
+	}
+	if err := h.recordNames(); err != nil {
+		return err
+	}
+	if err := h.idx.WriteMeta(h.ctx, namesRecordedMetaKey, "1"); err != nil {
+		return fmt.Errorf("mark names recorded: %w", err)
+	}
+
 	var batch []*fileResult
 	for i, fr := range results {
 		rel := entries[i].rel
@@ -944,12 +963,11 @@ func (h *harness) accountAndWrite(entries []walkEntry, results []*fileResult, ha
 			delete(h.seenPaths, rel)
 			continue
 		}
-		if fr == nil {
+		if fr == nil || fr.Oversize || fr.Unchanged {
 			h.accountCachedFile(rel, ex, hashMap)
 			continue
 		}
 		h.markHarvested(ex)
-		h.partitionHarvestedNames(fr)
 
 		batch = append(batch, fr)
 		if len(batch) >= batchSize {
@@ -1058,7 +1076,13 @@ type fileResult struct {
 	// Generated marks a file carrying the generated-code marker: never
 	// indexed, and evicted if a prior scan indexed it. All other fields
 	// are zero when set.
-	Generated         bool
+	Generated bool
+	// Oversize marks a file over the size limit: not indexed, its rows from a
+	// smaller version kept. Only MentionedNames is set.
+	Oversize bool
+	// Unchanged marks a file parsed for its names alone: the index already
+	// holds this version of it.
+	Unchanged         bool
 	Language          string
 	Source            []byte
 	Hash              string
@@ -1078,6 +1102,9 @@ type fileResult struct {
 	PyDjango          []string
 	PyAllExports      []string
 	LangspecAnnotated []string
+	SwiftRuntime      []string
+	SwiftOpenTypes    []string
+	SwiftSignatures   []string
 	// ParseErrors marks a best-effort extraction from a tree with syntax
 	// errors (often a half-written save). Its symbols are written but the
 	// file's missing ones are not pruned, so callers elsewhere keep their
@@ -1089,14 +1116,34 @@ type fileResult struct {
 // throughput gain) without risking large rollbacks on mid-batch failure.
 const batchSize = 100
 
-// processFile is the per-file pipeline: detect language, check size cap,
-// compare hash for incremental skip, parse, run the extractor, and write.
-// All per-file failures are soft — they bump h.warnings and return.
-// Used by RunIncremental for small change sets.
-func (h *harness) processFile(path, rel string) {
-	h.seenPaths[rel] = true
-	fr := h.parseFile(path, rel)
-	if fr == nil {
+// processFiles is RunIncremental's pipeline for a small change set: detect each
+// file's language, check the size cap, skip an unchanged hash, parse, record
+// the names, and only then write. A file's own failure is soft, a warning. A
+// failure to record names writes none of the files, so the next update or
+// scan still sees them as changed.
+func (h *harness) processFiles(root string, rels []string) error {
+	for batch := range slices.Chunk(rels, batchSize) {
+		results := make([]*fileResult, len(batch))
+		for i, rel := range batch {
+			h.seenPaths[rel] = true
+			if results[i] = h.parseFile(filepath.Join(root, rel), rel); results[i] != nil {
+				h.partitionHarvestedNames(results[i])
+			}
+		}
+		if err := h.recordNames(); err != nil {
+			return err
+		}
+		for i, rel := range batch {
+			h.commitFile(rel, results[i])
+		}
+	}
+	return nil
+}
+
+// commitFile writes one parsed file, or evicts it when it has become a
+// generated one.
+func (h *harness) commitFile(rel string, fr *fileResult) {
+	if fr == nil || fr.Oversize {
 		return
 	}
 	if fr.Generated {
@@ -1121,7 +1168,7 @@ func (h *harness) processFile(path, rel string) {
 }
 
 // writeFileResult wraps writeFileInner in its own transaction.
-// Used by processFile (RunIncremental) where per-file transactions
+// Used by commitFile (RunIncremental) where per-file transactions
 // are appropriate for small change sets.
 func (h *harness) writeFileResult(fr *fileResult) error {
 	// Snapshot the in-memory buffers writeFileInner appends to, mirroring
@@ -1210,6 +1257,7 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 				ParentQualified: s.ParentQualified,
 				FileID:          fileID,
 				Dir:             filepath.Dir(fr.Rel),
+				AnyDir:          fr.Language == "swift",
 			})
 		}
 		symsWritten++
@@ -1234,6 +1282,7 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 			TargetInPackage:       e.TargetInPackage,
 			Field:                 e.Field,
 			FieldChain:            e.FieldChain,
+			Labels:                e.Labels,
 			Usings:                e.Usings,
 		})
 	}
@@ -1300,14 +1349,18 @@ func (h *harness) removeStaleFiles() error {
 // superclass qualified names) from the pending `inherits` edges, so the
 // resolver can bind an inherited-method call (`Sub#m` with no own `Sub#m`) to
 // the nearest `Ancestor#m`. Built from the in-memory edge buffer — no DB round
-// trip — and keyed by the same qualified names the targets carry.
-func (h *harness) buildAncestry(ix *resolve.Index) map[string][]string {
+// trip — and keyed by the same qualified names the targets carry. unread adds
+// the bases of files this scan did not read (syncSwiftFacts).
+func (h *harness) buildAncestry(ix *resolve.Index, unread []pendingEdge) map[string][]string {
 	ancestry := make(map[string][]string)
-	for _, pe := range h.pendingEdges {
-		if pe.Kind == model.EdgeInherits && pe.SourceQualified != "" && pe.TargetName != "" {
-			// A C# or Kotlin base is written by its simple name; the walk needs it qualified.
-			base := ix.BaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
-			ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], base)
+	for _, edges := range [][]pendingEdge{h.pendingEdges, unread} {
+		for i := range edges {
+			pe := &edges[i]
+			if pe.Kind == model.EdgeInherits && pe.SourceQualified != "" && pe.TargetName != "" {
+				// A C# or Kotlin base is written by its simple name; the walk needs it qualified.
+				base := ix.BaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
+				ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], base)
+			}
 		}
 	}
 	return ancestry
@@ -1376,9 +1429,10 @@ func isCollaboratorTarget(qualified string) bool {
 }
 
 func (h *harness) resolveAndWriteEdges() error {
-	// Before the early return: a barrel edited down to no edges must still
-	// replace its stored forwards (tsbarrels.go).
+	// Before the early return: a file edited down to no edges must still
+	// replace what is stored of it (file_table.go).
 	ts := h.syncTSTables()
+	swift := h.syncSwiftFacts()
 	if len(h.pendingEdges) == 0 {
 		if len(h.changedFileIDs) == 0 {
 			return nil
@@ -1392,7 +1446,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	if err != nil {
 		return fmt.Errorf("load symbols for edge resolution: %w", err)
 	}
-	resolver := h.buildResolver(refs, ts)
+	resolver := h.buildResolver(refs, ts, swift)
 	fields, err := h.buildFieldTypes(refs)
 	if err != nil {
 		return err
@@ -1420,6 +1474,7 @@ func (h *harness) resolveAndWriteEdges() error {
 		qualByID:           qualByID,
 		macroCallers:       macroCallers,
 		macroCollaborators: macroCollaborators,
+		swiftWritten:       map[edgeKey]float64{},
 	}
 	err = h.idx.InTx(h.ctx, func() error {
 		// The changed files' own edges are rewritten below from the fresh
@@ -1482,6 +1537,16 @@ type edgeResolveState struct {
 	macroCollaborators map[int64][]int64
 	written, ambiguous int
 	drops              dropCounts
+	// swiftWritten is the confidence each Swift edge was last written at; see
+	// writeResolvedEdge.
+	swiftWritten map[edgeKey]float64
+}
+
+// edgeKey is what makes a row of sense_edges unique.
+type edgeKey struct {
+	sourceID, targetID int64
+	kind               model.EdgeKind
+	fileID             int64
 }
 
 // resolveIncludesPhase resolves and writes every pending includes edge, and,
@@ -1559,6 +1624,7 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 		TargetImportPath:      pe.TargetImportPath,
 		TargetInPackage:       pe.TargetInPackage,
 		FieldChain:            pe.FieldChain,
+		Labels:                pe.Labels,
 		Usings:                pe.Usings,
 	}
 	// A mediator send reaches every handler's copy of its message symbol.
@@ -1584,7 +1650,10 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 	return r.SymbolID, h.writeResolvedEdge(st, pe, r.SymbolID, r.Confidence)
 }
 
-// writeResolvedEdge persists one resolved edge of pe.
+// writeResolvedEdge persists one resolved edge of pe. Two calls from one
+// symbol to another share a row and the last written wins, so a Swift guess
+// is skipped once a surer call has bound the same pair: in
+// `Order.fixture(items: .fixture())` only the first names its type.
 func (h *harness) writeResolvedEdge(st *edgeResolveState, pe pendingEdge, targetID int64, confidence float64) error {
 	edge := &model.Edge{
 		SourceID:   int64Ptr(pe.SourceID),
@@ -1593,6 +1662,13 @@ func (h *harness) writeResolvedEdge(st *edgeResolveState, pe pendingEdge, target
 		FileID:     pe.FileID,
 		Line:       pe.Line,
 		Confidence: confidence,
+	}
+	if st.resolver.IsSwiftFile(pe.FileID) {
+		key := edgeKey{pe.SourceID, targetID, pe.Kind, pe.FileID}
+		if confidence < st.swiftWritten[key] {
+			return nil
+		}
+		st.swiftWritten[key] = confidence
 	}
 	if edge.SourceID != nil {
 		if _, werr := sqlite.ExecEdgeStmt(h.ctx, st.edgeStmt, edge); werr != nil {
@@ -1626,9 +1702,12 @@ func (d *dropCounts) record(external bool) {
 // the inherits ancestry, and, only when some pending edge carries an
 // import-path annotation, the go.mod module table and/or the TS/JS module table
 // (each disk walk is skipped entirely when no edge of its language needs it).
-func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables) *resolve.Index {
+func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swiftFacts) *resolve.Index {
 	resolver := resolve.NewIndex(refs)
-	resolver.WithInheritance(h.buildAncestry(resolver))
+	if files := h.swiftFiles(); len(files) > 0 {
+		resolver.WithSwift(files, h.collectSwiftPackages()).WithSwiftSignatures(swift.signatures)
+	}
+	resolver.WithInheritance(h.buildAncestry(resolver, swift.unread))
 	h.goLaneActive = false
 	tsLane, rustLane := false, false
 	for i := range h.pendingEdges {

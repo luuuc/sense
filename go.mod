@@ -3,6 +3,7 @@ module github.com/luuuc/sense
 go 1.26.0
 
 require (
+	github.com/alex-pinkus/tree-sitter-swift v0.0.0-20261004031734-82bb3a533e08
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/fwcd/tree-sitter-kotlin v0.0.0-20260411204054-55622a49bd59
 	github.com/mark3labs/mcp-go v1.7.0

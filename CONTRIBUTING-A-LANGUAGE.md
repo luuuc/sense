@@ -567,7 +567,8 @@ plus the `kotlin/` walker above), C#
 (`InheritKinds` for `base_list`, plus the `csharp/` walker above), C++ (`::`
 separator), C (functions/structs only), Scala (field-based inheritance). Read the simplest
 (`c.go`) first to learn the pattern, then `java.go` for a fuller example with
-inheritance fields.
+inheritance fields. Swift is standard tier too, with
+a dedicated extractor (`swift/`) instead of a config.
 
 ---
 

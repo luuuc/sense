@@ -111,11 +111,37 @@ LANGS = {
         or "/docs/" in f or f.startswith("examples/") or "/examples/" in f
         or os.path.basename(f) == "build.rs",
     },
+    "swift": {
+        "include": "*.swift",
+        "grep_roots": ["."],
+        "exclude_dirs": [".git", ".build", "DerivedData", "Pods", "Carthage",
+                         "node_modules"],
+        # Xcode names a test target after the app (DuckDuckGoTests/), so the
+        # directory is matched by its ending.
+        "is_test": lambda f: f.endswith(("Tests.swift", "Test.swift"))
+        or any(d.endswith(("Tests", "TestingUtils", "TestUtils", "Mocks"))
+               for d in f.split("/")[:-1]),
+        "nonapp": lambda f: f.startswith("docs/") or "/docs/" in f
+        or os.path.basename(f) == "Package.swift",
+    },
 }
 
 
 def run(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+
+
+def is_swift_app(clone):
+    """An Xcode or SwiftPM project whose main language is Swift. Kotlin and
+    TypeScript apps carry a small Xcode project too, so the marker alone is not
+    enough."""
+    files = run(["git", "ls-files"], clone).stdout.splitlines()
+    if not any(f.endswith((".xcodeproj/project.pbxproj", "Package.swift"))
+               for f in files):
+        return False
+    count = collections.Counter(os.path.splitext(f)[1] for f in files)
+    return count[".swift"] > max(count[e] for e in (
+        ".rb", ".php", ".py", ".cs", ".ts", ".tsx", ".js", ".rs", ".kt", ".java", ".go"))
 
 
 def detect_lang(clone):
@@ -129,6 +155,10 @@ def detect_lang(clone):
     rather than an error. Measured on bitwarden-server, where ICurrentContext
     sits in 256 .cs files and profiled as 0 callers / 0 hits / 0.00.
     """
+    # Before the Gemfile: an iOS app carries one for fastlane, and reading it as
+    # Ruby printed PRECISION=0.00 for a Swift repo.
+    if is_swift_app(clone):
+        return "swift"
     if os.path.exists(os.path.join(clone, "Gemfile")):
         return "ruby"
     if any(os.path.exists(os.path.join(clone, m)) for m in

@@ -348,7 +348,8 @@ type BlastResponse struct {
 	// claim than the affected_* groups — it never feeds total_affected,
 	// references.count, or the production/test segmentation, and it is
 	// omitted entirely when empty (languages without interface symbols never
-	// produce it). RetainedCount is the full computed size and is never
+	// produce it). SwiftUI views that hold the subject through a concrete
+	// model come first in it, and those rows are certain. RetainedCount is the full computed size and is never
 	// reduced by budget trimming, so a trimmed list is self-evident from
 	// retained_via_interfaces_count > len(retained_via_interfaces).
 	// RetainedNote carries the group's shared semantics once — per-entry
@@ -401,6 +402,13 @@ type BlastResponse struct {
 	// page-union metadata, and on a complete ring it would spend budget that
 	// belongs to holders.
 	retainedFingerprint string
+	// hasViews: the ring lists SwiftUI views, on this page or another.
+	hasViews bool
+	// repeatedHolders is how many composition rows were left out because a
+	// view row on this page names them already.
+	repeatedHolders int
+	// allHolders is the composition rows before any was left out.
+	allHolders []BlastCaller
 
 	// Tier 2 — references (composes/inherits/includes). Count + top examples.
 	References BlastTierSummary `json:"references"`
@@ -455,7 +463,8 @@ type BlastTierSummary struct {
 // BlastCaller is the shape of a direct_callers entry.
 type BlastCaller struct {
 	Symbol string `json:"symbol"`
-	File   string `json:"file"`
+	// File is left out of a row the budget shortened, whose ref carries it.
+	File string `json:"file,omitempty"`
 	// Relation is a one-line "how this reaches the subject" phrase
 	// (calls / inherits / includes / composes <subject>), so the agent
 	// knows the edge kind per entry without re-opening the file. The kind
@@ -467,6 +476,8 @@ type BlastCaller struct {
 	Ref         string    `json:"ref,omitempty"`
 	ViaTemporal bool      `json:"via_temporal,omitempty"`
 	CallSite    *CallSite `json:"call_site,omitempty"`
+	// id is the symbol's, set on a composition row (see dropRepeatedHolders).
+	id int64
 }
 
 // BlastRetained is the shape of a retained_via_interfaces entry: the holder,
@@ -500,6 +511,16 @@ type BlastRetained struct {
 	// re-verify each row by hand and lose the session to it (measured on
 	// the dolt hub). Sheds tail-first before Carrier does.
 	Chain string `json:"chain,omitempty"`
+	// certain marks a SwiftUI view held through a concrete model: a declared
+	// fact among may-retain rows, so the last to shed.
+	certain bool
+	// guess marks one whose path has a link to one of several types of the
+	// same name.
+	guess bool
+	// view marks any SwiftUI view, certain or not.
+	view bool
+	// viaID is the symbol Via names.
+	viaID int64
 }
 
 // Completeness is a single, machine-branchable verdict on whether the

@@ -24,14 +24,18 @@ import (
 )
 
 // BaseName qualifies the base type an `inherits` edge names as written, the
-// way the C# and Kotlin lanes qualify any written name: the inherited-method
+// way the C#, Kotlin and Swift lanes qualify any written name: the inherited-method
 // walk is keyed by qualified names, so a namespaced or packaged class must
 // reach its qualified base. Any other language's name comes back unchanged.
 func (ix *Index) BaseName(fileID int64, source, written string, usings []extract.Using) string {
-	req := Request{Target: written, Kind: model.EdgeInherits, SourceFileID: fileID, SourceQualified: source, Usings: usings}
+	req := Request{
+		Target: written, Kind: model.EdgeInherits, BaseConfidence: extract.ConfidenceStatic,
+		SourceFileID: fileID, SourceQualified: source, Usings: usings,
+	}
 	req.Target = ix.csharpTarget(req)
-	base, _ := ix.kotlinTarget(req)
-	return base
+	req.Target, _ = ix.kotlinTarget(req)
+	ix.swiftTarget(&req)
+	return req.Target
 }
 
 // IsKotlinFile reports whether fileID is a Kotlin source.

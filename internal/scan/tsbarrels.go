@@ -9,15 +9,10 @@ package scan
 //     re-extracts changed files: an unchanged barrel emits no re-export edges,
 //     yet its forwards must still apply to the files that did change.
 //
-// Each scan replaces the stored forwards of every TS/JS file it re-extracted
-// (an emptied barrel leaves nothing behind) and drops those of files that no
-// longer exist. Failures degrade to a smaller table, which only sends more
-// imports back to the name-keyed lanes.
+// An emptied barrel leaves nothing behind (see file_table.go). A smaller table
+// only sends more imports back to the name-keyed lanes.
 
 import (
-	"encoding/json"
-	"fmt"
-
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/resolve"
 )
@@ -43,33 +38,21 @@ type tsTables struct {
 // into the persisted barrel table, writes it back, and returns both. A repo
 // with no TS/JS files returns nil and touches nothing.
 func (h *harness) syncTSTables() *tsTables {
-	files := h.tsFilePaths()
+	files := h.filePaths(tsLanguages...)
 	if len(files) == 0 {
 		return nil
-	}
-	stored, raw := h.readStoredReexports()
-	changed, err := h.idx.FilePathsByIDs(h.ctx, h.changedFileIDs)
-	if err != nil {
-		h.warnf("load changed TS files: %v", err)
-	}
-	for _, p := range changed {
-		delete(stored, p)
 	}
 	pathByID := make(map[int64]string, len(files))
 	for p, id := range files {
 		pathByID[id] = p
 	}
+	rows := map[string][]storedReexport{}
 	for _, pe := range h.pendingEdges {
 		if p, ok := pathByID[pe.FileID]; ok && pe.Kind == model.EdgeImports && pe.TargetImportPath != "" {
-			stored[p] = append(stored[p], reexportOf(pe))
+			rows[p] = append(rows[p], reexportOf(pe))
 		}
 	}
-	for p := range stored {
-		if _, ok := files[p]; !ok {
-			delete(stored, p)
-		}
-	}
-	h.writeStoredReexports(stored, raw)
+	stored := syncFileTable(h, tsReexportsMetaKey, files, rows)
 	return &tsTables{files: files, reexports: reexportTable(stored, files)}
 }
 
@@ -90,69 +73,4 @@ func reexportTable(stored map[string][]storedReexport, files map[string]int64) [
 		}
 	}
 	return out
-}
-
-// tsFilePaths maps every indexed TS/JS file's path to its id.
-func (h *harness) tsFilePaths() map[string]int64 {
-	var ids []int64
-	for _, lang := range tsLanguages {
-		set, err := h.idx.FileIDsByLanguage(h.ctx, lang)
-		if err != nil {
-			h.warnf("load %s files: %v", lang, err)
-			continue
-		}
-		for id := range set {
-			ids = append(ids, id)
-		}
-	}
-	paths, err := h.idx.FilePathsByIDs(h.ctx, ids)
-	if err != nil {
-		h.warnf("load TS file paths: %v", err)
-		return nil
-	}
-	files := make(map[string]int64, len(paths))
-	for id, p := range paths {
-		files[p] = id
-	}
-	return files
-}
-
-// readStoredReexports returns the persisted barrel table and the raw value it
-// was read from, which writeStoredReexports compares against.
-func (h *harness) readStoredReexports() (map[string][]storedReexport, string) {
-	stored := map[string][]storedReexport{}
-	raw, err := h.idx.ReadMeta(h.ctx, tsReexportsMetaKey)
-	if err != nil || raw == "" {
-		return stored, ""
-	}
-	if json.Unmarshal([]byte(raw), &stored) != nil {
-		return map[string][]storedReexport{}, raw // corrupt: rebuilt from what changed
-	}
-	return stored, raw
-}
-
-// writeStoredReexports persists the barrel table, skipping the write when it
-// equals what was read (json.Marshal sorts map keys, so equal tables encode
-// equally).
-func (h *harness) writeStoredReexports(stored map[string][]storedReexport, raw string) {
-	if len(stored) == 0 {
-		if raw == "" {
-			return
-		}
-		if err := h.idx.DeleteMeta(h.ctx, tsReexportsMetaKey); err != nil {
-			h.warnf("clear %s: %v", tsReexportsMetaKey, err)
-		}
-		return
-	}
-	data, _ := json.Marshal(stored) // strings only: cannot fail
-	if string(data) == raw {
-		return
-	}
-	if err := h.idx.WriteMeta(h.ctx, tsReexportsMetaKey, string(data)); err != nil {
-		h.warnf("write %s: %v", tsReexportsMetaKey, err)
-	}
-}
-
-func (h *harness) warnf(format string, args ...any) {
-	_, _ = fmt.Fprintf(h.warn, "warn: "+format+"\n", args...)
 }

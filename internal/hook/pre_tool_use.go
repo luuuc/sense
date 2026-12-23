@@ -58,7 +58,7 @@ var explorationPhrases = []string{
 
 var codeExtensions = []string{
 	".go", ".py", ".ts", ".tsx", ".js", ".jsx",
-	".rb", ".rs", ".java", ".kt", ".scala", ".cs", ".php",
+	".rb", ".rs", ".java", ".kt", ".scala", ".cs", ".php", ".swift",
 }
 
 func handlePreToolUse(ctx context.Context, input json.RawMessage, adapter *sqlite.Adapter, _ string) (any, error) {

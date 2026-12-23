@@ -490,11 +490,11 @@ func TestWriteReadTSHarvestRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
-	if err := writeTSDecorated(ctx, a, map[string]struct{}{"AppComponent": {}}); err != nil {
-		t.Fatalf("writeTSDecorated: %v", err)
+	if err := writeNameSet(ctx, a, tsDecoratedMetaKey, map[string]struct{}{"AppComponent": {}}); err != nil {
+		t.Fatalf("write ts_decorated: %v", err)
 	}
-	if err := writeTSDefaultExports(ctx, a, map[string]struct{}{"Page": {}}); err != nil {
-		t.Fatalf("writeTSDefaultExports: %v", err)
+	if err := writeNameSet(ctx, a, tsDefaultExportsMetaKey, map[string]struct{}{"Page": {}}); err != nil {
+		t.Fatalf("write ts_default_exports: %v", err)
 	}
 	dec, _ := readNameSet(ctx, a, tsDecoratedMetaKey)
 	if _, ok := dec["AppComponent"]; !ok {
@@ -507,8 +507,8 @@ func TestWriteReadTSHarvestRoundTrip(t *testing.T) {
 
 	// Empty collected + nothing persisted → key stays absent.
 	a2 := openTempAdapter(t)
-	if err := writeTSDecorated(ctx, a2, nil); err != nil {
-		t.Fatalf("writeTSDecorated empty: %v", err)
+	if err := writeNameSet(ctx, a2, tsDecoratedMetaKey, nil); err != nil {
+		t.Fatalf("write ts_decorated empty: %v", err)
 	}
 	if raw, _ := a2.ReadMeta(ctx, tsDecoratedMetaKey); raw != "" {
 		t.Errorf("expected no ts_decorated key for empty set, got %q", raw)

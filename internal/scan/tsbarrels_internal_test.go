@@ -124,7 +124,7 @@ func TestSyncTSTablesWarnsOnWriteAndChangedLookupFailures(t *testing.T) {
 	if got := h.syncTSTables(); got == nil {
 		t.Fatal("tables = nil, want the file table despite the failures")
 	}
-	for _, want := range []string{"load changed TS files", "clear ts_reexports"} {
+	for _, want := range []string{"load changed files for ts_reexports", "clear ts_reexports"} {
 		if !strings.Contains(warn.String(), want) {
 			t.Errorf("missing warning %q in %q", want, warn.String())
 		}

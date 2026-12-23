@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/luuuc/sense/internal/mcpio"
+	"github.com/luuuc/sense/internal/model"
 )
 
 // isTestFile reports whether the file with the given id is a test file. The
@@ -20,8 +21,11 @@ import (
 // signal for exclusion: it catches every test file, not only those with a
 // resolved tests edge. The two notions can diverge in principle; for exclusion
 // the more inclusive one is the right default.
+//
+// A Swift test target holds its mocks and helpers too, in files the path
+// predicate does not know.
 func isTestFile(filePathByID map[int64]string, fileID int64) bool {
-	return mcpio.IsTestPath(filePathByID[fileID])
+	return mcpio.IsTestPath(filePathByID[fileID]) || model.InSwiftTestTarget(filePathByID[fileID])
 }
 
 // domainKindCounts counts symbols per kind, excluding those in test files. It is
@@ -36,6 +40,15 @@ func domainKindCounts(symbols []symbolRow, filePathByID map[int64]string) map[st
 		counts[s.kind]++
 	}
 	return counts
+}
+
+// inheritanceDescription words an inheritance row: a Swift protocol is
+// conformed to, and everything else is extended.
+func inheritanceDescription(target symbolRow, sourceKind string, count int, label, names string, filePathByID map[int64]string) string {
+	if isSwiftProtocol(target, filePathByID) {
+		return swiftConformanceDescription(count, label, names, sourceKind)
+	}
+	return fmt.Sprintf("%d %s extend %s as a base class (%s)", count, pluralize(sourceKind), label, names)
 }
 
 func detectInheritance(symbols []symbolRow, edges []edgeRow, symbolByID map[int64]symbolRow, filePathByID map[int64]string) []Convention {
@@ -74,7 +87,8 @@ func detectInheritance(symbols []symbolRow, edges []edgeRow, symbolByID map[int6
 		// by the framework interface-contract row; reporting them here as
 		// inheritance would state the same fact twice, in the wrong
 		// vocabulary (neither language has classes, and nothing extends).
-		if isGoInterfaceSatisfaction(tgt, filePathByID) || isRustTraitImpl(tgt, filePathByID) {
+		if isGoInterfaceSatisfaction(tgt, filePathByID) || isRustTraitImpl(tgt, filePathByID) ||
+			isSwiftContractRow(src, tgt, filePathByID) {
 			continue
 		}
 		key := groupKey{targetID: e.targetID, sourceKind: src.kind}
@@ -116,7 +130,7 @@ func detectInheritance(symbols []symbolRow, edges []edgeRow, symbolByID map[int6
 		label := baseLabel(g.targetName, g.targetQualified, ambiguous)
 		out = append(out, Convention{
 			Category:     CategoryInheritance,
-			Description:  fmt.Sprintf("%d %s extend %s as a base class (%s)", g.count, pluralize(g.sourceKind), label, topNames(g.examples)),
+			Description:  inheritanceDescription(symbolByID[g.targetID], g.sourceKind, g.count, label, topNames(g.examples), filePathByID),
 			Instances:    g.count,
 			Total:        total,
 			Strength:     safeStrength(g.count, total),
@@ -307,8 +321,8 @@ func detectStructure(symbols []symbolRow, filePathByID map[int64]string) []Conve
 
 // compositionDescription words a composition row in the target language's own
 // vocabulary: Go embeds, TypeScript classes depend on what they hold, Rust
-// types hold and Axum handlers take injected state, and everything else
-// mixes in.
+// types hold and Axum handlers take injected state, Swift types hold, and
+// everything else mixes in.
 func compositionDescription(target symbolRow, sourceKind string, count int, label, names string, filePathByID map[int64]string) string {
 	switch {
 	case isGoDeclared(target, filePathByID):
@@ -317,6 +331,8 @@ func compositionDescription(target symbolRow, sourceKind string, count int, labe
 		return tsHoldDescription(count, label, names)
 	case isRustDeclared(target, filePathByID):
 		return rustHoldDescription(count, label, names, sourceKind)
+	case isSwiftDeclared(target, filePathByID):
+		return swiftHoldDescription(count, label, names, sourceKind)
 	}
 	return fmt.Sprintf("%d %s mix in %s for shared behavior (%s)", count, pluralize(sourceKind), label, names)
 }
@@ -440,7 +456,8 @@ func detectTesting(_ []symbolRow, edges []edgeRow, filePathByID map[int64]string
 
 // collectTestFileIDs returns the set of files that are tests: those that are the
 // source of a "tests" edge, or, when no such edges exist, those whose path
-// matches a test-file pattern.
+// matches a test-file pattern. Swift files have no "tests" edges, so they are
+// always taken by path: another language's edges must not hide them.
 func collectTestFileIDs(edges []edgeRow, filePathByID map[int64]string, symbolByID map[int64]symbolRow) map[int64]struct{} {
 	testFileIDs := map[int64]struct{}{}
 	for _, e := range edges {
@@ -451,11 +468,10 @@ func collectTestFileIDs(edges []edgeRow, filePathByID map[int64]string, symbolBy
 			testFileIDs[src.fileID] = struct{}{}
 		}
 	}
-	if len(testFileIDs) == 0 {
-		for fid, fp := range filePathByID {
-			if mcpio.IsTestPath(fp) {
-				testFileIDs[fid] = struct{}{}
-			}
+	noEdges := len(testFileIDs) == 0
+	for fid, fp := range filePathByID {
+		if (noEdges || strings.HasSuffix(fp, ".swift")) && isTestFile(filePathByID, fid) {
+			testFileIDs[fid] = struct{}{}
 		}
 	}
 	return testFileIDs
@@ -577,7 +593,7 @@ func detectKeyTypes(symbols []symbolRow, edges []edgeRow, filePathByID map[int64
 			continue
 		}
 		fp := filePathByID[s.fileID]
-		if mcpio.IsTestPath(fp) {
+		if isTestFile(filePathByID, s.fileID) {
 			continue
 		}
 		c := inbound[s.id]
