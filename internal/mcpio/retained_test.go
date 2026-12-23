@@ -634,3 +634,134 @@ func TestStampShedsBeforeAnyHolder(t *testing.T) {
 		t.Errorf("the sentence explaining a shed stamp must retire with it: %s", resp.RetainedNote)
 	}
 }
+
+// A view held through a concrete model is certain, and the note must not lend
+// it the doubt the interface rows carry. Without such a row nothing is added.
+func TestRetainedNoteSaysViewRowsAreCertain(t *testing.T) {
+	r := retainedResult(true)
+	plain := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	if strings.Contains(plain.RetainedNote, "SwiftUI") {
+		t.Errorf("no view row, yet the note speaks of views: %s", plain.RetainedNote)
+	}
+
+	settings := model.Symbol{ID: 9, Name: "SettingsModel", Qualified: "SettingsModel", Kind: model.KindClass, FileID: 1}
+	r.RetainedViaInterfaces[0].Via, r.RetainedViaInterfaces[0].Carrier = settings, settings
+	r.RetainedViaInterfaces[1].Via.Kind = model.KindInterface
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	if !strings.Contains(resp.RetainedNote, "Except the first 1 row(s), which are certain") {
+		t.Errorf("note does not say the view rows are certain: %s", resp.RetainedNote)
+	}
+	if row := resp.RetainedViaInterfaces[0]; row.Via != "SettingsModel" || row.Carrier != "SettingsModel" {
+		t.Errorf("row = %+v, want the model as via and carrier", row)
+	}
+}
+
+// A tight budget drops the may-retain rows and keeps the certain ones, as it
+// keeps the direct holders: on a hub service the direct holders alone fill the
+// answer, and the views behind them would never be seen.
+func TestBudgetKeepsViewRows(t *testing.T) {
+	r := retainedResult(true)
+	settings := model.Symbol{ID: 9, Name: "SettingsModel", Qualified: "SettingsModel", Kind: model.KindClass, FileID: 1}
+	r.RetainedViaInterfaces[0].Via, r.RetainedViaInterfaces[0].Carrier = settings, settings
+	r.RetainedViews = 1
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+
+	ApplyBlastBudget(&resp, 1)
+
+	if rows := resp.RetainedViaInterfaces; len(rows) != 1 || rows[0].Symbol != "HolderH" || rows[0].Via != "SettingsModel" {
+		t.Errorf("rows = %+v, want the view alone", rows)
+	}
+	if resp.RetainedNextOffset != 1 {
+		t.Errorf("next offset = %d, want 1: the dropped row stays reachable", resp.RetainedNextOffset)
+	}
+}
+
+// A hub service has over a hundred holders and as many views behind them. The
+// answer has to stay under what a client shows inline, so its rows shorten
+// first and then the views page, always leaving one to page on from.
+func TestAnswerWithViewsStaysReadable(t *testing.T) {
+	r := retainedResult(false)
+	settings := model.Symbol{ID: 9, Name: "SettingsModel", Kind: model.KindClass, FileID: 1}
+	for i := range 400 {
+		row := model.Symbol{ID: int64(100 + i), Name: "View", Qualified: fmt.Sprintf("SettingsScreen.Section%d.View", i), FileID: 2, LineStart: 7, LineEnd: 9}
+		r.AffectedViaComposition = append(r.AffectedViaComposition, row)
+		r.RetainedViaInterfaces = append(r.RetainedViaInterfaces, blast.RetainedHolder{Symbol: row, Via: settings, Carrier: settings})
+	}
+	r.RetainedCount, r.RetainedViews = len(r.RetainedViaInterfaces), len(r.RetainedViaInterfaces)
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	files := resp.AffectedFiles
+
+	ApplyBlastBudget(&resp, 8000)
+
+	if got := estimateBlastWireTokens(&resp); got > 12000 {
+		t.Errorf("%d tokens, want at most 12000", got)
+	}
+	shown := len(resp.RetainedViaInterfaces)
+	if shown < 2 || shown == 400 || resp.RetainedNextOffset != shown {
+		t.Errorf("shown %d, next offset %d: want a page and where it ends", shown, resp.RetainedNextOffset)
+	}
+	if len(resp.AffectedViaComposition) != len(r.AffectedViaComposition) || resp.AffectedFiles != files {
+		t.Errorf("shortening lost a holder: %d rows, %d files", len(resp.AffectedViaComposition), resp.AffectedFiles)
+	}
+	row := resp.AffectedViaComposition[0]
+	if row.Symbol == "" || row.Ref == "" || row.File != "" || row.Relation != "" || row.LineStart != 0 {
+		t.Errorf("row = %+v, want the symbol and its ref alone", row)
+	}
+
+	ApplyBlastBudget(&resp, 1)
+	if len(resp.RetainedViaInterfaces) != 1 {
+		t.Errorf("%d rows at no budget, want the one the next page follows", len(resp.RetainedViaInterfaces))
+	}
+}
+
+// The may-retain rows after the views page too, and each page moves on.
+func TestPagesPastTheViewsAdvance(t *testing.T) {
+	r := retainedResult(true)
+	r.RetainedViews, r.RetainedOffset, r.RetainedCount = 5, 5, 5+len(r.RetainedViaInterfaces)
+	r.AffectedViaComposition = []model.Symbol{{ID: 50, Name: "Order", Qualified: "Order", FileID: 1, LineStart: 3}}
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	ApplyBlastBudget(&resp, 1)
+	if len(resp.RetainedViaInterfaces) != 1 || resp.RetainedNextOffset != 6 {
+		t.Errorf("%d rows, next offset %d, want one row and 6", len(resp.RetainedViaInterfaces), resp.RetainedNextOffset)
+	}
+	if row := resp.AffectedViaComposition[0]; row.File != "" || row.Ref == "" {
+		t.Errorf("row = %+v, want it short on every page", row)
+	}
+}
+
+// May-retain rows fill the room views are given, and must not take it from the
+// direct callers, who are the stronger evidence.
+func TestRowsBesideViewsLeaveTheCallers(t *testing.T) {
+	r := retainedResult(true)
+	r.RetainedViews = 1
+	for i := range 400 {
+		row := model.Symbol{ID: int64(100 + i), Name: "Holder", Qualified: fmt.Sprintf("SettingsScreen.Section%d.Holder", i), FileID: 2, LineStart: 7}
+		r.RetainedViaInterfaces = append(r.RetainedViaInterfaces, blast.RetainedHolder{Symbol: row, Via: model.Symbol{ID: 9, Name: "Storing", Kind: model.KindInterface}})
+	}
+	r.RetainedCount = len(r.RetainedViaInterfaces)
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	for i := range 20 {
+		resp.DirectCallers = append(resp.DirectCallers, BlastCaller{Symbol: fmt.Sprintf("Caller%d", i), File: "a.swift", Ref: "a.swift:1"})
+	}
+	want := len(resp.DirectCallers)
+	ApplyBlastBudget(&resp, 8000)
+	if got := len(resp.DirectCallers); got != want {
+		t.Errorf("%d of %d callers left", got, want)
+	}
+}
+
+// Without a view in it, an answer over budget keeps its rows as they were:
+// every other language's output stays what it was.
+func TestAnswerWithoutViewsKeepsFullRows(t *testing.T) {
+	r := retainedResult(true)
+	r.AffectedViaComposition = []model.Symbol{{ID: 50, Name: "Order", Qualified: "Order", FileID: 1, LineStart: 3}}
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	want := resp.AffectedViaComposition[0]
+	ApplyBlastBudget(&resp, 1)
+	if got := resp.AffectedViaComposition[0]; got != want || got.File == "" {
+		t.Errorf("row = %+v, want %+v", got, want)
+	}
+	if len(resp.RetainedViaInterfaces) != 0 {
+		t.Errorf("may-retain rows survived a budget of 1: %+v", resp.RetainedViaInterfaces)
+	}
+}

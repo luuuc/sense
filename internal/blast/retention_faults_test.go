@@ -62,6 +62,7 @@ func openRetentionFaultDBSeeded(t *testing.T, withTestSatisfier bool) (*sql.DB, 
 		iface := write("RareIface", model.KindInterface, nil)
 		write("VisitRareThing", model.KindMethod, &iface)
 		holder := write("Holder", model.KindClass, nil)
+		screen := write("Screen", model.KindClass, nil)
 		if err != nil {
 			return err
 		}
@@ -72,6 +73,7 @@ func openRetentionFaultDBSeeded(t *testing.T, withTestSatisfier bool) (*sql.DB, 
 				err = werr
 			}
 		}
+		edge(screen, carrier, model.EdgeComposes) // one model away: a Swift subject's view query runs
 		edge(carrier, subjectID, model.EdgeComposes)
 		edge(carrier, iface, model.EdgeInherits)
 		edge(holder, iface, model.EdgeComposes)
@@ -159,6 +161,97 @@ func TestRetentionPropagatesQueryFaults(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A Swift subject runs queries no other language's does.
+func TestSwiftUIRingPropagatesFaults(t *testing.T) {
+	swift := func(t *testing.T) (*sql.DB, model.Symbol, []int64) {
+		db, subject, composers := openRetentionFaultDB(t)
+		for _, q := range []string{
+			`UPDATE sense_files SET language = 'swift'`,
+			// The subject adopts a protocol, so its implementers are looked up.
+			`INSERT INTO sense_edges (source_id, target_id, kind, file_id, confidence)
+			 SELECT s.id, i.id, 'inherits', s.file_id, 1 FROM sense_symbols s, sense_symbols i
+			 WHERE s.name = 'Widget' AND i.name = 'RareIface'`,
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return db, subject, composers
+	}
+	for name, sub := range map[string]string{
+		"nested types": `nested.parent_id`,
+		"subclasses":   `e.kind = 'inherits' AND e.source_id IS NOT NULL`,
+		"implementers": `COALESCE(s.id, 0)`,
+		"views":        `s.name = 'body'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, subject, composers := swift(t)
+			armBlastQueryFault(sub)
+			t.Cleanup(disarmBlastFaults)
+			if err := runRetention(t, db, subject, composers); err == nil {
+				t.Fatal("expected the query error")
+			}
+		})
+	}
+	t.Run("implementer rows", func(t *testing.T) {
+		db, subject, composers := swift(t)
+		armBlastRowsFault(`COALESCE(s.id, 0)`, blastRowsScan)
+		t.Cleanup(disarmBlastFaults)
+		if err := runRetention(t, db, subject, composers); err == nil {
+			t.Fatal("expected the rows error")
+		}
+	})
+	t.Run("holders", func(t *testing.T) {
+		db, subject, _ := swift(t)
+		armBlastQueryFault(`e.kind IN ('composes','includes')`)
+		t.Cleanup(disarmBlastFaults)
+		r := swiftUIRing{next: map[int64]int64{}}
+		if _, err := r.modelsStoring(context.Background(), db, []int64{subject.ID}); err == nil {
+			t.Error("models: expected the query error")
+		}
+		if err := r.loadViews(context.Background(), db, nil); err != nil {
+			t.Errorf("no model, no query: %v", err)
+		}
+	})
+	t.Run("views among the holders", func(t *testing.T) {
+		db, subject, _ := swift(t)
+		armBlastQueryFault(`s.name = 'body'`)
+		t.Cleanup(disarmBlastFaults)
+		r := swiftUIRing{swift: true}
+		if err := r.markViews(context.Background(), db, []int64{subject.ID}, nil); err == nil {
+			t.Error("expected the query error")
+		}
+	})
+	t.Run("ring", func(t *testing.T) {
+		db, subject, _ := swift(t)
+		armBlastQueryFault(`e.kind IN ('composes','includes')`)
+		t.Cleanup(disarmBlastFaults)
+		if _, err := loadSwiftUIRing(context.Background(), db, subject, []int64{subject.ID}, nil, nil); err == nil {
+			t.Error("expected the query error")
+		}
+	})
+	t.Run("behind a protocol", func(t *testing.T) {
+		for _, sub := range []string{`kind = 'composes'`, `e.kind IN ('includes')`} {
+			db, subject, _ := swift(t)
+			armBlastQueryFault(sub)
+			r := swiftUIRing{next: map[int64]int64{}}
+			err := r.loadBehind(context.Background(), db, []int64{subject.ID})
+			disarmBlastFaults()
+			if err == nil {
+				t.Errorf("%s: expected the query error", sub)
+			}
+		}
+	})
+	t.Run("protocols", func(t *testing.T) {
+		db, subject, _ := swift(t)
+		armBlastQueryFault(`s.kind = 'interface'`)
+		t.Cleanup(disarmBlastFaults)
+		if _, err := loadSwiftUIRing(context.Background(), db, subject, []int64{subject.ID}, nil, nil); err == nil {
+			t.Error("expected the query error")
+		}
+	})
 }
 
 // TestRetentionPropagatesRowFaults drives the row-scan and rows.Err branches

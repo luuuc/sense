@@ -34,6 +34,9 @@ import (
 // The claim is MAY-retain: an interface field can legally receive a
 // non-carrier satisfier elsewhere, so these rows are surfaced as a weaker,
 // separately-counted group and never feed TotalAffected.
+//
+// One kind of row is not laundered: a SwiftUI view holding the subject through
+// its model (see swiftUIRing). There Via and Carrier are both the model.
 type RetainedHolder struct {
 	Symbol model.Symbol
 	Via    model.Symbol
@@ -56,6 +59,8 @@ type RetainedHolder struct {
 	// fact. The tree records one deterministic path among possibly
 	// several. Only the runtime choice of satisfier stays a may-claim.
 	Chain []model.Symbol
+	// view marks a SwiftUI view, which the ring lists before other holders.
+	view bool
 }
 
 // retainedRoute is the laundering evidence for one holder: the via-interface
@@ -64,6 +69,7 @@ type RetainedHolder struct {
 type retainedRoute struct {
 	via     int64
 	carrier int64
+	view    bool // the holder is a SwiftUI view
 }
 
 // RetentionPurity records the satisfiers the ring refused to launder through:
@@ -132,6 +138,7 @@ type retentionOutcome struct {
 	truncated   bool
 	purity      RetentionPurity
 	fingerprint string
+	views       int
 }
 
 // loadRetention computes the retention group for the subject: the carrier
@@ -146,12 +153,21 @@ func loadRetention(ctx context.Context, db *sql.DB, subject model.Symbol, seedID
 	if err != nil {
 		return retentionOutcome{}, err
 	}
-	holderVia, purity, err := launderOneRound(ctx, db, carriers)
+	ui, err := loadSwiftUIRing(ctx, db, subject, seedIDs, directComposerIDs, excludeGrouped)
+	if err != nil {
+		return retentionOutcome{}, err
+	}
+	holderVia, purity, err := launderOneRound(ctx, db, ui.withModels(carriers))
 	if err != nil {
 		return retentionOutcome{}, err
 	}
 	kept := excludeRetained(holderVia, carriers, childSet, excludeGrouped)
-	holders, fullCount, capped, err := hydrateRetained(ctx, db, kept, holderVia, newChainTree(parents, seedIDs), isSelf, page)
+	kept, holderVia = ui.addViews(kept, holderVia)
+	if err := ui.markViews(ctx, db, kept, holderVia); err != nil {
+		return retentionOutcome{}, err
+	}
+	chains := newChainTree(ui.withHops(parents), seedIDs)
+	holders, fullCount, capped, err := hydrateRetained(ctx, db, kept, holderVia, chains, isSelf, page)
 	if err != nil {
 		return retentionOutcome{}, err
 	}
@@ -161,6 +177,7 @@ func loadRetention(ctx context.Context, db *sql.DB, subject model.Symbol, seedID
 		offset:    page.offset,
 		truncated: truncated || capped,
 		purity:    purity,
+		views:     len(ui.views),
 	}
 	if fullCount > 0 {
 		// Only a ring that exists can be paged, and only a paged ring needs
@@ -509,7 +526,7 @@ func hydrateRetained(ctx context.Context, db *sql.DB, kept []int64, holderVia ma
 			continue
 		}
 		route := holderVia[id]
-		holders = append(holders, RetainedHolder{Symbol: sym, Via: syms[route.via], Carrier: syms[route.carrier], Chain: assembleChain(syms, chainByHolder[id])})
+		holders = append(holders, RetainedHolder{Symbol: sym, Via: syms[route.via], Carrier: syms[route.carrier], Chain: assembleChain(syms, chainByHolder[id]), view: route.view})
 	}
 	fullCount := len(holders)
 	orderRetained(ctx, db, holders)
@@ -594,7 +611,16 @@ func assembleChain(syms map[int64]model.Symbol, ids []int64) []model.Symbol {
 	return chain
 }
 
-// orderRetained sorts holders production-first, then by symbol ID. A test
+// ThroughModel reports whether the holder is a SwiftUI view holding the
+// subject through a concrete model. Every hop of such a row is declared, so
+// it carries none of the doubt an interface-typed field does.
+func (h RetainedHolder) ThroughModel() bool {
+	return h.Via.Kind == model.KindClass || h.Via.Kind == model.KindType
+}
+
+// orderRetained sorts holders production-first, then views held through a
+// model (certain rows before may-retain ones), then the other SwiftUI views,
+// then by symbol ID. A test
 // fixture holding the subject rides the same may-retain claim as a production
 // holder but matters less to a lifecycle audit, so it must not crowd the cap.
 // testFileFlags is best-effort: a nil map degrades to pure ID order, still
@@ -618,6 +644,12 @@ func orderRetained(ctx context.Context, db *sql.DB, holders []RetainedHolder) {
 		ti, tj := testFlags[holders[i].Symbol.ID], testFlags[holders[j].Symbol.ID]
 		if ti != tj {
 			return !ti
+		}
+		if mi, mj := holders[i].ThroughModel(), holders[j].ThroughModel(); mi != mj {
+			return mi
+		}
+		if holders[i].view != holders[j].view {
+			return holders[i].view
 		}
 		return holders[i].Symbol.ID < holders[j].Symbol.ID
 	})

@@ -221,7 +221,16 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	// The sentence is re-rendered INSIDE the loop so every estimate prices
 	// the disclosure it will actually ship with; deferring it to after the
 	// loop would grow the response past the fit the loop just found.
-	for estimateBlastWireTokens(resp) > budget && len(resp.RetainedViaInterfaces) > 0 {
+	// Views held through a model are declared facts, not a weaker claim: like
+	// the composition rows they outlive this loop, and shed only below.
+	keep, limit := 0, budget
+	if resp.hasViews {
+		limit = budget * 3 / 2 // still inline in a client, and more views a page
+		// One row stays, or the next page would start where this one did.
+		keep = max(1, certainRows(resp.RetainedViaInterfaces))
+		shortenHolderRows(resp, budget)
+	}
+	for estimateBlastWireTokens(resp) > limit && len(resp.RetainedViaInterfaces) > keep {
 		// ONE row per pass, not the trimStep batch the other lists use: a
 		// batch overshoots by up to 10% of the ring, and on a ring that
 		// saturates the budget exactly (dolt: 53 rows) that overshoot is
@@ -232,10 +241,17 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	}
 	// 8. Direct callers last; keep at least one. total_affected still
 	// reports how many exist beyond what is shown.
-	for estimateBlastWireTokens(resp) > budget && len(resp.DirectCallers) > 1 {
+	for estimateBlastWireTokens(resp) > limit && len(resp.DirectCallers) > 1 {
 		n := len(resp.DirectCallers)
 		resp.DirectCallers = resp.DirectCallers[:n-trimStep(n-1)]
 		resp.Truncated = true
+	}
+	// 9. The view rows go last, and only down to what a client shows inline.
+	for estimateBlastWireTokens(resp) > limit && len(resp.RetainedViaInterfaces) > 1 {
+		n := len(resp.RetainedViaInterfaces)
+		resp.RetainedViaInterfaces = resp.RetainedViaInterfaces[:n-trimStep(n-1)]
+		resp.Truncated = true
+		resolveRetainedPage(resp)
 	}
 	// Budget trimming may have dropped callers — recompute the verdict so
 	// "complete" never survives a trim that actually shed dependents.
@@ -496,6 +512,10 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		resp.RetainedCount = r.RetainedCount
 		resp.RetainedOffset = r.RetainedOffset
 		resp.retainedFingerprint = r.RetainedFingerprint
+		for i := range leadingViewRows(r.RetainedViaInterfaces) {
+			resp.RetainedViaInterfaces[i].certain = true
+		}
+		resp.hasViews = r.RetainedViews > 0
 		resp.retainedBaseNote = retainedNote(r)
 		resolveRetainedPage(&resp)
 	}
@@ -557,6 +577,10 @@ func retainedNote(r blast.Result) string {
 			"unverified part: which satisfier the field holds at runtime, so each row may retain " + r.Symbol.Name +
 			", one interface indirection deep. Not in total_affected; blast a listed holder to go deeper.")
 	}
+	if n := leadingViewRows(r.RetainedViaInterfaces); n > 0 {
+		fmt.Fprintf(&b, " Except the first %d row(s), which are certain: SwiftUI views whose `via` is a concrete model "+
+			"that stores %s: itself, by inheritance, in a nested type, or as a protocol only %[2]s implements.", n, r.Symbol.Name)
+	}
 	if excl := retainedExclusionClause(r.RetainedPurity); excl != "" {
 		if b.Len() > 0 {
 			b.WriteString(" ")
@@ -564,6 +588,43 @@ func retainedNote(r blast.Result) string {
 		b.WriteString(excl)
 	}
 	return b.String()
+}
+
+// shortenHolderRows drops from each holder row what the answer says elsewhere:
+// ref carries the file and line, and the group's name the relation. A SwiftUI
+// app's hub service has over a hundred holders and as many views behind them;
+// at full length the two together outgrow what a client shows inline. It runs
+// after every count that reads a row's file.
+func shortenHolderRows(resp *BlastResponse, budget int) {
+	if estimateBlastWireTokens(resp) <= budget {
+		return
+	}
+	for _, group := range [][]BlastCaller{resp.AffectedSubclasses, resp.AffectedViaComposition, resp.AffectedViaIncludes} {
+		for i, row := range group {
+			if row.Ref != "" {
+				group[i] = BlastCaller{Symbol: row.Symbol, Ref: row.Ref, ViaTemporal: row.ViaTemporal}
+			}
+		}
+	}
+}
+
+// certainRows counts the leading rows that are declared facts.
+func certainRows(rows []BlastRetained) int {
+	n := 0
+	for n < len(rows) && rows[n].certain {
+		n++
+	}
+	return n
+}
+
+// leadingViewRows counts the SwiftUI views held through a model at the head of
+// the page, where the ring's order puts them.
+func leadingViewRows(rows []blast.RetainedHolder) int {
+	n := 0
+	for n < len(rows) && rows[n].ThroughModel() {
+		n++
+	}
+	return n
 }
 
 // resolveRetainedPage recomputes everything that depends on WHICH ring rows

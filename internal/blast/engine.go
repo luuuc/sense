@@ -258,6 +258,9 @@ type Result struct {
 	// from (see indexFingerprint). Pages sharing it are unionable; a
 	// mismatch means the index moved and the pages must not be merged.
 	RetainedFingerprint string
+	// RetainedViews is how many of the ring's rows are SwiftUI views held
+	// through a concrete model, on any page.
+	RetainedViews int
 
 	// ImportersNotReached lists FILES that carry an inbound `imports` edge to the
 	// subject and appear nowhere in the caller lists. On a Laravel facade this is the
@@ -432,6 +435,7 @@ func Compute(ctx context.Context, db *sql.DB, symbolIDs []int64, opts Options) (
 		RetainedPurity:           retention.purity,
 		RetainedOffset:           retention.offset,
 		RetainedFingerprint:      retention.fingerprint,
+		RetainedViews:            retention.views,
 		SymbolTiers:              symbolTiers,
 		ImportersNotReached:      importerFiles,
 		ImportersNotReachedCount: importerCount,
