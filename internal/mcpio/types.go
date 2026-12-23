@@ -404,6 +404,11 @@ type BlastResponse struct {
 	retainedFingerprint string
 	// hasViews: the ring lists SwiftUI views, on this page or another.
 	hasViews bool
+	// repeatedHolders is how many composition rows were left out because a
+	// view row on this page names them already.
+	repeatedHolders int
+	// allHolders is the composition rows before any was left out.
+	allHolders []BlastCaller
 
 	// Tier 2 — references (composes/inherits/includes). Count + top examples.
 	References BlastTierSummary `json:"references"`
@@ -471,6 +476,8 @@ type BlastCaller struct {
 	Ref         string    `json:"ref,omitempty"`
 	ViaTemporal bool      `json:"via_temporal,omitempty"`
 	CallSite    *CallSite `json:"call_site,omitempty"`
+	// id is the symbol's, set on a composition row (see dropRepeatedHolders).
+	id int64
 }
 
 // BlastRetained is the shape of a retained_via_interfaces entry: the holder,
@@ -510,6 +517,10 @@ type BlastRetained struct {
 	// guess marks one whose path has a link to one of several types of the
 	// same name.
 	guess bool
+	// view marks any SwiftUI view, certain or not.
+	view bool
+	// viaID is the symbol Via names.
+	viaID int64
 }
 
 // Completeness is a single, machine-branchable verdict on whether the

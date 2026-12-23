@@ -714,6 +714,84 @@ func TestAnswerWithViewsStaysReadable(t *testing.T) {
 	}
 }
 
+// An uncertain view is still a view: it uses the room views are given, which
+// the other uncertain rows do not.
+func TestUncertainViewsStayOnThePage(t *testing.T) {
+	r := retainedResult(false)
+	contract := model.Symbol{ID: 9, Name: "Storing", Kind: model.KindInterface}
+	for i := range 300 {
+		row := model.Symbol{ID: int64(100 + i), Name: "V", Qualified: fmt.Sprintf("SettingsScreen.Section%d.Row", i), FileID: 2, LineStart: 7}
+		r.RetainedViaInterfaces = append(r.RetainedViaInterfaces, blast.RetainedHolder{Symbol: row, Via: contract, View: i < 150})
+	}
+	r.RetainedCount, r.RetainedViews = 300, 1
+	size := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	size.RetainedViaInterfaces = size.RetainedViaInterfaces[:150]
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+
+	ApplyBlastBudget(&resp, estimateBlastWireTokens(&size)*3/4) // short of the views, not of their room
+
+	if got := len(resp.RetainedViaInterfaces); got != 150 {
+		t.Errorf("%d rows, want the 150 views and no other", got)
+	}
+}
+
+// A view row names the model it goes through, and that model holds the subject
+// itself: when the page is full, saying it twice costs other views their place.
+// The holder is counted and disclosed, and comes back on a page that does not
+// name it.
+func TestFullPageDoesNotRepeatTheModelsItsViewsName(t *testing.T) {
+	r := retainedResult(false)
+	r.AffectedViaComposition = nil
+	for i := range 160 {
+		name := fmt.Sprintf("ScreenNumber%dViewModel", i)
+		holder := model.Symbol{ID: int64(1000 + i), Name: name, Qualified: name, Kind: model.KindClass, FileID: 2, LineStart: 7}
+		if i == 0 {
+			holder.Qualified = "Outer." + name // `via` would not say which one
+		}
+		view := model.Symbol{ID: int64(5000 + i), Name: "V", Qualified: fmt.Sprintf("SettingsScreenNumber%dView", i), FileID: 2, LineStart: 9}
+		r.AffectedViaComposition = append(r.AffectedViaComposition, holder)
+		r.RetainedViaInterfaces = append(r.RetainedViaInterfaces, blast.RetainedHolder{Symbol: view, Via: holder, Carrier: holder})
+	}
+	r.RetainedCount, r.RetainedViews, r.TotalAffected = 160, 160, len(r.DirectCallers)+len(r.IndirectCallers)+160
+	build := func() BlastResponse {
+		return BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	}
+	roomy, tight, tiny := build(), build(), build()
+	ApplyBlastBudget(&roomy, 1_000_000)
+	if len(roomy.AffectedViaComposition) != 160 {
+		t.Errorf("%d holders with room to spare, want all 160", len(roomy.AffectedViaComposition))
+	}
+
+	full := build()
+	shortenHolderRows(&full, 1)
+	size := estimateBlastWireTokens(&full)
+	ApplyBlastBudget(&tight, size/2) // 3/4 of what both lists need
+	if len(tight.RetainedViaInterfaces) != 160 || tight.RetainedNextOffset != 0 {
+		t.Errorf("%d views on the page, next offset %d, want all 160", len(tight.RetainedViaInterfaces), tight.RetainedNextOffset)
+	}
+	if rows := tight.AffectedViaComposition; len(rows) != 1 || rows[0].Symbol != "Outer.ScreenNumber0ViewModel" {
+		t.Errorf("holders = %d rows, want the nested one alone", len(rows))
+	}
+	if !strings.Contains(tight.RetainedNote, "159 of those models hold Widget directly") {
+		t.Errorf("note does not disclose what it left out: %s", tight.RetainedNote)
+	}
+	if c := tight.Completeness; c == nil || c.Hidden != 0 {
+		t.Errorf("completeness = %+v, want no holder hidden", c)
+	}
+
+	ApplyBlastBudget(&tiny, size/4)
+	named := map[string]bool{}
+	for _, row := range tiny.RetainedViaInterfaces {
+		named[row.Via] = true
+	}
+	for _, row := range tiny.AffectedViaComposition {
+		named[row.Symbol] = true
+	}
+	if shown := len(tiny.RetainedViaInterfaces); shown == 160 || len(named) < 160 {
+		t.Errorf("%d views and %d holders named, want fewer views and every holder", shown, len(named))
+	}
+}
+
 // The may-retain rows after the views page too, and each page moves on.
 func TestPagesPastTheViewsAdvance(t *testing.T) {
 	r := retainedResult(true)
@@ -729,8 +807,8 @@ func TestPagesPastTheViewsAdvance(t *testing.T) {
 	}
 }
 
-// May-retain rows fill the room views are given, and must not take it from the
-// direct callers, who are the stronger evidence.
+// The room views are given is theirs: may-retain rows stay within the normal
+// budget, and the direct callers, the stronger evidence, stay whole.
 func TestRowsBesideViewsLeaveTheCallers(t *testing.T) {
 	r := retainedResult(true)
 	r.RetainedViews = 1
@@ -747,6 +825,9 @@ func TestRowsBesideViewsLeaveTheCallers(t *testing.T) {
 	ApplyBlastBudget(&resp, 8000)
 	if got := len(resp.DirectCallers); got != want {
 		t.Errorf("%d of %d callers left", got, want)
+	}
+	if got := estimateBlastWireTokens(&resp); got > 8000 {
+		t.Errorf("%d tokens, want at most 8000: no view needs the room", got)
 	}
 }
 

@@ -62,8 +62,8 @@ type RetainedHolder struct {
 	// Guess marks a view whose path to the subject has a link the index bound
 	// to one of several types of the same name.
 	Guess bool
-	// view marks a SwiftUI view, which the ring lists before other holders.
-	view bool
+	// View marks a SwiftUI view, which the ring lists before other holders.
+	View bool
 }
 
 // retainedRoute is the laundering evidence for one holder: the via-interface
@@ -530,7 +530,7 @@ func hydrateRetained(ctx context.Context, db *sql.DB, kept []int64, holderVia ma
 			continue
 		}
 		route := holderVia[id]
-		holders = append(holders, RetainedHolder{Symbol: sym, Via: syms[route.via], Carrier: syms[route.carrier], Chain: assembleChain(syms, chainByHolder[id]), view: route.view, Guess: route.guess})
+		holders = append(holders, RetainedHolder{Symbol: sym, Via: syms[route.via], Carrier: syms[route.carrier], Chain: assembleChain(syms, chainByHolder[id]), View: route.view, Guess: route.guess})
 	}
 	fullCount := len(holders)
 	orderRetained(ctx, db, holders)
@@ -653,8 +653,8 @@ func orderRetained(ctx context.Context, db *sql.DB, holders []RetainedHolder) {
 		if mi, mj := holders[i].ThroughModel(), holders[j].ThroughModel(); mi != mj {
 			return mi
 		}
-		if holders[i].view != holders[j].view {
-			return holders[i].view
+		if holders[i].View != holders[j].View {
+			return holders[i].View
 		}
 		return holders[i].Symbol.ID < holders[j].Symbol.ID
 	})
