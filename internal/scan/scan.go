@@ -1349,14 +1349,18 @@ func (h *harness) removeStaleFiles() error {
 // superclass qualified names) from the pending `inherits` edges, so the
 // resolver can bind an inherited-method call (`Sub#m` with no own `Sub#m`) to
 // the nearest `Ancestor#m`. Built from the in-memory edge buffer — no DB round
-// trip — and keyed by the same qualified names the targets carry.
-func (h *harness) buildAncestry(ix *resolve.Index) map[string][]string {
+// trip — and keyed by the same qualified names the targets carry. unread adds
+// the bases of files this scan did not read (syncSwiftBases).
+func (h *harness) buildAncestry(ix *resolve.Index, unread []pendingEdge) map[string][]string {
 	ancestry := make(map[string][]string)
-	for _, pe := range h.pendingEdges {
-		if pe.Kind == model.EdgeInherits && pe.SourceQualified != "" && pe.TargetName != "" {
-			// A C# or Kotlin base is written by its simple name; the walk needs it qualified.
-			base := ix.BaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
-			ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], base)
+	for _, edges := range [][]pendingEdge{h.pendingEdges, unread} {
+		for i := range edges {
+			pe := &edges[i]
+			if pe.Kind == model.EdgeInherits && pe.SourceQualified != "" && pe.TargetName != "" {
+				// A C# or Kotlin base is written by its simple name; the walk needs it qualified.
+				base := ix.BaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
+				ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], base)
+			}
 		}
 	}
 	return ancestry
@@ -1425,9 +1429,10 @@ func isCollaboratorTarget(qualified string) bool {
 }
 
 func (h *harness) resolveAndWriteEdges() error {
-	// Before the early return: a barrel edited down to no edges must still
-	// replace its stored forwards (tsbarrels.go).
+	// Before the early return: a file edited down to no edges must still
+	// replace what is stored of it (file_table.go).
 	ts := h.syncTSTables()
+	swiftBases := h.syncSwiftBases()
 	if len(h.pendingEdges) == 0 {
 		if len(h.changedFileIDs) == 0 {
 			return nil
@@ -1441,8 +1446,8 @@ func (h *harness) resolveAndWriteEdges() error {
 	if err != nil {
 		return fmt.Errorf("load symbols for edge resolution: %w", err)
 	}
-	resolver := h.buildResolver(refs, ts)
-	if err := h.addSwiftFacts(resolver, refs); err != nil {
+	resolver := h.buildResolver(refs, ts, swiftBases)
+	if err := h.addSwiftSignatures(resolver); err != nil {
 		return err
 	}
 	fields, err := h.buildFieldTypes(refs)
@@ -1700,12 +1705,12 @@ func (d *dropCounts) record(external bool) {
 // the inherits ancestry, and, only when some pending edge carries an
 // import-path annotation, the go.mod module table and/or the TS/JS module table
 // (each disk walk is skipped entirely when no edge of its language needs it).
-func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables) *resolve.Index {
+func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swiftBases []pendingEdge) *resolve.Index {
 	resolver := resolve.NewIndex(refs)
 	if files := h.swiftFiles(); len(files) > 0 {
 		resolver.WithSwift(files, h.collectSwiftPackages())
 	}
-	resolver.WithInheritance(h.buildAncestry(resolver))
+	resolver.WithInheritance(h.buildAncestry(resolver, swiftBases))
 	h.goLaneActive = false
 	tsLane, rustLane := false, false
 	for i := range h.pendingEdges {

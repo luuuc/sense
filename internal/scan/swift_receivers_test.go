@@ -1,6 +1,8 @@
 package scan_test
 
 import (
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -283,6 +285,60 @@ class Screen {
 	want := []string{"calls Screen.ours->Storing.value@1.0", "calls UserDefaults.bareOurs->Storing.value@1.0"}
 	if got := swiftCalls(t, root); !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// What a type outside the repo adopts, and what a repo type inherits from
+// outside it, has no symbol at one end. A rescan of another file still has to
+// know it, and forget it once the code drops it.
+func TestSwiftRescanKnowsBasesOutsideTheRepo(t *testing.T) {
+	root := t.TempDir()
+	const use = `class Client {
+    let d: UserDefaults
+    func read() { d.value(for: 1) }
+}
+extension Screen { func open() { present(controller: 1) } }
+extension Shop.Express { func go() { ring() } }
+`
+	const adopts = "extension UserDefaults: Storing {}\n"
+	writeTree(t, root, map[string]string{
+		"Storing.swift":        "protocol Storing {}\nextension Storing { func value(for k: Int) {} }\n",
+		"Adopts.swift":         adopts,
+		"Screen.swift":         "class Screen: UIViewController {}\n",
+		"Shop.swift":           "class Shop {\n    class Till { func ring() {} }\n    class Express: Till {}\n}\n",
+		"Controller+App.swift": "extension UIViewController { func present(controller: Int) {} }\n",
+		"Use.swift":            use,
+	})
+	opens := "calls Screen.open->UIViewController.present@1.0"
+	reads := "calls Client.read->Storing.value@1.0"
+	guess := "calls Client.read->Storing.value@0.3"
+	rings := "calls Shop.Express.go->Shop.Till.ring@1.0"
+	for i, step := range []struct {
+		name string
+		edit map[string]string
+		want []string
+	}{
+		{"a fresh scan", nil, []string{reads, opens, rings}},
+		{"the caller alone", nil, []string{reads, opens, rings}},
+		{"the adoption dropped", map[string]string{"Adopts.swift": "// nothing\n"}, []string{guess, opens, rings}},
+		{"the adoption back", map[string]string{"Adopts.swift": adopts}, []string{reads, opens, rings}},
+	} {
+		files := map[string]string{"Use.swift": use + strings.Repeat("\n", i)}
+		maps.Copy(files, step.edit)
+		writeTree(t, root, files)
+		mustScan(t, root)
+		if got := swiftCalls(t, root); !slices.Equal(got, step.want) {
+			t.Errorf("%s: got  %q\nwant %q", step.name, got, step.want)
+		}
+	}
+	// A deleted file takes its bases along.
+	if err := os.Remove(filepath.Join(root, "Adopts.swift")); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, root, map[string]string{"Use.swift": use + "// again\n"})
+	mustScan(t, root)
+	if got, want := swiftCalls(t, root), []string{guess, opens, rings}; !slices.Equal(got, want) {
+		t.Errorf("the adoption's file deleted: got  %q\nwant %q", got, want)
 	}
 }
 

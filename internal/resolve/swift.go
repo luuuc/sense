@@ -24,18 +24,6 @@ import (
 // IsSwiftFile reports whether fileID is a Swift source.
 func (ix *Index) IsSwiftFile(fileID int64) bool { return ix.fileLang[fileID] == "swift" }
 
-// WithSwiftBases adds the bases of Swift types whose files this scan did not
-// read to the inheritance the lane walks, and returns the Index for chaining.
-func (ix *Index) WithSwiftBases(bases map[string][]string) *Index {
-	if ix.ancestry == nil {
-		ix.ancestry = map[string][]string{}
-	}
-	for typ, names := range bases {
-		ix.ancestry[typ] = append(ix.ancestry[typ], names...)
-	}
-	return ix
-}
-
 // WithSwiftSignatures adds the functions Swift extensions declare, each with
 // its argument labels (`Task.sleep(for:)`), and returns the Index.
 func (ix *Index) WithSwiftSignatures(signatures map[string]struct{}) *Index {

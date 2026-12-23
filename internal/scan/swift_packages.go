@@ -37,55 +37,69 @@ func (h *harness) hasSwift() bool {
 	return slices.ContainsFunc(h.indexedFiles, func(f indexedFile) bool { return f.Language == "swift" })
 }
 
-// addSwiftFacts gives the resolver what it needs of the Swift files this scan
-// did not read: the bases of their types and the functions their extensions
-// declare.
-func (h *harness) addSwiftFacts(resolver *resolve.Index, refs []model.SymbolRef) error {
+// swiftBasesMetaKey holds what each Swift file writes as the bases of a type,
+// `class Screen: UIViewController`, `extension UserDefaults: Storing`. The
+// inherits edges cannot stand in for it: one with an end outside the repo is
+// not recorded.
+const swiftBasesMetaKey = "swift_bases"
+
+type swiftBase struct {
+	Type string `json:"t"`
+	Base string `json:"b"`
+}
+
+// syncSwiftBases records the bases the files of this scan write, and returns
+// those of the files it did not read, as the inherits edges a fresh scan would
+// have pending. A bare call is looked up on the types its own type inherits
+// from, so a rescan of one file has to know the whole chain.
+func (h *harness) syncSwiftBases() []pendingEdge {
 	if !h.hasSwift() {
 		return nil
 	}
-	bases, err := h.persistedSwiftBases(refs)
-	if err != nil {
-		return err
+	files := h.filePaths("swift")
+	if len(files) == 0 {
+		return nil
 	}
-	resolver.WithSwiftBases(bases)
+	read := map[int64]string{}
+	var swiftFile int64 // any file the resolver knows is Swift
+	for _, f := range h.indexedFiles {
+		read[f.ID] = f.Path
+		if f.Language == "swift" {
+			swiftFile = f.ID
+		}
+	}
+	rows := map[string][]swiftBase{}
+	for i := range h.pendingEdges {
+		pe := &h.pendingEdges[i]
+		p := read[pe.FileID]
+		if _, swift := files[p]; swift && pe.Kind == model.EdgeInherits {
+			rows[p] = append(rows[p], swiftBase{Type: pe.SourceQualified, Base: pe.TargetName})
+		}
+	}
+	var unread []pendingEdge
+	for p, stored := range syncFileTable(h, swiftBasesMetaKey, files, rows) {
+		if _, now := rows[p]; now {
+			continue // its pending edges say so already (buildAncestry)
+		}
+		for _, b := range stored {
+			unread = append(unread, pendingEdge{FileID: swiftFile, SourceQualified: b.Type, TargetName: b.Base, Kind: model.EdgeInherits})
+		}
+	}
+	return unread
+}
+
+// addSwiftSignatures gives the resolver the functions every Swift extension
+// declares, in files this scan did not read too.
+func (h *harness) addSwiftSignatures(resolver *resolve.Index) error {
+	if !h.hasSwift() {
+		return nil
+	}
 	signatures, err := readNameSet(h.ctx, h.idx, swiftSignaturesMetaKey)
 	if err != nil {
 		return fmt.Errorf("load the Swift signatures: %w", err)
 	}
 	resolver.WithSwiftSignatures(signatures)
 	return nil
-}
-
-// persistedSwiftBases maps each Swift type to its bases, from the inherits
-// edges of files this scan did not read. A bare call is looked up on the
-// types its own type inherits from, so a rescan of one file has to know the
-// whole chain a fresh scan would.
-func (h *harness) persistedSwiftBases(refs []model.SymbolRef) (map[string][]string, error) {
-	edges, err := h.idx.EdgesOfKind(h.ctx, model.EdgeInherits)
-	if err != nil {
-		return nil, fmt.Errorf("load inherits edges for the Swift bases: %w", err)
-	}
-	changed := make(map[int64]bool, len(h.changedFileIDs))
-	for _, id := range h.changedFileIDs {
-		changed[id] = true
-	}
-	swift := map[int64]string{}
-	for _, r := range refs {
-		if r.Language == "swift" {
-			swift[r.ID] = r.Qualified
-		}
-	}
-	bases := map[string][]string{}
-	for _, e := range edges {
-		if e.SourceID == nil || changed[e.FileID] {
-			continue
-		}
-		if typ, base := swift[*e.SourceID], swift[e.TargetID]; typ != "" && base != "" {
-			bases[typ] = append(bases[typ], base)
-		}
-	}
-	return bases, nil
 }
 
 // collectSwiftPackages reads every Package.swift for the Swift module lane

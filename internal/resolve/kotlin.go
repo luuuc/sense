@@ -28,7 +28,10 @@ import (
 // walk is keyed by qualified names, so a namespaced or packaged class must
 // reach its qualified base. Any other language's name comes back unchanged.
 func (ix *Index) BaseName(fileID int64, source, written string, usings []extract.Using) string {
-	req := Request{Target: written, Kind: model.EdgeInherits, SourceFileID: fileID, SourceQualified: source, Usings: usings}
+	req := Request{
+		Target: written, Kind: model.EdgeInherits, BaseConfidence: extract.ConfidenceStatic,
+		SourceFileID: fileID, SourceQualified: source, Usings: usings,
+	}
 	req.Target = ix.csharpTarget(req)
 	req.Target, _ = ix.kotlinTarget(req)
 	ix.swiftTarget(&req)
