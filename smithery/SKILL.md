@@ -79,7 +79,7 @@ Sense doesn't make the model smarter. It gives the model structural understandin
 
 **Full tier (framework inference):** Ruby + Rails (associations, callbacks, routes, Stimulus, Turbo), TypeScript/JavaScript + React (JSX) + NestJS (guards, interceptors, provider swaps), Python + Django (models, URLs) + FastAPI (routes, Depends), Go, Rust + Axum (route handlers, injected state), C# + ASP.NET Core (MediatR handlers, DI registrations), PHP + Laravel (Eloquent relations, container bindings), Kotlin + Spring-style DI read structurally (injected holders, interface beans, repository entities), ERB.
 
-**Standard tier (symbols + calls + inheritance + imports + blast + search):** Java, C++, C, Scala.
+**Standard tier (symbols + calls + inheritance + imports + blast + search):** Swift (with SwiftUI views and their models), Java, C++, C, Scala.
 
 ## Where to Learn More
 
