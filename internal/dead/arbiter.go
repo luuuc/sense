@@ -175,6 +175,13 @@ type Facts struct {
 	// per-language — annotations span the shared table-driven extractor. Populated
 	// from the langspec_annotated sense_meta key.
 	LangspecAnnotatedNames map[string]struct{}
+	// SwiftRuntimeNames are the Swift members the runtime reaches unnamed (an
+	// override, `@objc`, `@IBAction`), and SwiftOpenTypes the types a framework
+	// may find or call into through a base whose reach is not known. The Swift
+	// voice reads both. From the swift_runtime and swift_open_types sense_meta
+	// keys.
+	SwiftRuntimeNames map[string]struct{}
+	SwiftOpenTypes    map[string]struct{}
 	// HarvestedLangs is the set of languages whose mention harvest actually ran
 	// for this index. The soundness gate refuses `dead` for a symbol whose
 	// language is absent here (reason core_no_harvest): a missing harvest cannot

@@ -133,6 +133,13 @@ func FindDead(ctx context.Context, db *sql.DB, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("dead: live containers: %w", err)
 	}
+	// Gather the index facts the voices read.
+	facts, err := buildFacts(ctx, db)
+	if err != nil {
+		return Result{}, err
+	}
+	arbiter := defaultArbiter()
+	keepDeadSwiftTypes(liveContainers, candidates, arbiter, facts)
 	candidates = excludeIDs(candidates, liveContainers)
 
 	candidates = excludeEntryPoints(candidates, entryPointFilters{testsTargets: testsTargets})
@@ -141,13 +148,8 @@ func FindDead(ctx context.Context, db *sql.DB, opts Options) (Result, error) {
 	// methods reports as the class alone.
 	candidates = Rollup(candidates)
 
-	// Gather the index facts the voices read, then classify every candidate
-	// through the open/closed-world arbiter.
-	facts, err := buildFacts(ctx, db)
-	if err != nil {
-		return Result{}, err
-	}
-	findings := defaultArbiter().Decide(candidates, facts)
+	// Classify every candidate through the open/closed-world arbiter.
+	findings := arbiter.Decide(candidates, facts)
 
 	if err := populateFindingNameOccurrences(ctx, db, findings); err != nil {
 		return Result{}, fmt.Errorf("dead: name occurrences: %w", err)
@@ -161,7 +163,7 @@ func FindDead(ctx context.Context, db *sql.DB, opts Options) (Result, error) {
 }
 
 // defaultArbiter is the registered voice stack for this build: the generic core
-// voice plus the Ruby, Rails, Go, Rust, TypeScript/JavaScript, Python, and
+// voice plus the Ruby, Rails, Go, Rust, TypeScript/JavaScript, Python, Swift, and
 // langspec (Standard-tier) language voices. The TS and langspec voices are each
 // registered once per language string the shared extractor emits so each is a
 // language for which closed-world can be proven. Adding a language voice is a
@@ -177,7 +179,7 @@ func defaultArbiter() *Arbiter {
 		// voice adds its operator conventions, then answers as langspec does.
 		langspecVoice{lang: "java"}, kotlinVoice{}, langspecVoice{lang: "csharp"},
 		langspecVoice{lang: "scala"}, langspecVoice{lang: "cpp"}, langspecVoice{lang: "php"},
-		langspecVoice{lang: "c"})
+		langspecVoice{lang: "c"}, swiftVoice{})
 }
 
 // buildFacts gathers the project-wide index facts the voices consume. It is
@@ -238,6 +240,8 @@ func buildFacts(ctx context.Context, db *sql.DB) (Facts, error) {
 		PythonDjangoNames:        readStringSetMeta(ctx, db, "py_django"),
 		PythonAllExportNames:     readStringSetMeta(ctx, db, "py_all_exports"),
 		LangspecAnnotatedNames:   readStringSetMeta(ctx, db, "langspec_annotated"),
+		SwiftRuntimeNames:        readStringSetMeta(ctx, db, "swift_runtime"),
+		SwiftOpenTypes:           readStringSetMeta(ctx, db, "swift_open_types"),
 		ValueObjectClassIDs:      valueObjectClassIDs,
 		IncludedModuleIDs:        includedModuleIDs,
 		ControllerConcernIDs:     controllerConcernIDs,

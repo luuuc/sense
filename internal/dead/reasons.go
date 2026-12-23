@@ -90,6 +90,11 @@ const (
 	// Kotlin-voice reason code (voice_kotlin.go owns its catalog spec).
 	ReasonKotlinConvention = "kotlin_convention"
 
+	// Swift-voice reason codes (voice_swift.go owns their catalog specs).
+	ReasonSwiftRuntime     = "swift_runtime"
+	ReasonSwiftConformance = "swift_conformance"
+	ReasonSwiftPublic      = "swift_public"
+
 	// Rust-voice reason codes (voice_rust.go owns their catalog specs).
 	ReasonRustTraitImpl = "rust_trait_impl"
 	ReasonRustDerive    = "rust_derive"
