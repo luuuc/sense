@@ -34,7 +34,9 @@ struct Screen: View {
 	"App/Basket.swift":     "import Cart\nstruct Basket { func run() { Cart().empty(); Theme().apply() } }\n",
 	"App/Sub.swift":        "class Sub: Base { func go() { refresh(); reload(); unknown() } }\n",
 	"App/List+Title.swift": "import Models\nextension Models.List { func title() {} }\nextension Order { static func fixture() {} }\n",
+
 	"Packages/Kit/Sources/Style/Order+Name.swift": "import Models\nextension Order { public func label() {} }\n",
+
 	"App/Label.swift": "import Models\nstruct Label2 { func run() { Order().label() } }\n",
 	"App/Use.swift":   "import Models\nstruct Use { func run(l: Models.List) { l.title(); wrap(Order.fixture(), x.y.fixture()) } }\n",
 	"App/Leaf.swift":  "class Leaf: Sub { func end() { reload() } }\n",
