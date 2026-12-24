@@ -16,7 +16,6 @@ import (
 	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/scan"
-	"github.com/luuuc/sense/internal/search"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -351,44 +350,6 @@ func TestReadRepairBoundedSkipsLargeStaleSet(t *testing.T) {
 	if len(snap.staleRels) <= maxInlineRepairFiles {
 		t.Errorf("expected more than %d stale files, got %d", maxInlineRepairFiles, len(snap.staleRels))
 	}
-}
-
-// TestUpgradeSearchOnEmbed exercises the OnEmbedded callback the server
-// hands to its freshen.Service: it reloads embeddings into the live engine
-// (happy path) and skips quietly when its context is already cancelled.
-func TestUpgradeSearchOnEmbed(t *testing.T) {
-	t.Setenv("SENSE_EMBEDDINGS", "false")
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.go"),
-		[]byte("package main\n\nfunc Hello() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	scanProject(t, dir)
-
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, filepath.Join(dir, ".sense", "index.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	engine, embedder, err := search.BuildEngine(ctx, adapter, dir)
-	if err != nil {
-		t.Fatalf("BuildEngine: %v", err)
-	}
-	if embedder != nil {
-		defer func() { _ = embedder.Close() }()
-	}
-
-	fn := upgradeSearchOnEmbed(adapter, engine)
-	// Happy path: reload + SetVectors, no panic.
-	fn(ctx, 1)
-
-	// Cancelled context: LoadEmbeddings fails and the callback returns
-	// quietly without logging.
-	cctx, cancel := context.WithCancel(ctx)
-	cancel()
-	fn(cctx, 1)
 }
 
 // TestWatchDisabledStartsNoEmbeddedWatcher verifies the watch: false opt-out

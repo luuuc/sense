@@ -5,11 +5,9 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/luuuc/sense/internal/search"
 )
 
-// TestConcurrentEmbedSafety verifies that SetVectors (called by background
+// TestConcurrentEmbedSafety verifies that ReloadVectors (called by background
 // embed goroutine) does not race with Search (called by request handlers).
 // Run with `go test -race` to catch data races.
 func TestConcurrentEmbedSafety(t *testing.T) {
@@ -18,17 +16,12 @@ func TestConcurrentEmbedSafety(t *testing.T) {
 
 	var wg sync.WaitGroup
 
-	// Goroutine: simulate background embed periodically swapping vectors
+	// Goroutine: simulate background embed periodically writing vectors
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 50; i++ {
-			// Toggle between nil and a mock index
-			if i%2 == 0 {
-				ts.handlers.search.SetVectors(nil)
-			} else {
-				ts.handlers.search.SetVectors(&mockVectorIndex{len: 10})
-			}
+			ts.handlers.search.ReloadVectors()
 			time.Sleep(time.Millisecond)
 		}
 	}()
@@ -68,16 +61,4 @@ func TestConcurrentEmbedSafety(t *testing.T) {
 	}()
 
 	wg.Wait()
-}
-
-type mockVectorIndex struct {
-	len int
-}
-
-func (m *mockVectorIndex) Search(_ []float32, _ int) []search.VectorResult {
-	return nil
-}
-
-func (m *mockVectorIndex) Len() int {
-	return m.len
 }

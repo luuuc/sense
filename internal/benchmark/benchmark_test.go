@@ -638,7 +638,7 @@ func TestRunWithColdStart(t *testing.T) {
 }
 
 // TestBuildSearchEngineDegradesOnError exercises the keyword-only fallback:
-// a closed adapter makes BuildEngine fail, and buildSearchEngine must still
+// a closed adapter makes the load fail, and buildSearchEngine must still
 // return a usable (keyword-only) engine with a no-op cleanup rather than nil.
 func TestBuildSearchEngineDegradesOnError(t *testing.T) {
 	t.Setenv("SENSE_EMBEDDINGS", "true")
@@ -648,14 +648,14 @@ func TestBuildSearchEngineDegradesOnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	_ = adapter.Close() // closed → BuildEngine's LoadEmbeddings fails
+	_ = adapter.Close() // closed → loading the embeddings fails
 
-	engine, embedder, cleanup := buildSearchEngine(ctx, adapter, dir)
+	engine, semantic, cleanup := buildSearchEngine(ctx, adapter, dir)
 	defer cleanup()
 	if engine == nil {
 		t.Fatal("expected non-nil keyword-only engine on construction failure")
 	}
-	if embedder != nil {
-		t.Error("expected nil embedder on construction failure")
+	if semantic {
+		t.Error("search by meaning reported available after a failed load")
 	}
 }

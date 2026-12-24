@@ -15,7 +15,6 @@ import (
 
 	"github.com/luuuc/sense/internal/blast"
 	"github.com/luuuc/sense/internal/conventions"
-	"github.com/luuuc/sense/internal/embed"
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/scan"
@@ -139,11 +138,11 @@ func Run(ctx context.Context, dir string, opts Options) (*Report, error) {
 	report.StatusLatency = benchStatus(ctx, db, opts.Iterations)
 
 	if !opts.SkipSearch {
-		searchEngine, embedder, cleanup := buildSearchEngine(ctx, adapter, dir)
+		searchEngine, semantic, cleanup := buildSearchEngine(ctx, adapter, dir)
 		defer cleanup()
 		if searchEngine != nil {
 			report.SearchKeyword = benchSearch(ctx, searchEngine, hub, false, opts.Iterations)
-			if embedder != nil {
+			if semantic {
 				report.SearchSemantic = benchSearch(ctx, searchEngine, hub, true, opts.Iterations)
 				report.SearchHybrid = benchSearchHybrid(ctx, searchEngine, hub, opts.Iterations)
 			}
@@ -339,19 +338,17 @@ func benchStatus(ctx context.Context, db *sql.DB, n int) Latency {
 	return percentiles(durations)
 }
 
-func buildSearchEngine(ctx context.Context, adapter *sqlite.Adapter, dir string) (*search.Engine, embed.Embedder, func()) {
-	engine, embedder, err := search.BuildEngine(ctx, adapter, dir)
+// buildSearchEngine loads the vectors and the model up front, so no measured
+// search pays for them. It reports whether search by meaning is available.
+func buildSearchEngine(ctx context.Context, adapter *sqlite.Adapter, dir string) (*search.Engine, bool, func()) {
+	engine := search.BuildEngine(adapter, dir)
+	semantic, err := engine.Load(ctx)
 	if err != nil {
-		// Construction failure degrades to keyword-only so the benchmark
+		// A failed load degrades to keyword-only so the benchmark
 		// still measures the keyword path rather than aborting.
 		engine = search.NewEngine(adapter, nil, nil)
-		embedder = nil
 	}
-	return engine, embedder, func() {
-		if embedder != nil {
-			_ = embedder.Close()
-		}
-	}
+	return engine, semantic, func() { _ = engine.Close() }
 }
 
 func benchSearch(ctx context.Context, engine *search.Engine, sym symbolTier, semantic bool, n int) Latency {

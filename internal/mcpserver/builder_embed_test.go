@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/luuuc/sense/internal/embed"
+	"github.com/luuuc/sense/internal/embed/embedtest"
 	"github.com/luuuc/sense/internal/search"
 	"github.com/luuuc/sense/internal/sqlite"
 )
@@ -42,6 +44,40 @@ func TestStartOneShotEmbedReportsEmbedderFailure(t *testing.T) {
 	// returns, or — under the integration gate — embeds and upgrades. Either
 	// way the channel must close so cleanup never blocks.
 	<-done
+}
+
+// Searches answer by keyword until the background embed has written vectors,
+// and by meaning from then on, in the same session.
+func TestBackgroundEmbedUpgradesTheLiveSearch(t *testing.T) {
+	ts := setupTestServer(t)
+	ctx := context.Background()
+	engine := search.NewEngine(ts.handlers.adapter, nil, embedtest.NewFakeEmbedder(embed.Dimensions))
+	mode := func() string {
+		t.Helper()
+		_, meta, err := engine.Search(ctx, search.Options{Query: "authenticate"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return meta.Mode
+	}
+	if got := mode(); got != search.ModeKeyword {
+		t.Fatalf("before the embed: mode = %q, want keyword", got)
+	}
+
+	d := defaultDeps()
+	d.embedPending = func(ctx context.Context, a *sqlite.Adapter, _ string) (int, error) {
+		pending, err := a.SymbolsWithoutEmbeddings(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return 1, a.WriteEmbedding(ctx, pending[0].ID, make([]byte, 4*embed.Dimensions))
+	}
+	cancel, done := startOneShotEmbed(ctx, ts.handlers.dir, true, false, nil, ts.handlers.adapter, engine, d)
+	defer cancel()
+	<-done
+	if got := mode(); got != search.ModeHybrid {
+		t.Errorf("after the embed: mode = %q, want hybrid", got)
+	}
 }
 
 // TestStartOneShotEmbedCancelledReportsFailure covers the goroutine's error
@@ -114,28 +150,4 @@ func TestStartOneShotEmbedSkipsWhenServiceOwnsEmbedding(t *testing.T) {
 	default:
 		t.Error("one-shot embed must stand down when a freshen.Service owns embedding")
 	}
-}
-
-// TestUpgradeSearchOnEmbedLogsOnLoadFailure covers the open-context error
-// branch of the OnEmbedded callback: when LoadEmbeddings fails but the context
-// is not cancelled, the callback logs and returns without swapping vectors
-// (rather than silently as it does on cancellation).
-func TestUpgradeSearchOnEmbedLogsOnLoadFailure(t *testing.T) {
-	dir := t.TempDir()
-	senseDir := filepath.Join(dir, ".sense")
-	if err := os.MkdirAll(senseDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, filepath.Join(senseDir, "upgrade_err.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine := search.NewEngine(adapter, nil, nil)
-	fn := upgradeSearchOnEmbed(adapter, engine)
-
-	// Close the adapter so LoadEmbeddings fails, but pass a live (non-cancelled)
-	// context so the callback takes the logging branch, not the quiet one.
-	_ = adapter.Close()
-	fn(ctx, 3) // must not panic; engine vectors stay untouched
 }

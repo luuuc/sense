@@ -20,9 +20,9 @@ import (
 )
 
 func TestRunSearch_whenEmbedderInitFails_returnsError(t *testing.T) {
-	// Embeddings are present, so BuildEngine creates the bundled embedder.
+	// Embeddings are present, so the search opens the bundled embedder.
 	// Pointing the ORT cache at a regular file makes library extraction fail,
-	// driving RunSearch's BuildEngine error branch.
+	// driving RunSearch's search error branch.
 	dir := seedSearchProjectWithEmbeddings(t)
 	t.Setenv("SENSE_EMBEDDINGS", "true")
 	badCache := filepath.Join(t.TempDir(), "not-a-dir")
