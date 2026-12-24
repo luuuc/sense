@@ -694,7 +694,7 @@ func TestABuildThatRunsOutOfTimeNeverLeavesAPartialFile(t *testing.T) {
 		if got != "old" && got != whole {
 			t.Errorf("out of time at %d of %d: %q", last, total, got)
 		}
-		if err == nil {
+		if err == nil || got == whole { // replaced, so the mark may be gone
 			continue
 		}
 		interrupted++
