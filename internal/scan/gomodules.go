@@ -11,8 +11,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/luuuc/sense/internal/extract"
 	"github.com/luuuc/sense/internal/resolve"
 )
 
@@ -20,7 +22,13 @@ import (
 // paths. Errors shrink the table instead of failing the scan: a missing
 // module means the path lane stays inert for its imports (today's behavior),
 // which is the sound degradation direction.
+//
+// The table is read once per update: finding what to relink needs it before the
+// resolver does.
 func (h *harness) collectGoModules() []resolve.GoModule {
+	if h.goModules != nil {
+		return h.goModules
+	}
 	var mods []resolve.GoModule
 	for _, rel := range h.walkConfigFiles(func(name string) bool { return name == "go.mod" }) {
 		data, err := os.ReadFile(filepath.Join(h.root, rel))
@@ -31,7 +39,21 @@ func (h *harness) collectGoModules() []resolve.GoModule {
 			mods = append(mods, resolve.GoModule{Path: mp, Dir: filepath.ToSlash(filepath.Dir(rel))})
 		}
 	}
+	h.goModules = mods
 	return mods
+}
+
+// importsOutside reports whether an edge's target comes from an import that
+// none of the repo's modules holds: the standard library or a dependency. The
+// resolver never binds it.
+func (h *harness) importsOutside(language string, e extract.EmittedEdge) bool {
+	if language != "go" || e.TargetImportPath == "" {
+		return false
+	}
+	mods := h.collectGoModules()
+	return len(mods) > 0 && !slices.ContainsFunc(mods, func(m resolve.GoModule) bool {
+		return e.TargetImportPath == m.Path || strings.HasPrefix(e.TargetImportPath, m.Path+"/")
+	})
 }
 
 // walkConfigFiles returns the repo-relative paths of the files whose name keep

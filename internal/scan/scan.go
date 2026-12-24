@@ -118,41 +118,14 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	h.restampUnchanged()
-	phases.Walk = time.Since(t0)
+	phases.Walk = time.Since(t0) - h.beginTime
+	phases.RemoveStale = h.beginTime
 
 	writeHarvestedMeta(ctx, idx, h)
 
-	t0 = time.Now()
-	if err := h.removeStaleFiles(); err != nil {
+	if err := h.writeLinks(true, &phases); err != nil {
 		return nil, err
 	}
-	phases.RemoveStale = time.Since(t0)
-
-	h.progress.setPhase("Resolving edges...", 0)
-	t0 = time.Now()
-	if err := h.resolvePhase(); err != nil {
-		return nil, err
-	}
-	phases.ResolveEdges = time.Since(t0)
-
-	t0 = time.Now()
-	if err := h.satisfyInterfaces(); err != nil {
-		return nil, err
-	}
-	phases.SatisfyInterfaces = time.Since(t0)
-
-	h.progress.setPhase("Associating tests...", 0)
-	t0 = time.Now()
-	if err := h.associateTests(); err != nil {
-		return nil, err
-	}
-	phases.AssociateTests = time.Since(t0)
-
-	t0 = time.Now()
-	if err := h.namingConventionEdges(); err != nil {
-		return nil, err
-	}
-	phases.NamingConventions = time.Since(t0)
 
 	t0 = time.Now()
 	if err := h.extractTemporalCoupling(); err != nil {
@@ -180,6 +153,46 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	return res, nil
+}
+
+// writeLinks runs every pass that writes links, in order, then drops the
+// embeddings they outdate and marks the files of the update as linked. Full
+// scans and live updates share it, so neither can miss a pass. Only a full scan
+// checks Go interfaces when no Go file changed: a new version of Sense may match
+// them differently.
+func (h *harness) writeLinks(full bool, phases *PhaseTiming) error {
+	h.progress.setPhase("Resolving edges...", 0)
+	t0 := time.Now()
+	if err := h.resolveLinks(); err != nil {
+		return fmt.Errorf("resolve: %w", err)
+	}
+	phases.ResolveEdges = time.Since(t0)
+
+	t0 = time.Now()
+	if full || h.touchedLanguages["go"] {
+		if err := h.satisfyInterfaces(); err != nil {
+			return err
+		}
+	}
+	phases.SatisfyInterfaces = time.Since(t0)
+
+	h.progress.setPhase("Associating tests...", 0)
+	t0 = time.Now()
+	if err := h.associateTests(); err != nil {
+		return fmt.Errorf("associate tests: %w", err)
+	}
+	phases.AssociateTests = time.Since(t0)
+
+	t0 = time.Now()
+	if err := h.namingConventionEdges(); err != nil {
+		return fmt.Errorf("naming convention edges: %w", err)
+	}
+	phases.NamingConventions = time.Since(t0)
+
+	if err := h.dropOutdatedEmbeddings(); err != nil {
+		return fmt.Errorf("drop outdated embeddings: %w", err)
+	}
+	return h.finishUpdate()
 }
 
 // resolveScanPaths fills the root, sense dir, and output sinks from opts,
@@ -336,9 +349,8 @@ func writeHarvestedMeta(ctx context.Context, idx *sqlite.Adapter, h *harness) {
 }
 
 // embedAndDefer runs the embedding stage. It first migrates the stored model if
-// the binary's model changed, then either embeds synchronously (opts.Embed —
-// including a backfill of symbols left unembedded by earlier scans, and clearing
-// the watermark) or, when embeddings are deferred, writes a watermark for the
+// the binary's model changed, then either embeds every pending symbol now
+// (opts.Embed, clearing the watermark) or, when embeddings are deferred, writes a watermark for the
 // MCP server and returns the deferred-embedding debt. Returns 0 debt when
 // embeddings ran synchronously or are disabled.
 func (h *harness) embedAndDefer(opts Options, idx *sqlite.Adapter, phases *PhaseTiming) (int, error) {
@@ -359,15 +371,6 @@ func (h *harness) embedAndDefer(opts Options, idx *sqlite.Adapter, phases *Phase
 		if err := h.embedSymbols(); err != nil {
 			return 0, err
 		}
-		// Backfill embeddings for symbols indexed in prior scans that were
-		// never embedded (changedFileIDs was empty).
-		if pending, perr := idx.EmbeddingDebtCount(h.ctx); perr == nil && pending > 0 {
-			n, eerr := EmbedPending(h.ctx, idx, h.root)
-			if eerr != nil {
-				return 0, fmt.Errorf("embed pending symbols: %w", eerr)
-			}
-			h.embedded += n
-		}
 		phases.Embed = time.Since(t0)
 		if derr := idx.DeleteMeta(h.ctx, "embedding_watermark"); derr != nil {
 			_, _ = fmt.Fprintf(h.warn, "warn: clear embedding watermark: %v\n", derr)
@@ -375,7 +378,7 @@ func (h *harness) embedAndDefer(opts Options, idx *sqlite.Adapter, phases *Phase
 		return 0, nil
 	}
 
-	if h.changed > 0 || modelMigrated {
+	if h.changed > 0 || h.outdated > 0 || modelMigrated {
 		ts := time.Now().UTC().Format(time.RFC3339)
 		if err := idx.WriteMeta(h.ctx, "embedding_watermark", ts); err != nil {
 			_, _ = fmt.Fprintf(h.warn, "warn: write embedding watermark: %v\n", err)
@@ -580,6 +583,8 @@ type harness struct {
 	// module table and embedding adjacency. Always false for non-Go repos
 	// (TS/JS import annotations are excluded; they use their own lane).
 	goLaneActive bool
+	// goModules is the table collectGoModules read, once it has.
+	goModules []resolve.GoModule
 
 	// pendingParents holds symbols whose ParentQualified missed the
 	// per-file map in writeFileInner (cross-file receiver methods).
@@ -700,8 +705,30 @@ type harness struct {
 	harvestedLangs map[string]struct{}
 
 	// changedFileIDs collects file IDs that were re-indexed this scan
-	// (new or hash-changed). Used by pass 3 to scope embedding work.
+	// (new or hash-changed), relinked files included.
 	changedFileIDs []int64
+	// relinkedIDs are the files among them whose text did not change.
+	relinkedIDs map[int64]bool
+	// known and touched are beginUpdate's: every file of the index before this
+	// update, and the paths it writes or removes.
+	known   map[string]sqlite.CachedFile
+	touched map[string]bool
+	// typeLinksBefore are the type links the edited files had, and relinkedTypes
+	// the types whose users are linked again; see relink_types.go.
+	typeLinksBefore map[sqlite.TypeLink]bool
+	relinkedTypes   map[string]bool
+	// outdated counts the embeddings dropped because their text changed.
+	outdated int
+
+	// fileHashes is the hash to store for each file this update marked as
+	// unlinked, once its links are in; see beginUpdate.
+	fileHashes map[int64]string
+	beginTime  time.Duration
+	// touchedLanguages are those of the files this update writes or removes.
+	touchedLanguages map[string]bool
+	// unwritten are the indexed files a live update does not write. A full scan
+	// has all of them in indexedFiles.
+	unwritten []indexedFile
 
 	// Tallies for Result.
 	files           int
@@ -760,6 +787,23 @@ type pendingEdge struct {
 	Usings []extract.Using
 }
 
+// request is the question pe asks the resolver.
+func (pe *pendingEdge) request() resolve.Request {
+	return resolve.Request{
+		Target:                pe.TargetName,
+		Kind:                  pe.Kind,
+		SourceFileID:          pe.FileID,
+		SourceQualified:       pe.SourceQualified,
+		SourceParentQualified: pe.SourceParentQualified,
+		BaseConfidence:        pe.Confidence,
+		TargetImportPath:      pe.TargetImportPath,
+		TargetInPackage:       pe.TargetInPackage,
+		FieldChain:            pe.FieldChain,
+		Labels:                pe.Labels,
+		Usings:                pe.Usings,
+	}
+}
+
 func (h *harness) closeParsers() {
 	for _, p := range h.parsers {
 		p.Close()
@@ -809,9 +853,6 @@ func (h *harness) walkTree(root string) error {
 	entries, err := h.collectPaths(root)
 	if err != nil {
 		return err
-	}
-	if len(entries) == 0 {
-		return nil
 	}
 
 	h.progress.setPhase("Scanning...", int64(len(entries)))
@@ -942,8 +983,9 @@ func (h *harness) parseAllFiles(entries []walkEntry, hashMap map[string]sqlite.C
 
 // accountAndWrite is the serial phase: it folds every parsed file's harvested
 // names into the project-wide sets and records them, then walks the parse
-// results in entry order, accounts for files whose hash was unchanged, and
-// writes the others in batched transactions.
+// results in entry order, accounts for files whose hash was unchanged, removes
+// the files that are gone, and writes the others in batched transactions, with
+// the unchanged ones whose links they may alter.
 func (h *harness) accountAndWrite(entries []walkEntry, results []*fileResult, hashMap map[string]sqlite.CachedFile) error {
 	for _, fr := range results {
 		if fr != nil {
@@ -957,33 +999,63 @@ func (h *harness) accountAndWrite(entries []walkEntry, results []*fileResult, ha
 		return fmt.Errorf("mark names recorded: %w", err)
 	}
 
-	var batch []*fileResult
+	var changed []*fileResult
+	var cached []string
 	for i, fr := range results {
 		rel := entries[i].rel
-		ex := extract.ForExtension(strings.ToLower(filepath.Ext(rel)))
-
 		if fr != nil && fr.Generated {
-			// Not indexed, and removed from the visit set so
-			// removeStaleFiles evicts any rows a pre-hygiene scan wrote.
+			// Not indexed, and removed from the visit set so any rows a
+			// pre-hygiene scan wrote are evicted with the files that are gone.
 			delete(h.seenPaths, rel)
 			continue
 		}
 		if fr == nil || fr.Oversize || fr.Unchanged {
-			h.accountCachedFile(rel, ex, hashMap)
+			cached = append(cached, rel)
 			continue
 		}
-		h.markHarvested(ex)
+		h.markHarvested(extensionOf(rel))
+		changed = append(changed, fr)
+	}
 
-		batch = append(batch, fr)
-		if len(batch) >= batchSize {
-			if err := h.flushBatch(batch); err != nil {
-				return err
-			}
-			batch = batch[:0]
+	gone := h.unseen(hashMap)
+	h.removed = len(gone)
+
+	relinked, err := h.beginUpdate(changed, gone, hashMap)
+	if err != nil {
+		return err
+	}
+	written := make(map[string]bool, len(relinked))
+	for _, fr := range relinked {
+		written[fr.Rel] = true
+	}
+	for _, rel := range cached {
+		h.accountCachedFile(rel, extensionOf(rel), hashMap, written[rel])
+	}
+	return h.writeBatches(append(changed, relinked...))
+}
+
+// unseen returns the indexed files the walk did not meet.
+func (h *harness) unseen(indexed map[string]sqlite.CachedFile) []string {
+	var out []string
+	for rel := range indexed {
+		if !h.seenPaths[rel] {
+			out = append(out, rel)
 		}
 	}
-	if len(batch) > 0 {
-		return h.flushBatch(batch)
+	slices.Sort(out)
+	return out
+}
+
+func extensionOf(rel string) extract.Extractor {
+	return extract.ForExtension(strings.ToLower(filepath.Ext(rel)))
+}
+
+// writeBatches writes files in transactions of batchSize.
+func (h *harness) writeBatches(files []*fileResult) error {
+	for batch := range slices.Chunk(files, batchSize) {
+		if err := h.flushBatch(batch); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -993,8 +1065,9 @@ func (h *harness) accountAndWrite(entries []walkEntry, results []*fileResult, ha
 // scan — so it counts toward skipped/indexed, joins indexedFiles for the
 // test-association pass, and marks its language harvested so the dead-code gate
 // still sees that language. A file with no registered extractor or no cached row
-// is a no-op.
-func (h *harness) accountCachedFile(rel string, ex extract.Extractor, hashMap map[string]sqlite.CachedFile) {
+// is a no-op. relinked says the file is written again for its links, which
+// lists and stamps it.
+func (h *harness) accountCachedFile(rel string, ex extract.Extractor, hashMap map[string]sqlite.CachedFile, relinked bool) {
 	if ex == nil {
 		return
 	}
@@ -1004,11 +1077,14 @@ func (h *harness) accountCachedFile(rel string, ex extract.Extractor, hashMap ma
 	}
 	h.skipped++
 	h.indexed++
+	h.markHarvested(ex)
+	if relinked {
+		return
+	}
 	h.indexedFiles = append(h.indexedFiles, indexedFile{
 		ID: cached.ID, Path: rel, Language: ex.Language(),
 	})
 	h.unchangedIDs = append(h.unchangedIDs, cached.ID)
-	h.markHarvested(ex)
 }
 
 // restampUnchanged writes startedAt as indexed_at for every file the walk
@@ -1033,7 +1109,7 @@ func (h *harness) flushBatch(batch []*fileResult) error {
 	snapChanged := len(h.changedFileIDs)
 	snapParents := len(h.pendingParents)
 
-	var totalSyms int
+	var totalSyms, totalFiles int
 	failedIdx := -1
 	err := h.idx.InTx(h.ctx, func() error {
 		for i, fr := range batch {
@@ -1042,7 +1118,10 @@ func (h *harness) flushBatch(batch []*fileResult) error {
 				failedIdx = i
 				return fmt.Errorf("%s: %w", fr.Rel, err)
 			}
-			totalSyms += syms
+			if !fr.Relinked {
+				totalSyms += syms
+				totalFiles++
+			}
 		}
 		return nil
 	})
@@ -1068,9 +1147,10 @@ func (h *harness) flushBatch(batch []*fileResult) error {
 	if err != nil {
 		return err
 	}
+	h.keepHashes(h.indexedFiles[snapIndexed:], batch)
 	h.symbols += totalSyms
-	h.indexed += len(batch)
-	h.changed += len(batch)
+	h.indexed += totalFiles
+	h.changed += totalFiles
 	return nil
 }
 
@@ -1087,7 +1167,10 @@ type fileResult struct {
 	Oversize bool
 	// Unchanged marks a file parsed for its names alone: the index already
 	// holds this version of it.
-	Unchanged         bool
+	Unchanged bool
+	// Relinked marks an unchanged file written again because it mentions a name
+	// another file's change gave a new meaning; see beginUpdate.
+	Relinked          bool
 	Language          string
 	Source            []byte
 	Hash              string
@@ -1125,47 +1208,69 @@ const batchSize = 100
 // file's language, check the size cap, skip an unchanged hash, parse, record
 // the names, and only then write. A file's own failure is soft, a warning. A
 // failure to record names writes none of the files, so the next update or
-// scan still sees them as changed.
-func (h *harness) processFiles(root string, rels []string) error {
-	for batch := range slices.Chunk(rels, batchSize) {
-		results := make([]*fileResult, len(batch))
-		for i, rel := range batch {
-			h.seenPaths[rel] = true
-			if results[i] = h.parseFile(filepath.Join(root, rel), rel); results[i] != nil {
-				h.partitionHarvestedNames(results[i])
-			}
+// scan still sees them as changed. removed files leave the index, and files an
+// earlier update left unfinished are done again.
+func (h *harness) processFiles(root string, rels, removed []string) error {
+	known, err := h.preloadHashes()
+	if err != nil {
+		return err
+	}
+	rels = append(rels, unfinished(root, known, rels, removed)...)
+	var changed []*fileResult
+	for _, rel := range rels {
+		h.seenPaths[rel] = true
+		fr := h.parseFile(filepath.Join(root, rel), rel)
+		if fr == nil {
+			continue
 		}
-		if err := h.recordNames(); err != nil {
-			return err
-		}
-		for i, rel := range batch {
-			h.commitFile(rel, results[i])
+		h.partitionHarvestedNames(fr)
+		switch {
+		case fr.Generated:
+			// Evict it: a file regenerated with the marker leaves the index.
+			delete(h.seenPaths, rel)
+			removed = append(removed, rel)
+		case !fr.Oversize:
+			changed = append(changed, fr)
 		}
 	}
+	if err := h.recordNames(); err != nil {
+		return err
+	}
+	relinked, err := h.beginUpdate(changed, removed, known)
+	if err != nil {
+		return err
+	}
+	h.removed = len(removed)
+	for _, fr := range changed {
+		h.commitFile(fr)
+	}
+	if err := h.writeBatches(relinked); err != nil {
+		return err
+	}
+	h.listUnwritten(known, removed)
 	return nil
 }
 
-// commitFile writes one parsed file, or evicts it when it has become a
-// generated one.
-func (h *harness) commitFile(rel string, fr *fileResult) {
-	if fr == nil || fr.Oversize {
-		return
+// listUnwritten lists the indexed files a live update leaves alone.
+func (h *harness) listUnwritten(known map[string]sqlite.CachedFile, removed []string) {
+	skip := make(map[string]bool, len(h.indexedFiles)+len(removed))
+	for _, f := range h.indexedFiles {
+		skip[f.Path] = true
 	}
-	if fr.Generated {
-		// Incremental scans have no stale-removal pass; evict directly
-		// so a file regenerated with the marker leaves the index. The
-		// removed counter makes the eviction visible in the result and
-		// triggers the summary regeneration.
-		delete(h.seenPaths, rel)
-		if err := h.idx.DeleteFile(h.ctx, rel); err != nil {
-			h.addWarning(warnWriteFailed, "%s (%v)", rel, err)
-			return
+	for _, rel := range removed {
+		skip[rel] = true
+	}
+	for rel, f := range known {
+		if ex := extensionOf(rel); ex != nil && !skip[rel] {
+			h.unwritten = append(h.unwritten, indexedFile{ID: f.ID, Path: rel, Language: ex.Language()})
 		}
-		h.removed++
-		return
 	}
+}
+
+// commitFile writes one parsed file.
+func (h *harness) commitFile(fr *fileResult) {
 	if err := h.writeFileResult(fr); err != nil {
-		h.addWarning(warnWriteFailed, "%s (%v)", rel, err)
+		h.addWarning(warnWriteFailed, "%s (%v)", fr.Rel, err)
 		return
 	}
 	h.indexed++
@@ -1201,18 +1306,19 @@ func (h *harness) writeFileResult(fr *fileResult) error {
 		h.changedFileIDs = h.changedFileIDs[:snapChanged]
 		return err
 	}
+	h.keepHashes(h.indexedFiles[snapIndexed:], []*fileResult{fr})
 	h.symbols += symsWritten
 	return nil
 }
 
 // writeFileInner persists one file's symbols and buffers its edges.
 // Must be called inside an active transaction. Returns the number of
-// symbols written.
+// symbols written. The file's hash stays blank until finishUpdate: its links
+// are not in yet.
 func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 	fileID, err := h.idx.WriteFile(h.ctx, &model.File{
 		Path:      fr.Rel,
 		Language:  fr.Language,
-		Hash:      fr.Hash,
 		Symbols:   len(fr.Symbols),
 		IndexedAt: h.startedAt.UTC(),
 	})
@@ -1316,59 +1422,83 @@ func (h *harness) pruneRemovedSymbols(fr *fileResult, fileID int64, idByQualifie
 	return nil
 }
 
-// removeStaleFiles deletes index entries for files that were not seen
-// during this walk (deleted from disk, or now excluded by ignore rules).
-// FK CASCADE on sense_symbols cleans up symbols and their edges;
-// DeleteFile first detaches cross-file parent links into the doomed
-// symbols (parent_id has no ON DELETE action).
-func (h *harness) removeStaleFiles() error {
-	tracked, err := h.idx.FilePaths(h.ctx)
-	if err != nil {
-		return fmt.Errorf("list tracked files: %w", err)
-	}
-	var stale []string
-	for _, p := range tracked {
-		if !h.seenPaths[p] {
-			stale = append(stale, p)
-		}
-	}
-	if len(stale) == 0 {
-		return nil
-	}
-	err = h.idx.InTx(h.ctx, func() error {
-		for _, p := range stale {
-			if err := h.idx.DeleteFile(h.ctx, p); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("remove stale files: %w", err)
-	}
-	h.removed = len(stale)
-	return nil
-}
+// baseLink is one superclass of one class, and the file that says so.
+type baseLink struct{ child, base, path string }
 
 // buildAncestry derives the class-ancestry map (child qualified name → direct
-// superclass qualified names) from the pending `inherits` edges, so the
-// resolver can bind an inherited-method call (`Sub#m` with no own `Sub#m`) to
-// the nearest `Ancestor#m`. Built from the in-memory edge buffer — no DB round
-// trip — and keyed by the same qualified names the targets carry. unread adds
-// the bases of files this scan did not read (syncSwiftFacts).
-func (h *harness) buildAncestry(ix *resolve.Index, unread []pendingEdge) map[string][]string {
-	ancestry := make(map[string][]string)
+// superclass qualified names), so the resolver can bind an inherited-method call
+// (`Sub#m` with no own `Sub#m`) to the nearest `Ancestor#m`. The files just
+// parsed give theirs as pending edges, unread adds the Swift files this scan did
+// not read (syncSwiftFacts), and persisted those of every other language.
+//
+// A pending base goes by the name of the class it resolves to, as a persisted
+// one does, not as written: `Tar < Strategy` inside Compression has
+// Compression::Strategy as base. Bases are listed by file, so a class opened
+// in several gives the same list whichever were parsed.
+func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unread []pendingEdge, persisted []baseLink) map[string][]string {
+	paths := make(map[int64]string, len(h.indexedFiles))
+	for _, f := range h.indexedFiles {
+		paths[f.ID] = f.Path
+	}
+	qualified := make(map[int64]string, len(refs))
+	for _, r := range refs {
+		qualified[r.ID] = r.Qualified
+		paths[r.FileID] = r.Path
+	}
+	links := persisted
 	for _, edges := range [][]pendingEdge{h.pendingEdges, unread} {
 		for i := range edges {
 			pe := &edges[i]
-			if pe.Kind == model.EdgeInherits && pe.SourceQualified != "" && pe.TargetName != "" {
-				// A C# or Kotlin base is written by its simple name; the walk needs it qualified.
-				base := ix.BaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
-				ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], base)
+			if pe.Kind != model.EdgeInherits || pe.SourceQualified == "" || pe.TargetName == "" {
+				continue
 			}
+			base := ix.BaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
+			if !ix.IsSwiftFile(pe.FileID) {
+				r, ok := ix.Resolve(pe.request())
+				if !ok {
+					continue // a base outside the repo has no methods to find
+				}
+				base = qualified[r.SymbolID]
+			}
+			links = append(links, baseLink{pe.SourceQualified, base, paths[pe.FileID]})
 		}
 	}
+	slices.SortStableFunc(links, func(a, b baseLink) int { return model.CompareWalk(a.path, b.path) })
+	ancestry := map[string][]string{}
+	for _, l := range links {
+		ancestry[l.child] = append(ancestry[l.child], l.base)
+	}
 	return ancestry
+}
+
+// persistedBases loads the superclasses the index holds for the files this scan
+// did not read. Swift keeps its own table, and a Go type's inherits links are
+// the interfaces it satisfies.
+func (h *harness) persistedBases(refs []model.SymbolRef) ([]baseLink, error) {
+	edges, err := h.idx.EdgesOfKind(h.ctx, model.EdgeInherits)
+	if err != nil {
+		return nil, fmt.Errorf("load superclasses: %w", err)
+	}
+	changed := make(map[int64]bool, len(h.changedFileIDs))
+	for _, id := range h.changedFileIDs {
+		changed[id] = true
+	}
+	byID := make(map[int64]model.SymbolRef, len(refs))
+	for _, r := range refs {
+		byID[r.ID] = r
+	}
+	var bases []baseLink
+	for _, e := range edges {
+		if e.SourceID == nil || changed[e.FileID] {
+			continue
+		}
+		child := byID[*e.SourceID]
+		if child.Language == "go" || child.Language == "swift" {
+			continue
+		}
+		bases = append(bases, baseLink{child.Qualified, byID[e.TargetID].Qualified, child.Path})
+	}
+	return bases, nil
 }
 
 // resolveAndWriteEdges is the resolve phase: after walkTree has
@@ -1395,44 +1525,6 @@ func (h *harness) buildAncestry(ix *resolve.Index, unread []pendingEdge) map[str
 // single commit is reasonable at pitch-target sizes (≤30K symbols,
 // ≤120K edges ⇒ low-MB range, commits in milliseconds). Much larger
 // repos will want a batched commit strategy; not this card's job.
-// mixinExpansionConfidence is the confidence of a synthesized model ->
-// collaborator edge inferred through an acts_as_* macro. It is a real but
-// two-hop-inferred relationship, so it sits at convention strength: above the
-// blast/graph default floor (it surfaces) but below a directly-written
-// association (a literal has_many would outrank it).
-const mixinExpansionConfidence = 0.8
-
-// isActsAsMacroQualified reports whether a qualified symbol name is an acts_as_*
-// plugin macro method — i.e. its final method segment (after the last `#` or `.`)
-// begins with "acts_as_". `Redmine::Acts::Watchable::ClassMethods#acts_as_watchable`
-// qualifies; a plain class or a non-macro method does not.
-func isActsAsMacroQualified(qualified string) bool {
-	seg := qualified
-	if i := strings.LastIndexAny(seg, "#."); i >= 0 {
-		seg = seg[i+1:]
-	}
-	return strings.HasPrefix(seg, "acts_as_")
-}
-
-// isCollaboratorTarget reports whether a qualified name is a plain class the
-// mixin wires the model to (Attachment, Watcher), as opposed to the macro's own
-// helper modules. It rejects method references (`#`/`.`) and the InstanceMethods/
-// ClassMethods mixin sub-modules, which carry behavior but are not the
-// dependency a teardown audit cares about.
-func isCollaboratorTarget(qualified string) bool {
-	if qualified == "" || strings.ContainsAny(qualified, "#.") {
-		return false
-	}
-	seg := qualified
-	if i := strings.LastIndex(seg, "::"); i >= 0 {
-		seg = seg[i+2:]
-	}
-	if seg == "" || seg[0] < 'A' || seg[0] > 'Z' {
-		return false
-	}
-	return seg != "InstanceMethods" && seg != "ClassMethods"
-}
-
 func (h *harness) resolveAndWriteEdges() error {
 	// Before the early return: a file edited down to no edges must still
 	// replace what is stored of it (file_table.go).
@@ -1451,7 +1543,11 @@ func (h *harness) resolveAndWriteEdges() error {
 	if err != nil {
 		return fmt.Errorf("load symbols for edge resolution: %w", err)
 	}
-	resolver := h.buildResolver(refs, ts, swift)
+	bases, err := h.persistedBases(refs)
+	if err != nil {
+		return err
+	}
+	resolver := h.buildResolver(refs, ts, swift, bases)
 	fields, err := h.buildFieldTypes(refs)
 	if err != nil {
 		return err
@@ -1459,27 +1555,13 @@ func (h *harness) resolveAndWriteEdges() error {
 	resolver.WithFieldTypes(fields)
 
 	qualByID := make(map[int64]string, len(refs))
-	fileByID := make(map[int64]int64, len(refs))
 	for _, ref := range refs {
 		qualByID[ref.ID] = ref.Qualified
-		fileByID[ref.ID] = ref.FileID
 	}
-	// Mixin-macro expansion state: a model that invokes an acts_as_* macro
-	// depends on the collaborator classes the macro wires in (acts_as_attachable
-	// -> Attachment), but that link is two hops (model -> macro -> collaborator)
-	// and a grep-invisible one — the model never names the collaborator. Collect
-	// the callers of each macro and the collaborator classes each macro reaches,
-	// then synthesize the direct model -> collaborator edges so blast/graph
-	// surface the model as a first-class dependent.
-	macroCallers := map[int64][]int64{}       // macro symbol ID -> model source IDs
-	macroCollaborators := map[int64][]int64{} // macro symbol ID -> collaborator class IDs
-
 	st := &edgeResolveState{
-		resolver:           resolver,
-		qualByID:           qualByID,
-		macroCallers:       macroCallers,
-		macroCollaborators: macroCollaborators,
-		swiftWritten:       map[edgeKey]float64{},
+		resolver:     resolver,
+		qualByID:     qualByID,
+		swiftWritten: map[edgeKey]float64{},
 	}
 	err = h.idx.InTx(h.ctx, func() error {
 		// The changed files' own edges are rewritten below from the fresh
@@ -1512,14 +1594,6 @@ func (h *harness) resolveAndWriteEdges() error {
 				return err
 			}
 		}
-
-		// Synthesize the direct model -> collaborator edges bridged by each
-		// shared acts_as_* macro.
-		n, werr := h.writeMixinExpansionEdges(edgeStmt, macroCallers, macroCollaborators, fileByID)
-		if werr != nil {
-			return werr
-		}
-		st.written += n
 		return nil
 	})
 	if err != nil {
@@ -1538,8 +1612,6 @@ type edgeResolveState struct {
 	resolver           *resolve.Index
 	edgeStmt           *sql.Stmt
 	qualByID           map[int64]string
-	macroCallers       map[int64][]int64
-	macroCollaborators map[int64][]int64
 	written, ambiguous int
 	drops              dropCounts
 	// swiftWritten is the confidence each Swift edge was last written at; see
@@ -1619,19 +1691,7 @@ func (h *harness) dbGoEmbeddings(qualByID map[int64]string) (map[string][]string
 // resolveOnePending resolves and writes one pending edge, returning the
 // bound target symbol id (0 when the edge dropped).
 func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64, error) {
-	req := resolve.Request{
-		Target:                pe.TargetName,
-		Kind:                  pe.Kind,
-		SourceFileID:          pe.FileID,
-		SourceQualified:       pe.SourceQualified,
-		SourceParentQualified: pe.SourceParentQualified,
-		BaseConfidence:        pe.Confidence,
-		TargetImportPath:      pe.TargetImportPath,
-		TargetInPackage:       pe.TargetInPackage,
-		FieldChain:            pe.FieldChain,
-		Labels:                pe.Labels,
-		Usings:                pe.Usings,
-	}
+	req := pe.request()
 	// A mediator send reaches every handler's copy of its message symbol.
 	if refs := st.resolver.MediatorTargets(req); len(refs) > 0 {
 		for _, ref := range refs {
@@ -1649,9 +1709,6 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 	if r.Ambiguous {
 		st.ambiguous++
 	}
-	// Bucket the edge for mixin expansion (model -> macro / macro ->
-	// collaborator), both keyed by the macro's symbol ID.
-	recordMixinEdge(pe.SourceID, r.SymbolID, pe.SourceQualified, st.qualByID, st.macroCallers, st.macroCollaborators)
 	return r.SymbolID, h.writeResolvedEdge(st, pe, r.SymbolID, r.Confidence)
 }
 
@@ -1707,12 +1764,12 @@ func (d *dropCounts) record(external bool) {
 // the inherits ancestry, and, only when some pending edge carries an
 // import-path annotation, the go.mod module table and/or the TS/JS module table
 // (each disk walk is skipped entirely when no edge of its language needs it).
-func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swiftFacts) *resolve.Index {
+func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swiftFacts, bases []baseLink) *resolve.Index {
 	resolver := resolve.NewIndex(refs)
 	if files := h.swiftFiles(); len(files) > 0 {
 		resolver.WithSwift(files, h.collectSwiftPackages()).WithSwiftSignatures(swift.signatures)
 	}
-	resolver.WithInheritance(h.buildAncestry(resolver, swift.unread))
+	resolver.WithInheritance(h.buildAncestry(resolver, refs, swift.unread, bases))
 	h.goLaneActive = false
 	tsLane, rustLane := false, false
 	for i := range h.pendingEdges {
@@ -1739,59 +1796,4 @@ func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swif
 		resolver.WithTSFiles(ts.files).WithTSModules(h.collectTSModules()).WithTSReexports(ts.reexports)
 	}
 	return resolver
-}
-
-// recordMixinEdge buckets a resolved edge for later mixin expansion, keyed by
-// the macro's symbol ID. A model -> macro edge (the target is an acts_as_* macro)
-// records the calling model; a macro -> collaborator edge (the source is the
-// macro, the target a plain class) records the collaborator. Any other edge is
-// ignored.
-func recordMixinEdge(sourceID, targetID int64, sourceQual string, qualByID map[int64]string, callers, collaborators map[int64][]int64) {
-	switch {
-	case isActsAsMacroQualified(qualByID[targetID]):
-		callers[targetID] = append(callers[targetID], sourceID)
-	case isActsAsMacroQualified(sourceQual) && isCollaboratorTarget(qualByID[targetID]):
-		collaborators[sourceID] = append(collaborators[sourceID], targetID)
-	}
-}
-
-// writeMixinExpansionEdges synthesizes a direct model -> collaborator composes
-// edge for every model/collaborator pair bridged by a shared acts_as_* macro,
-// deduped per pair (a model reaching the same collaborator through one macro is
-// written once). Returns the number of edges written.
-func (h *harness) writeMixinExpansionEdges(edgeStmt *sql.Stmt, callers, collaborators map[int64][]int64, fileByID map[int64]int64) (int, error) {
-	written := 0
-	seen := map[[2]int64]bool{}
-	for macroID, srcs := range callers {
-		collabs := collaborators[macroID]
-		for _, src := range srcs {
-			for _, tgt := range collabs {
-				// A zero src is the int64Ptr nil-pointer sentinel for a
-				// file-level edge (e.g. an acts_as_* macro invoked inside an
-				// RSpec describe block, which has no enclosing model symbol).
-				// ExecEdgeStmt dereferences *SourceID, so the source must be
-				// non-zero here, just as the main resolve loop only calls it
-				// behind an `edge.SourceID != nil` guard. A file-level caller
-				// also has no model to attribute the collaborator dependency to,
-				// so dropping it loses nothing.
-				key := [2]int64{src, tgt}
-				if src == 0 || src == tgt || seen[key] {
-					continue
-				}
-				seen[key] = true
-				edge := &model.Edge{
-					SourceID:   int64Ptr(src),
-					TargetID:   tgt,
-					Kind:       model.EdgeComposes,
-					FileID:     fileByID[src],
-					Confidence: mixinExpansionConfidence,
-				}
-				if _, werr := sqlite.ExecEdgeStmt(h.ctx, edgeStmt, edge); werr != nil {
-					return written, fmt.Errorf("write mixin-expansion edge source=%d target=%d: %w", src, tgt, werr)
-				}
-				written++
-			}
-		}
-	}
-	return written, nil
 }

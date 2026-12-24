@@ -93,7 +93,7 @@ func TestPromoteEmbeddedMethods(t *testing.T) {
 		1: {2},
 	}
 
-	promoteEmbeddedMethods(outer, 1, map[int64]map[string]bool{}, embeddings, structs, nil, 3)
+	promoteEmbeddedMethodSets(structs, nil, embeddings)
 
 	if !hasMethod(outer.methods, "Read") {
 		t.Error("expected Read promoted from embedded struct")
@@ -106,20 +106,24 @@ func TestPromoteEmbeddedMethods(t *testing.T) {
 	}
 }
 
-func TestPromoteEmbeddedMethodsDepthLimit(t *testing.T) {
-	a := &structInfo{methods: map[string]arity{}}
-	b := &structInfo{methods: map[string]arity{}}
-	c := &structInfo{methods: map[string]arity{"Deep": {}}}
-
-	structs := map[int64]*structInfo{1: a, 2: b, 3: c}
-	embeddings := map[int64][]int64{1: {2}, 2: {3}}
-
-	promoteEmbeddedMethods(a, 1, map[int64]map[string]bool{}, embeddings, structs, nil, 1)
-
-	// Depth=1 means we only go one hop. b's methods get promoted,
-	// but c's methods should not (they need depth=2).
-	if hasMethod(a.methods, "Deep") {
-		t.Error("expected depth limit to prevent promoting from 2 hops away")
+// The method four levels down reaches the outermost struct whichever id comes
+// first, and structs that embed one another do not loop.
+func TestPromoteEmbeddedMethodsThroughAnyDepth(t *testing.T) {
+	for _, order := range [][]int64{{1, 2, 3, 4, 5}, {5, 4, 3, 2, 1}} {
+		structs, embeddings := map[int64]*structInfo{}, map[int64][]int64{}
+		for i, id := range order {
+			structs[id] = mkStruct(id)
+			if i > 0 {
+				embeddings[order[i-1]] = []int64{id}
+			}
+		}
+		last := order[len(order)-1]
+		structs[last] = mkStruct(last, "Deep")
+		embeddings[last] = []int64{order[0]}
+		promoteEmbeddedMethodSets(structs, nil, embeddings)
+		if !hasMethod(structs[order[0]].methods, "Deep") {
+			t.Errorf("ids %v: Deep did not reach the outermost struct", order)
+		}
 	}
 }
 
@@ -328,7 +332,7 @@ func TestLoadEmbeddingsSkipsNilSource(t *testing.T) {
 func TestPromoteEmbeddedMethodsUnknownTarget(t *testing.T) {
 	st := &structInfo{methods: map[string]arity{"Own": {}}}
 	structs := map[int64]*structInfo{1: st}
-	promoteEmbeddedMethods(st, 1, map[int64]map[string]bool{}, map[int64][]int64{1: {99}}, structs, nil, 3)
+	promoteEmbeddedMethodSets(structs, nil, map[int64][]int64{1: {99}})
 	if len(st.methods) != 1 {
 		t.Errorf("unknown embed target must contribute nothing, got %v", st.methods)
 	}

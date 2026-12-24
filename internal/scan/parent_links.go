@@ -134,9 +134,8 @@ func (h *harness) containersByName() (map[string][]sqlite.ContainerRef, error) {
 	return byQualified, nil
 }
 
-// lessContainerRef orders candidates by (path, line, id) ascending. The
-// id is a last-resort total-order key; ties above it mean the same
-// declaration site.
+// lessContainerRef orders candidates by (path, line, name) ascending. A file
+// holds each name once, so no two are equal.
 func lessContainerRef(a, b *sqlite.ContainerRef) bool {
 	if a.Path != b.Path {
 		return a.Path < b.Path
@@ -144,18 +143,21 @@ func lessContainerRef(a, b *sqlite.ContainerRef) bool {
 	if a.Line != b.Line {
 		return a.Line < b.Line
 	}
-	return a.ID < b.ID
+	return a.Qualified < b.Qualified
 }
 
 // resolvePhase drains the two finalize resolutions in their required
-// order — edges, then parent links — so the full and incremental
-// pipelines cannot drift apart. Parent links must land before
-// satisfyInterfaces (full scan only), which re-reads symbols from the DB.
+// order: edges, with the ones acts_as_* macros imply, then parent links.
+// Parent links must land before satisfyInterfaces, which re-reads symbols
+// from the DB.
 func (h *harness) resolvePhase() error {
 	if err := h.linkExtensionSources(); err != nil {
 		return err
 	}
 	if err := h.resolveAndWriteEdges(); err != nil {
+		return err
+	}
+	if err := h.expandMixins(); err != nil {
 		return err
 	}
 	return h.resolveParentLinks()

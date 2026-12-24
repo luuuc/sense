@@ -238,11 +238,21 @@ func (s *Service) Writing() bool {
 // owns freshness) or for an empty path set. Embeddings are intentionally
 // skipped: repair restores structure on the hot path; the watcher's
 // embed controller closes embedding debt in the background.
+//
+// A query is waiting, so it gives up when ctx ends, even while a batch holds the
+// write mutex. The watcher has the same edit to do, and an update that was cut
+// short is finished by the next one.
 func (s *Service) RepairFiles(ctx context.Context, rels []string) error {
 	if len(rels) == 0 || !s.Writing() {
 		return nil
 	}
-	s.writeMu.Lock()
+	for !s.writeMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 	defer s.writeMu.Unlock()
 
 	// Re-check under the write mutex: Stop closes the adapter while holding
@@ -258,15 +268,14 @@ func (s *Service) RepairFiles(ctx context.Context, rels []string) error {
 		defer s.embedCtl.Start()
 	}
 	_, err := scan.RunIncremental(ctx, scan.IncrementalOptions{
-		Root:              s.root,
-		Idx:               s.adapter,
-		Matcher:           s.matcher,
-		MaxFileSizeKB:     s.maxFileSizeKB,
-		EmbeddingsEnabled: false,
-		Output:            io.Discard,
-		Warnings:          io.Discard,
-		Changed:           rels,
-		Parsers:           s.parsers,
+		Root:          s.root,
+		Idx:           s.adapter,
+		Matcher:       s.matcher,
+		MaxFileSizeKB: s.maxFileSizeKB,
+		Output:        io.Discard,
+		Warnings:      io.Discard,
+		Changed:       rels,
+		Parsers:       s.parsers,
 	})
 	return err
 }

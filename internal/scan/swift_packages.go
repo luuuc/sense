@@ -86,12 +86,8 @@ func (h *harness) syncSwiftFacts() swiftFacts {
 // inherits from, so the resolver has to know the whole chain.
 func (h *harness) syncSwiftBases(files map[string]int64) []pendingEdge {
 	read := map[int64]string{}
-	var swiftFile int64 // any file the resolver knows is Swift
 	for _, f := range h.indexedFiles {
 		read[f.ID] = f.Path
-		if f.Language == "swift" {
-			swiftFile = f.ID
-		}
 	}
 	rows := map[string][]swiftBase{}
 	for i := range h.pendingEdges {
@@ -107,7 +103,7 @@ func (h *harness) syncSwiftBases(files map[string]int64) []pendingEdge {
 			continue // its pending edges say so already (buildAncestry)
 		}
 		for _, b := range stored {
-			unread = append(unread, pendingEdge{FileID: swiftFile, SourceQualified: b.Type, TargetName: b.Base, Kind: model.EdgeInherits})
+			unread = append(unread, pendingEdge{FileID: files[p], SourceQualified: b.Type, TargetName: b.Base, Kind: model.EdgeInherits})
 		}
 	}
 	return unread

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -268,8 +269,8 @@ func TestSymbolRefs(t *testing.T) {
 	ctx := context.Background()
 
 	fid := seedFile(t, a, "app.go", "go", "h1")
-	seedSymbol(t, a, fid, "Order", "pkg.Order", "class")
 	seedSymbol(t, a, fid, "Process", "pkg.Process", "function")
+	seedSymbol(t, a, fid, "Order", "pkg.Order", "class")
 
 	refs, err := a.SymbolRefs(ctx)
 	if err != nil {
@@ -278,9 +279,9 @@ func TestSymbolRefs(t *testing.T) {
 	if len(refs) != 2 {
 		t.Fatalf("SymbolRefs len = %d, want 2", len(refs))
 	}
-	// Should be ordered by id ascending
-	if refs[0].ID >= refs[1].ID {
-		t.Error("SymbolRefs not ordered by ascending id")
+	// The shorter name comes first, though it was written last.
+	if refs[0].Qualified != "pkg.Order" {
+		t.Errorf("first ref = %s, want pkg.Order", refs[0].Qualified)
 	}
 	seen := map[string]bool{}
 	for _, r := range refs {
@@ -291,6 +292,31 @@ func TestSymbolRefs(t *testing.T) {
 	}
 	if !seen["pkg.Process"] {
 		t.Error("missing ref for pkg.Process")
+	}
+}
+
+// The order is the tree's, whatever order the files were written in, and the one
+// CompareWalk gives: the resolver takes the first of several matches, and the
+// scan sorts superclasses with the other.
+func TestSymbolRefsFollowTheTree(t *testing.T) {
+	a := openTestDB(t)
+	var want []string
+	for _, path := range []string{"foo_b.rb", "foo.rb", "z.rb", "foo/bar.rb", "foo-a/x.rb", "foo/bar/x.rb", "a.rb"} {
+		seedSymbol(t, a, seedFile(t, a, path, "ruby", "h"), "Order", "Order", "class")
+		want = append(want, path)
+	}
+	slices.SortFunc(want, model.CompareWalk)
+
+	refs, err := a.SymbolRefs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range refs {
+		got = append(got, r.Path)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("paths = %v, want %v", got, want)
 	}
 }
 

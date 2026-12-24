@@ -371,12 +371,12 @@ func pickRepresentative(symbols []model.Symbol, connectivity map[int64]int) mode
 		s := &symbols[i]
 		conn := connectivity[s.ID]
 		if classLevelKinds[s.Kind] {
-			if bestClass == nil || conn > bestClassConn || (conn == bestClassConn && s.ID < bestClass.ID) {
+			if bestClass == nil || conn > bestClassConn || (conn == bestClassConn && declaredBefore(s, bestClass)) {
 				bestClass = s
 				bestClassConn = conn
 			}
 		}
-		if bestAny == nil || conn > bestAnyConn || (conn == bestAnyConn && s.ID < bestAny.ID) {
+		if bestAny == nil || conn > bestAnyConn || (conn == bestAnyConn && declaredBefore(s, bestAny)) {
 			bestAny = s
 			bestAnyConn = conn
 		}
@@ -386,6 +386,14 @@ func pickRepresentative(symbols []model.Symbol, connectivity map[int64]int) mode
 		return *bestClass
 	}
 	return *bestAny
+}
+
+// declaredBefore orders two symbols of one file by line, then name.
+func declaredBefore(a, b *model.Symbol) bool {
+	if a.LineStart != b.LineStart {
+		return a.LineStart < b.LineStart
+	}
+	return a.Qualified < b.Qualified
 }
 
 // clearTemporalEdges removes all existing temporal edges before re-computing.

@@ -59,9 +59,9 @@ func TestPruneFileSymbolsDetachesCrossFileChildren(t *testing.T) {
 }
 
 // DeleteParsedEdges spans more files than one 500-id chunk, and deletes only
-// the kinds a parse owns: file-level edges and the symbols' calls edges go,
-// an inherits edge written by another pass stays.
-func TestDeleteParsedEdgesKeepsOtherPassesEdges(t *testing.T) {
+// what an update writes back: the temporal edge comes from git history, which a
+// live update does not read, so it stays.
+func TestDeleteParsedEdgesKeepsTemporalEdges(t *testing.T) {
 	db := openFaultDB(t)
 	a := &Adapter{db: db}
 	pruneFixture(t, db,
@@ -70,7 +70,8 @@ func TestDeleteParsedEdgesKeepsOtherPassesEdges(t *testing.T) {
 			(10, 1, 'A', 'A', 'class', 1, 5), (11, 1, 'run', 'A#run', 'method', 2, 3)`,
 		`INSERT INTO sense_edges (source_id, target_id, kind, file_id, confidence) VALUES
 			(NULL, 10, 'calls', 1, 0.8), (NULL, 10, 'calls', 1, 0.8),
-			(11, 10, 'calls', 1, 1.0), (10, 10, 'inherits', 1, 0.9)`,
+			(11, 10, 'calls', 1, 1.0), (10, 10, 'inherits', 1, 0.9),
+			(11, 10, 'tests', 1, 0.8), (11, 10, 'composes', 1, 0.8), (11, 10, 'temporal', 1, 0.5)`,
 	)
 	ids := make([]int64, 600)
 	for i := range ids {
@@ -81,11 +82,11 @@ func TestDeleteParsedEdgesKeepsOtherPassesEdges(t *testing.T) {
 	if err := a.DeleteParsedEdges(context.Background(), ids); err != nil {
 		t.Fatalf("DeleteParsedEdges: %v", err)
 	}
-	if n := countRows(t, db, `SELECT count(*) FROM sense_edges WHERE kind = 'calls'`); n != 0 {
-		t.Errorf("calls edges left = %d, want 0", n)
+	if n := countRows(t, db, `SELECT count(*) FROM sense_edges WHERE kind <> 'temporal'`); n != 0 {
+		t.Errorf("edges left = %d, want 0", n)
 	}
-	if n := countRows(t, db, `SELECT count(*) FROM sense_edges WHERE kind = 'inherits'`); n != 1 {
-		t.Errorf("inherits edges = %d, want 1 (owned by another pass)", n)
+	if n := countRows(t, db, `SELECT count(*) FROM sense_edges WHERE kind = 'temporal'`); n != 1 {
+		t.Errorf("temporal edges = %d, want 1", n)
 	}
 }
 

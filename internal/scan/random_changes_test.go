@@ -1,0 +1,592 @@
+package scan_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"io/fs"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/luuuc/sense/internal/config"
+	"github.com/luuuc/sense/internal/extract"
+	"github.com/luuuc/sense/internal/ignore"
+	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
+	"github.com/luuuc/sense/internal/sqlite"
+)
+
+// An updated index must equal the one a rebuild of the same tree gives. The
+// test edits a small multi-language tree at random, brings the index up to date
+// after each round, and compares it with a rebuild. Seeds are fixed, so a
+// failure repeats.
+//
+// Left out: temporal links, which only a full scan computes, and rounds that
+// hold a file with a syntax error, whose old symbols are kept on purpose until
+// it parses again.
+const (
+	randomRounds      = 10
+	randomOpsPerRound = 4
+	randomSeeds       = 8
+	// randomMoreLanguages is how many of the seeds, the last ones, start from
+	// newMoreLanguagesTree.
+	randomMoreLanguages = 2
+)
+
+func TestRandomChangesMatchARebuild(t *testing.T) {
+	useFakeEmbedder(t)
+	updates := map[string]func(*randomTree){
+		"scan": (*randomTree).updateByScan,
+		"live": (*randomTree).updateLive,
+	}
+	for name, update := range updates {
+		for seed := range uint64(randomSeeds) {
+			t.Run(fmt.Sprintf("%s/%d", name, seed), func(t *testing.T) {
+				t.Parallel() // the runs only read the embedder swapped above
+				newTree := newRandomTree
+				if seed >= randomSeeds-randomMoreLanguages {
+					newTree = newMoreLanguagesTree
+				}
+				tree := newTree(t, seed)
+				update(tree)
+				for round := range randomRounds {
+					ops := tree.change()
+					update(tree)
+					if tree.broken != "" {
+						continue
+					}
+					if diff := diffLines(tree.rebuilt(), tree.dump(".sense")); len(diff) > 0 {
+						t.Errorf("round %d (%s) differs from a rebuild:\n  %s",
+							round, strings.Join(ops, ", "), strings.Join(diff[:min(len(diff), 40)], "\n  "))
+					}
+				}
+			})
+		}
+	}
+}
+
+// Known exception: a new path alias in tsconfig.json links files whose own text
+// did not change, and neither update reads them again. Only a rebuild does.
+func TestTSConfigPathsNeedARebuild(t *testing.T) {
+	useFakeEmbedder(t)
+	tree := newRandomTree(t, 0)
+	tree.repo.Write("src/alias.ts", "import { fetchAll as get } from '@lib/http'\n\nexport function viaAlias() {\n  return get()\n}\n")
+	tree.updateByScan()
+	tree.repo.Write("tsconfig.json", `{"compilerOptions": {"baseUrl": ".", "paths": {"@lib/*": ["src/*"]}}}`)
+	tree.updateByScan()
+	missing := "missing link calls src/alias.ts viaAlias -> src/http.ts fetchAll line 4 confidence 1.0"
+	if !slices.Contains(diffLines(tree.rebuilt(), tree.dump(".sense")), missing) {
+		t.Error("the updated index has the aliased link: this exception is gone, delete the test")
+	}
+}
+
+// randomTree is a working tree under random edits, and its index.
+type randomTree struct {
+	t      *testing.T
+	repo   *scantest.Repo
+	rng    *rand.Rand
+	step   int
+	broken string            // the file holding a syntax error, if any
+	seen   map[string]string // the live update's last view: path to content
+}
+
+func newRandomTree(t *testing.T, seed uint64) *randomTree {
+	files := map[string]string{
+		// Present from the start, so no scan is a first run that sets up AI tools.
+		".sense/config.yml":  "ignore: []\n",
+		".gitignore":         "*.log\n",
+		"go.mod":             "module example.com/app\n\ngo 1.24\n",
+		"go/store/store.go":  "package store\n\ntype Store interface {\n\tGet(id int) string\n\tPut(id int, v string)\n}\n\nfunc Open() string { return \"\" }\n",
+		"go/mem/mem.go":      "package mem\n\ntype Mem struct{}\n\nfunc (m *Mem) Get(id int) string { return \"\" }\n\nfunc (m *Mem) Put(id int, v string) {}\n\nfunc New() *Mem { return &Mem{} }\n",
+		"go/mem/mem_test.go": "package mem\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) { New() }\n",
+		"go/disk/disk.go":    "package disk\n\ntype Disk struct{}\n\nfunc (d Disk) Get(id int) string { return \"\" }\n\nfunc New() *Disk { return &Disk{} }\n",
+		"go/api/api.go":      "package api\n\nimport (\n\t\"example.com/app/go/disk\"\n\t\"example.com/app/go/mem\"\n\t\"example.com/app/go/store\"\n)\n\ntype API struct{ s store.Store }\n\nfunc Serve() {\n\tstore.Open()\n\tmem.New()\n\tdisk.New()\n}\n",
+
+		"app/models/application_record.rb": "class ApplicationRecord\nend\n",
+		"app/models/user.rb":               "class User < ApplicationRecord\n  has_many :orders\n\n  def total\n    orders.sum\n  end\nend\n",
+		"app/models/order.rb":              "class Order < ApplicationRecord\n  belongs_to :user\n  has_many :line_items\n\n  def close\n    Billing.new.call\n  end\nend\n",
+		"app/models/line_item.rb":          "class LineItem < ApplicationRecord\n  belongs_to :order\nend\n",
+		"app/services/billing.rb":          "class Billing\n  def call\n    Order.new.close\n  end\nend\n",
+		"spec/models/user_spec.rb":         "class UserSpec\n  def check\n    User.new.total\n  end\nend\n",
+		"spec/models/order_spec.rb":        "class OrderSpec\n  def check\n    Order.new.close\n  end\nend\n",
+
+		// Links the text does not spell out: by inheritance, route and suffix.
+		"app/models/admin_user.rb":             "class AdminUser < User\nend\n",
+		"app/services/report.rb":               "class Report\n  def call\n    AdminUser.new.total\n  end\nend\n",
+		"app/controllers/orders_controller.rb": "class OrdersController\n  def index\n  end\nend\n",
+		"app/serializers/order_serializer.rb":  "class OrderSerializer\nend\n",
+		"config/routes.rb":                     "Rails.application.routes.draw do\n  resources :orders\nend\n",
+
+		// Two classes called Order, a superclass written by its short name, and
+		// one class opened twice with different superclasses.
+		"app/models/shop/order.rb":       "module Shop\n  class Order\n    def ship\n      weigh\n    end\n\n    def weigh\n    end\n  end\nend\n",
+		"app/models/shop/crate.rb":       "module Shop\n  class Crate\n    def ship\n    end\n  end\nend\n",
+		"app/models/shop/rush.rb":        "module Shop\n  class Rush < Crate\n  end\nend\n",
+		"app/services/courier.rb":        "class Courier\n  def call\n    Shop::Rush.new.ship\n    Parcel.new.close\n    Parcel.new.ship\n  end\nend\n",
+		"lib/parcel.rb":                  "class Parcel < Shop::Order\nend\n",
+		"lib/parcel_patch.rb":            "class Parcel < Order\nend\n",
+		"app/services/orders_service.rb": "class OrdersService\nend\n",
+
+		// Five types deep: the outermost has Get and Put only through the last.
+		"go/deep/deep.go": "package deep\n\ntype E struct{}\n\nfunc (E) Get(id int) string { return \"\" }\n\nfunc (E) Put(id int, v string) {}\n\ntype D struct{ E }\n\ntype C struct{ D }\n\ntype B struct{ C }\n\ntype A struct{ B }\n",
+
+		// The macro ties each model that calls it to Attachment.
+		"lib/acts_as_attachable.rb": "module Attachable\n  def acts_as_attachable\n    Attachment.table_name\n  end\nend\n",
+		"app/models/attachment.rb":  "class Attachment < ApplicationRecord\nend\n",
+		"app/models/message.rb":     "class Message < ApplicationRecord\n  acts_as_attachable\nend\n",
+
+		"src/user.test.ts": "import { load } from './user'\n\nexport function checkUser() {\n  return load()\n}\n",
+		"src/user.ts":      "import { fetchAll } from './http'\n\nexport function load() {\n  return fetchAll()\n}\n",
+		"src/http.ts":      "export function fetchAll() {\n  return 1\n}\n",
+		"src/page.ts":      "import { load } from './user'\n\nexport class Page {\n  render() {\n    return load()\n  }\n}\n",
+	}
+	for i := range 5 {
+		next := (i + 1) % 5
+		files[fmt.Sprintf("py/m%d.py", i)] = fmt.Sprintf(
+			"from py.m%d import f%d\n\n\ndef f%d():\n    return f%d()\n\n\nclass C%d:\n    def go(self):\n        return f%d()\n",
+			next, next, i, next, i, i)
+	}
+	files["py/test_m0.py"] = "from py.m0 import f0\n\n\ndef test_f0():\n    return f0()\n"
+	return randomTreeOf(t, seed, files)
+}
+
+func randomTreeOf(t *testing.T, seed uint64, files map[string]string) *randomTree {
+	return &randomTree{
+		t:    t,
+		repo: scantest.NewRepo(t, files),
+		rng:  rand.New(rand.NewPCG(seed, 34)),
+		seen: map[string]string{},
+	}
+}
+
+// newMoreLanguagesTree is a tree in the languages newRandomTree lacks. Several
+// find a name through the file's imports or package, not by the name alone. In
+// each, one file holds a type, one builds on it and one calls it through both.
+func newMoreLanguagesTree(t *testing.T, seed uint64) *randomTree {
+	return randomTreeOf(t, seed, map[string]string{
+		".sense/config.yml": "ignore: []\n",
+		".gitignore":        "*.log\n",
+
+		"cs/data/Repo.cs":     "namespace Data {\n  public interface IRepo { int Get(); }\n  public class Repo : IRepo { public int Get() { return 1; } }\n}\n",
+		"cs/app/Service.cs":   "using Data;\nnamespace App {\n  public class Service : Repo {\n    private readonly IRepo _repo;\n    public int Go() { return _repo.Get(); }\n  }\n}\n",
+		"cs/app/Program.cs":   "using App;\nnamespace Main {\n  public class Program {\n    private readonly Service _service;\n    public int Run() { return _service.Go() + _service.Get(); }\n  }\n}\n",
+		"cs/other/Repo.cs":    "namespace Other {\n  public class Repo { public int Get() { return 2; } }\n}\n",
+		"kt/data/Repo.kt":     "package data\n\nopen class Repo {\n  fun get(): Int {\n    return 1\n  }\n}\n",
+		"kt/app/Service.kt":   "package app\n\nimport data.Repo\n\nclass Service : Repo() {\n  fun go(): Int {\n    return get()\n  }\n}\n",
+		"kt/app/Main.kt":      "package app\n\nimport data.*\n\nclass Main(val service: Service) {\n  fun run(): Int {\n    return service.get() + Repo().get()\n  }\n}\n",
+		"swift/Order.swift":   "public struct Order: Codable {\n  public var total: Int\n  public func close() -> Int { return total }\n}\n",
+		"swift/Reopen.swift":  "extension Order {\n  public func reopen() { _ = close() }\n}\n",
+		"swift/Base.swift":    "class BaseScreen {\n  func refresh() {}\n}\n",
+		"swift/Screen.swift":  "class Screen: BaseScreen {\n  var order: Order\n  func show() { order.reopen(); refresh() }\n}\n",
+		"rs/lib.rs":           "pub mod repo;\npub mod state;\nuse crate::repo::Repo;\npub fn run() { Repo::new().save(); }\n",
+		"rs/repo.rs":          "pub struct Repo;\npub trait Save { fn save(&self); }\nimpl Repo { pub fn new() -> Repo { Repo } }\nimpl Save for Repo { fn save(&self) {} }\n",
+		"rs/state.rs":         "use crate::repo::Repo;\npub struct State { pub repo: Repo }\npub fn handle(s: State) { s.repo.save(); }\n",
+		"java/Base.java":      "package shop;\npublic class Base {\n  int save() { return 1; }\n}\n",
+		"java/Parcel.java":    "package shop;\npublic class Parcel extends Base {\n  Line line;\n  int go() { return new Line().run(); }\n}\n",
+		"java/part/Line.java": "package shop.part;\npublic class Line {\n  public int run() { return new Parcel().save(); }\n}\n",
+		"php/Model.php":       "<?php\nnamespace App\\Models;\nabstract class Model {\n  public function save() { return true; }\n}\n",
+		"php/User.php":        "<?php\nnamespace App\\Models;\nclass User extends Model {\n  public function orders() { return $this->hasMany(Order::class); }\n}\n",
+		"php/Order.php":       "<?php\nnamespace App\\Models;\nclass Order extends Model {\n}\n",
+		"php/Signup.php":      "<?php\nnamespace App\\Services;\nuse App\\Models\\User;\nclass Signup {\n  public function run() { $u = new User(); $u->save(); return $u->orders(); }\n}\n",
+		"web/hook.ts":         "export function useThing() {\n  return 1\n}\n",
+		"web/button.tsx":      "import { useThing } from './hook'\n\nexport function Button() {\n  return useThing()\n}\n",
+		"web/old.js":          "import { useThing } from './hook'\n\nexport function legacy() {\n  return useThing()\n}\n",
+	})
+}
+
+// updateByScan is a plain `sense scan`, then the background embedder.
+func (r *randomTree) updateByScan() {
+	r.repo.Scan(scan.Options{EmbeddingsEnabled: true})
+	r.embedPending()
+}
+
+// updateLive hands the changed and removed files straight to the live-update
+// code, then runs the background embedder. What the watcher itself fails to
+// report is not its subject.
+func (r *randomTree) updateLive() {
+	if len(r.seen) == 0 {
+		r.updateByScan()
+		r.seen = r.indexable()
+		return
+	}
+	now := r.indexable()
+	changed, removed := changesBetween(r.seen, now)
+	r.seen = now
+
+	if err := r.runLive(context.Background(), changed, removed); err != nil {
+		r.t.Fatalf("live update: %v", err)
+	}
+	r.embedPending()
+}
+
+// changesBetween lists the files that differ and the ones that are gone.
+func changesBetween(before, after map[string]string) (changed, removed []string) {
+	for rel, text := range after {
+		if old, ok := before[rel]; !ok || old != text {
+			changed = append(changed, rel)
+		}
+	}
+	for rel := range before {
+		if _, ok := after[rel]; !ok {
+			removed = append(removed, rel)
+		}
+	}
+	sort.Strings(changed)
+	sort.Strings(removed)
+	return changed, removed
+}
+
+func (r *randomTree) embedPending() {
+	idx := r.open(".sense")
+	defer func() { _ = idx.Close() }()
+	if _, err := scan.EmbedPending(context.Background(), idx, r.repo.Root); err != nil {
+		r.t.Fatalf("embed pending: %v", err)
+	}
+}
+
+func (r *randomTree) matcher() *ignore.Matcher {
+	cfg, err := config.Load(r.repo.Root)
+	if err != nil {
+		r.t.Fatalf("load config: %v", err)
+	}
+	m, err := ignore.Build(r.repo.Root, cfg.Ignore)
+	if err != nil {
+		r.t.Fatalf("build matcher: %v", err)
+	}
+	return m
+}
+
+func (r *randomTree) open(senseDir string) *sqlite.Adapter {
+	idx, err := sqlite.Open(context.Background(), filepath.Join(r.repo.Root, senseDir, "index.db"))
+	if err != nil {
+		r.t.Fatalf("open index: %v", err)
+	}
+	return idx
+}
+
+// indexable maps every source file the scan would index to its content.
+func (r *randomTree) indexable() map[string]string {
+	return r.sources(r.matcher())
+}
+
+// sources maps source files to their content, skipping what m ignores.
+func (r *randomTree) sources(m *ignore.Matcher) map[string]string {
+	out := map[string]string{}
+	err := filepath.WalkDir(r.repo.Root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == r.repo.Root {
+			return err
+		}
+		rel, _ := filepath.Rel(r.repo.Root, path)
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") || m != nil && m.Match(rel, true) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if extract.ForExtension(filepath.Ext(rel)) == nil || m != nil && m.Match(rel, false) {
+			return nil
+		}
+		text, err := os.ReadFile(path)
+		out[rel] = string(text)
+		return err
+	})
+	if err != nil {
+		r.t.Fatalf("walk tree: %v", err)
+	}
+	return out
+}
+
+// randomOps is what can happen to a tree. An entry listed twice is twice as
+// likely.
+var randomOps = map[string]func(*randomTree, string){
+	"append": func(r *randomTree, f string) { r.repo.Write(f, r.read(f)+r.snippet(f)) },
+	"body": func(r *randomTree, f string) {
+		r.repo.Write(f, strings.Replace(r.read(f), "return ", "return  ", 1)+"\n")
+	},
+	"delete":   func(r *randomTree, f string) { r.remove(f) },
+	"create":   (*randomTree).create,
+	"nest":     (*randomTree).nest,
+	"mvdir":    (*randomTree).moveDir,
+	"rename":   (*randomTree).rename,
+	"replace":  (*randomTree).replace,
+	"renamefn": (*randomTree).renameFunction,
+	"ignore": func(r *randomTree, f string) {
+		r.repo.Write(".gitignore", r.read(".gitignore")+"/"+filepath.Dir(f)+"/\n")
+	},
+	"unignore": func(r *randomTree, _ string) { r.repo.Write(".gitignore", "*.log\n") },
+	"unlink":   (*randomTree).unlink,
+	"config":   (*randomTree).toggleConfigIgnore,
+	"touch":    func(r *randomTree, _ string) { r.appendToMany("\n") },
+	"break":    (*randomTree).breakSyntax,
+}
+
+// change applies one round of random edits and returns their names. A file
+// broken last round is repaired first.
+func (r *randomTree) change() []string {
+	r.mend()
+	names := make([]string, 0, len(randomOps)+1)
+	for name := range randomOps {
+		names = append(names, name)
+	}
+	names = append(names, "append")
+	sort.Strings(names)
+
+	var done []string
+	for range randomOpsPerRound {
+		r.step++
+		name := names[r.rng.IntN(len(names))]
+		file := r.pick(r.files())
+		if file == r.broken && file != "" {
+			continue
+		}
+		randomOps[name](r, file)
+		done = append(done, name+" "+file)
+		if r.broken != "" {
+			break
+		}
+	}
+	return done
+}
+
+// mend repairs the file breakSyntax broke, if any.
+func (r *randomTree) mend() {
+	if r.broken != "" {
+		r.repo.Write(r.broken, strings.TrimSuffix(r.read(r.broken), brokenTail))
+		r.broken = ""
+	}
+}
+
+func (r *randomTree) pick(from []string) string { return from[r.rng.IntN(len(from))] }
+
+func (r *randomTree) files() []string {
+	var names []string
+	for rel := range r.sources(nil) {
+		names = append(names, rel)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (r *randomTree) read(rel string) string {
+	text, err := os.ReadFile(filepath.Join(r.repo.Root, rel))
+	if err != nil {
+		r.t.Fatalf("read %s: %v", rel, err)
+	}
+	return string(text)
+}
+
+func (r *randomTree) remove(rel string) {
+	if err := os.Remove(filepath.Join(r.repo.Root, rel)); err != nil {
+		r.t.Fatalf("remove %s: %v", rel, err)
+	}
+}
+
+func (r *randomTree) move(from, to string) {
+	to = filepath.Join(r.repo.Root, to)
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		r.t.Fatalf("mkdir for %s: %v", to, err)
+	}
+	if err := os.Rename(filepath.Join(r.repo.Root, from), to); err != nil {
+		r.t.Fatalf("move %s: %v", from, err)
+	}
+}
+
+// snippet is new code in the language of file. The names come from a small
+// pool, so files often define the same one and call each other's.
+func (r *randomTree) snippet(file string) string {
+	k, callee := r.rng.IntN(6), r.rng.IntN(6)
+	switch filepath.Ext(file) {
+	case ".go":
+		return fmt.Sprintf("\nfunc Zed%d() { Zed%d() }\n", k, callee)
+	case ".py":
+		return fmt.Sprintf("\n\ndef zed%d():\n    return zed%d()\n", k, callee)
+	case ".rb":
+		return fmt.Sprintf("\nclass Zed%d\n  has_many :zed%ds\n\n  def call\n    Zed%d.new.call\n  end\nend\n", k, callee, callee)
+	case ".cs":
+		return fmt.Sprintf("\nnamespace Z%d {\n  public class Zed%d {\n    public int Run() { return new Zed%d().Run(); }\n  }\n}\n", k%2, k, callee)
+	case ".kt":
+		return fmt.Sprintf("\nopen class Zed%d : Zed%d() {\n  fun run%d(): Int {\n    return Zed%d().run%d()\n  }\n}\n", k, callee, k, callee, callee)
+	case ".swift":
+		return fmt.Sprintf("\nclass Zed%d: Zed%d {\n  func run%d() { Zed%d().run%d() }\n}\n", k, callee, k, callee, callee)
+	case ".rs":
+		return fmt.Sprintf("\npub fn zed%d() { zed%d(); }\n", k, callee)
+	case ".java":
+		return fmt.Sprintf("\nclass Zed%d extends Zed%d {\n  int run%d() { return new Zed%d().run%d(); }\n}\n", k, callee, k, callee, callee)
+	case ".php":
+		return fmt.Sprintf("\nclass Zed%d extends Zed%d {\n  public function run%d() { return (new Zed%d())->run%d(); }\n}\n", k, callee, k, callee, callee)
+	default:
+		return fmt.Sprintf("\nexport function zed%d() {\n  return zed%d()\n}\n", k, callee)
+	}
+}
+
+func (r *randomTree) create(file string) {
+	head := ""
+	if filepath.Ext(file) == ".go" {
+		head = regexp.MustCompile(`(?m)^package \w+\n`).FindString(r.read(file))
+	}
+	name := fmt.Sprintf("new%d%s", r.step, filepath.Ext(file))
+	r.repo.Write(filepath.Join(filepath.Dir(file), name), head+r.snippet(file))
+}
+
+func (r *randomTree) nest(string) {
+	dir := fmt.Sprintf("py/n%d/a/b", r.step)
+	r.repo.Write(dir+"/x.py", r.snippet("x.py"))
+	r.repo.Write(dir+"/y.py", r.snippet("y.py"))
+}
+
+func (r *randomTree) moveDir(file string) {
+	dir := filepath.Dir(file)
+	r.move(dir, fmt.Sprintf("moved%d/%s", r.step, filepath.Base(dir)))
+}
+
+func (r *randomTree) rename(file string) {
+	r.move(file, filepath.Join(filepath.Dir(file), fmt.Sprintf("rn%d%s", r.step, filepath.Ext(file))))
+}
+
+// replace moves file over another one of the same language.
+func (r *randomTree) replace(file string) {
+	var same []string
+	for _, f := range r.files() {
+		if f != file && filepath.Ext(f) == filepath.Ext(file) {
+			same = append(same, f)
+		}
+	}
+	if len(same) > 0 {
+		r.move(file, r.pick(same))
+	}
+}
+
+var firstFunction = regexp.MustCompile(`\b(?:func(?: \([^)]*\))?|fun|fn|def|function) (\w+)`)
+
+// renameFunction renames the first function of file, and none of its callers.
+func (r *randomTree) renameFunction(file string) {
+	text := r.read(file)
+	if m := firstFunction.FindStringSubmatchIndex(text); m != nil {
+		r.repo.Write(file, text[:m[3]]+"2"+text[m[3]:])
+	}
+}
+
+var linkingCode = regexp.MustCompile(`(?m)^ +(?:has_many|belongs_to) .*\n|^func \(.*\n| < ApplicationRecord`)
+
+// unlink drops an association, a Go method or a superclass, so a link that
+// rested on it must go too.
+func (r *randomTree) unlink(string) {
+	for _, f := range r.files() {
+		text := r.read(f)
+		if all := linkingCode.FindAllStringIndex(text, -1); len(all) > 0 && r.rng.IntN(3) == 0 {
+			at := all[r.rng.IntN(len(all))]
+			r.repo.Write(f, text[:at[0]]+text[at[1]:])
+			return
+		}
+	}
+}
+
+func (r *randomTree) toggleConfigIgnore(file string) {
+	config := "ignore: []\n"
+	if strings.Contains(r.read(".sense/config.yml"), "[]") {
+		config = fmt.Sprintf("ignore: [\"/%s/\"]\n", filepath.Dir(file))
+	}
+	r.repo.Write(".sense/config.yml", config)
+}
+
+func (r *randomTree) appendToMany(text string) {
+	for _, f := range r.files() {
+		if r.rng.IntN(2) == 0 {
+			r.repo.Write(f, r.read(f)+text)
+		}
+	}
+}
+
+const brokenTail = "\nclass (((\n"
+
+func (r *randomTree) breakSyntax(file string) {
+	r.repo.Write(file, r.read(file)+brokenTail)
+	r.broken = file
+}
+
+// rebuilt dumps a fresh index of the tree, built beside the updated one.
+func (r *randomTree) rebuilt() []string {
+	dir := fmt.Sprintf(".rebuilt/%d", r.step)
+	if err := os.MkdirAll(filepath.Join(r.repo.Root, dir), 0o755); err != nil {
+		r.t.Fatalf("mkdir: %v", err)
+	}
+	if _, err := scan.Run(context.Background(), scan.Options{
+		Root: r.repo.Root, Sense: filepath.Join(r.repo.Root, dir),
+		Output: io.Discard, Warnings: io.Discard, EmbeddingsEnabled: true, Embed: true,
+	}); err != nil {
+		r.t.Fatalf("rebuild: %v", err)
+	}
+	return r.dump(dir)
+}
+
+// dump lists the symbols, links and embeddings of an index, one line each,
+// naming symbols by path so ids do not matter.
+func (r *randomTree) dump(senseDir string) []string {
+	idx := r.open(senseDir)
+	defer func() { _ = idx.Close() }()
+	var lines []string
+	for _, q := range []string{
+		`SELECT 'symbol ' || f.path || ' ' || s.qualified || ' ' || s.kind || ' ' || s.line_start || '-' || s.line_end
+			|| ' in ' || COALESCE(p.qualified, 'none'), ''
+			FROM sense_symbols s JOIN sense_files f ON f.id = s.file_id
+			LEFT JOIN sense_symbols p ON p.id = s.parent_id`,
+		`SELECT 'link ' || e.kind || ' ' || ef.path || ' ' || COALESCE(s.qualified, 'file') || ' -> ' || tf.path || ' ' || t.qualified
+			|| ' line ' || COALESCE(e.line, 0) || ' confidence ' || e.confidence, ''
+			FROM sense_edges e JOIN sense_files ef ON ef.id = e.file_id
+			LEFT JOIN sense_symbols s ON s.id = e.source_id
+			JOIN sense_symbols t ON t.id = e.target_id JOIN sense_files tf ON tf.id = t.file_id
+			WHERE e.kind != 'temporal'`,
+		`SELECT 'embedding ' || f.path || ' ' || s.qualified || ' ', m.vector
+			FROM sense_embeddings m JOIN sense_symbols s ON s.id = m.symbol_id JOIN sense_files f ON f.id = s.file_id`,
+	} {
+		rows, err := idx.DB().Query(q)
+		if err != nil {
+			r.t.Fatalf("dump: %v", err)
+		}
+		for rows.Next() {
+			var line string
+			var vector []byte
+			if err := rows.Scan(&line, &vector); err != nil {
+				r.t.Fatalf("dump: %v", err)
+			}
+			if len(vector) > 0 {
+				line += fmt.Sprintf("%x", sha256.Sum256(vector))[:8]
+			}
+			lines = append(lines, line)
+		}
+		if err := rows.Err(); err != nil {
+			r.t.Fatalf("dump: %v", err)
+		}
+		_ = rows.Close()
+	}
+	slices.Sort(lines)
+	return lines
+}
+
+// diffLines lists what got lacks and what it has too much of. Both are sorted.
+func diffLines(want, got []string) []string {
+	count := map[string]int{}
+	for _, l := range want {
+		count[l]++
+	}
+	for _, l := range got {
+		count[l]--
+	}
+	var diff []string
+	for l, n := range count {
+		if n > 0 {
+			diff = append(diff, "missing "+l)
+		} else if n < 0 {
+			diff = append(diff, "extra   "+l)
+		}
+	}
+	sort.Strings(diff)
+	return diff
+}

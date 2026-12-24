@@ -84,8 +84,8 @@ func TestIsTestPath(t *testing.T) {
 		{"", false},
 	}
 	for _, c := range cases {
-		if got := isTestPath(c.path); got != c.want {
-			t.Errorf("isTestPath(%q) = %v, want %v", c.path, got, c.want)
+		if got := IsTestPath(c.path); got != c.want {
+			t.Errorf("IsTestPath(%q) = %v, want %v", c.path, got, c.want)
 		}
 	}
 }

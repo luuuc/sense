@@ -23,8 +23,8 @@ func TestIsDjangoModelPath(t *testing.T) {
 		{"", false},
 	}
 	for _, c := range cases {
-		if got := isDjangoModelPath(c.path); got != c.want {
-			t.Errorf("isDjangoModelPath(%q) = %v, want %v", c.path, got, c.want)
+		if got := IsDjangoModelPath(c.path); got != c.want {
+			t.Errorf("IsDjangoModelPath(%q) = %v, want %v", c.path, got, c.want)
 		}
 	}
 }

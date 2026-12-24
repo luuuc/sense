@@ -108,6 +108,30 @@ func TestReconcileDriftNoDrift(t *testing.T) {
 	}
 }
 
+// An interrupted update leaves its files without a hash. Their dates look
+// current, so the hash alone says they are due.
+func TestReconcileDriftFinishesAnInterruptedUpdate(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.go"),
+		[]byte("package p\n\nfunc Foo() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scanRepo(t, dir, false)
+
+	a := openAdapter(t, dir)
+	defer func() { _ = a.Close() }()
+	if _, err := a.DB().Exec(`UPDATE sense_files SET hash = ''`); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []int{1, 0} {
+		changed, _, err := ReconcileDrift(context.Background(), a, dir)
+		if err != nil || changed != want {
+			t.Errorf("changed = %d, %v, want %d", changed, err, want)
+		}
+	}
+}
+
 // With no drift, ReconcileDrift must not walk the tree for .gitignore files:
 // it runs at every session start, and that walk is the slow part on big
 // repos. An unreadable .gitignore makes the walk fail, so it shows whether

@@ -11,16 +11,20 @@ import (
 	"github.com/luuuc/sense/internal/model"
 )
 
-// faultEdgesOfKindStore fails the includes-adjacency load, proving the Go
+// faultEdgesOfKindStore fails the load of one kind of edge, proving the Go
 // embedding map's DB half fails the resolve pass loudly instead of silently
 // starving the walk (a quiet miss would nondeterministically demote healed
 // bands, the exact class the incremental leg exists to prevent).
 type faultEdgesOfKindStore struct {
 	indexStore
+	kind model.EdgeKind
 }
 
-func (f *faultEdgesOfKindStore) EdgesOfKind(context.Context, model.EdgeKind) ([]model.Edge, error) {
-	return nil, errors.New("boom")
+func (f *faultEdgesOfKindStore) EdgesOfKind(ctx context.Context, kind model.EdgeKind) ([]model.Edge, error) {
+	if kind == f.kind {
+		return nil, errors.New("boom")
+	}
+	return f.indexStore.EdgesOfKind(ctx, kind)
 }
 
 func TestResolvePassFailsLoudWhenAdjacencyLoadFails(t *testing.T) {
@@ -31,7 +35,7 @@ func TestResolvePassFailsLoudWhenAdjacencyLoadFails(t *testing.T) {
 	adapter := openIndex(t, dir)
 	h := &harness{
 		ctx:            context.Background(),
-		idx:            &faultEdgesOfKindStore{indexStore: adapter},
+		idx:            &faultEdgesOfKindStore{adapter, model.EdgeIncludes},
 		out:            io.Discard,
 		warn:           io.Discard,
 		root:           dir,
@@ -54,6 +58,10 @@ func TestResolvePassFailsLoudWhenAdjacencyLoadFails(t *testing.T) {
 	}
 	if got := err.Error(); !strings.Contains(got, "load includes adjacency") {
 		t.Fatalf("error must name the failing leg, got %q", got)
+	}
+	h.idx = &faultEdgesOfKindStore{adapter, model.EdgeInherits}
+	if err := h.resolveAndWriteEdges(); err == nil || !strings.Contains(err.Error(), "load superclasses") {
+		t.Fatalf("a failed superclass load must fail the pass by name, got %v", err)
 	}
 }
 

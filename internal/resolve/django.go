@@ -16,14 +16,14 @@ import (
 // "models" module, used by NewIndex to flag the source files where ORM
 // relations are declared. Only Python files qualify.
 func isDjangoModelModuleRef(r model.SymbolRef) bool {
-	return r.Language == "python" && isDjangoModelPath(r.Path)
+	return r.Language == "python" && IsDjangoModelPath(r.Path)
 }
 
-// isDjangoModelPath reports whether a file path is a Django "models" module: a
+// IsDjangoModelPath reports whether a file path is a Django "models" module: a
 // `<app>/models.py` file or a `<app>/models/` package. Django ORM model classes
 // live there by convention, so the candidate in a models module is the real
 // referent of an ORM relation that collides with a same-named non-model symbol.
-func isDjangoModelPath(path string) bool {
+func IsDjangoModelPath(path string) bool {
 	if path == "models.py" || strings.HasPrefix(path, "models/") {
 		return true
 	}
@@ -62,7 +62,7 @@ func (ix *Index) preferDjangoModelComposes(matches []model.SymbolRef, req Reques
 	models := make([]model.SymbolRef, 0, len(matches))
 	rest := make([]model.SymbolRef, 0, len(matches))
 	for _, m := range matches {
-		if m.Language == "python" && isDjangoModelPath(m.Path) {
+		if m.Language == "python" && IsDjangoModelPath(m.Path) {
 			models = append(models, m)
 		} else {
 			rest = append(rest, m)

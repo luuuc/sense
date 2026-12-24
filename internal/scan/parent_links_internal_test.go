@@ -47,13 +47,12 @@ func TestPickParent(t *testing.T) {
 	}
 }
 
-// TestLessContainerRefTotalOrder pins the final id key: identical
-// (path, line) still yields one deterministic winner.
+// Two containers on one line are ordered by name, whatever their ids.
 func TestLessContainerRefTotalOrder(t *testing.T) {
-	a := &sqlite.ContainerRef{ID: 7, Path: "x/a.go", Line: 3}
-	b := &sqlite.ContainerRef{ID: 9, Path: "x/a.go", Line: 3}
+	a := &sqlite.ContainerRef{ID: 9, Qualified: "A", Path: "x/a.go", Line: 3}
+	b := &sqlite.ContainerRef{ID: 7, Qualified: "B", Path: "x/a.go", Line: 3}
 	if !lessContainerRef(a, b) || lessContainerRef(b, a) {
-		t.Errorf("id tiebreak not a strict total order")
+		t.Errorf("name tiebreak not a strict total order")
 	}
 }
 
@@ -62,7 +61,7 @@ var errInjectedContainers = errors.New("injected ContainerRefs failure")
 
 // faultContainerStore embeds the real adapter and fails exactly one named
 // method, ContainerRefs — the seam substitution that drives the parent
-// pass's error branch in deriveIncremental (rollback_internal_test.go sets
+// pass's error branch in writeLinks (rollback_internal_test.go sets
 // the pattern).
 type faultContainerStore struct {
 	*sqlite.Adapter
@@ -123,22 +122,23 @@ func TestDeriveIncrementalParentLinkError(t *testing.T) {
 	}
 
 	var phases PhaseTiming
-	err := h.deriveIncremental(false, &phases)
+	err := h.writeLinks(false, &phases)
 	if err == nil || !errors.Is(err, errInjectedContainers) {
-		t.Fatalf("deriveIncremental error = %v, want wrapped injected ContainerRefs failure", err)
+		t.Fatalf("writeLinks error = %v, want wrapped injected ContainerRefs failure", err)
 	}
 }
 
-// errInjectedLangQuery drives the naming pass's error branch after the
-// parent pass succeeds, pinning deriveIncremental's downstream wrap.
-var errInjectedLangQuery = errors.New("injected FileIDsByLanguage failure")
+// errInjectedSymbolRefs drives the naming pass's error branch after the
+// parent pass succeeds, pinning writeLinks's downstream wrap. Without
+// pending edges, naming is the only pass that loads the symbols.
+var errInjectedSymbolRefs = errors.New("injected SymbolRefs failure")
 
-type faultLangStore struct {
+type faultSymbolRefsStore struct {
 	*sqlite.Adapter
 }
 
-func (f *faultLangStore) FileIDsByLanguage(_ context.Context, _ string) (map[int64]bool, error) {
-	return nil, errInjectedLangQuery
+func (f *faultSymbolRefsStore) SymbolRefs(context.Context) ([]model.SymbolRef, error) {
+	return nil, errInjectedSymbolRefs
 }
 
 func TestDeriveIncrementalNamingError(t *testing.T) {
@@ -148,7 +148,7 @@ func TestDeriveIncrementalNamingError(t *testing.T) {
 
 	h := &harness{
 		ctx:       context.Background(),
-		idx:       &faultLangStore{Adapter: adapter},
+		idx:       &faultSymbolRefsStore{Adapter: adapter},
 		out:       io.Discard,
 		warn:      io.Discard,
 		progress:  newProgress(io.Discard, true),
@@ -157,9 +157,9 @@ func TestDeriveIncrementalNamingError(t *testing.T) {
 	}
 
 	var phases PhaseTiming
-	err := h.deriveIncremental(false, &phases)
-	if err == nil || !errors.Is(err, errInjectedLangQuery) {
-		t.Fatalf("deriveIncremental error = %v, want wrapped injected language-query failure", err)
+	err := h.writeLinks(false, &phases)
+	if err == nil || !errors.Is(err, errInjectedSymbolRefs) {
+		t.Fatalf("writeLinks error = %v, want wrapped injected symbol-load failure", err)
 	}
 }
 

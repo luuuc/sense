@@ -28,6 +28,7 @@ type indexStore interface {
 	PrepareSymbolStmt(ctx context.Context) (*sql.Stmt, error)
 	PrepareEdgeStmt(ctx context.Context) (*sql.Stmt, error)
 	PrepareEmbeddingStmt(ctx context.Context) (*sql.Stmt, error)
+	PrepareEmbeddingTextStmt(ctx context.Context) (*sql.Stmt, error)
 
 	// Row writes.
 	WriteFile(ctx context.Context, f *model.File) (int64, error)
@@ -38,6 +39,8 @@ type indexStore interface {
 	DeleteParsedEdges(ctx context.Context, fileIDs []int64) error
 	PruneFileSymbols(ctx context.Context, fileID int64, keep []int64) error
 	StampFiles(ctx context.Context, ids []int64, at time.Time) error
+	MarkUnlinked(ctx context.Context, fileIDs []int64) error
+	SetFileHashes(ctx context.Context, hashes map[int64]string) error
 
 	// Reads used across the resolve, temporal, satisfy and embed passes.
 	Query(ctx context.Context, f index.Filter) ([]model.Symbol, error)
@@ -46,17 +49,26 @@ type indexStore interface {
 	FileMeta(ctx context.Context, path string) (int64, string, error)
 	FileHashMap(ctx context.Context) (map[string]sqlite.CachedFile, error)
 	FilePaths(ctx context.Context) ([]string, error)
+	DeclaredSymbols(ctx context.Context, fileIDs []int64) (map[int64][]sqlite.DeclaredSymbol, error)
+	TypeLinks(ctx context.Context, fileIDs []int64) (map[int64][]sqlite.TypeLink, error)
+	QualifiedNames(ctx context.Context, names []string) (map[string][]string, error)
+	FilesLinkedTo(ctx context.Context, name, one, other string) ([]int64, error)
 	FilePathsByIDs(ctx context.Context, fileIDs []int64) (map[int64]string, error)
 	FileIDsByLanguage(ctx context.Context, lang string) (map[int64]bool, error)
 	EdgesOfKind(ctx context.Context, kind model.EdgeKind) ([]model.Edge, error)
 	ContextForFile(ctx context.Context, fileID int64) (map[int64]string, error)
 	SymbolsForFiles(ctx context.Context, fileIDs []int64) ([]sqlite.EmbedSymbol, error)
+	SymbolsWithoutEmbeddings(ctx context.Context) ([]sqlite.EmbedSymbol, error)
+	EmbeddedTexts(ctx context.Context, fileIDs []int64) (map[int64]string, error)
+	OutsideLinks(ctx context.Context) (map[int64]int64, error)
+	FilesWithNewOutsideLinks(ctx context.Context) ([]int64, error)
 
 	// Metadata and embeddings.
 	ReadMeta(ctx context.Context, key string) (string, error)
 	WriteMeta(ctx context.Context, key, value string) error
 	DeleteMeta(ctx context.Context, key string) error
 	ClearEmbeddings(ctx context.Context) error
+	DeleteEmbeddings(ctx context.Context, symbolIDs []int64) error
 
 	// DB exposes the handle the temporal and satisfy passes run raw SQL on.
 	DB() *sql.DB

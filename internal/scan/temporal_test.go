@@ -184,15 +184,15 @@ func TestPickRepresentative(t *testing.T) {
 		}
 	})
 
-	t.Run("tie-breaks by lowest ID", func(t *testing.T) {
+	t.Run("tie-breaks by line, then name, not by id", func(t *testing.T) {
 		symbols := []model.Symbol{
-			{ID: 5, Name: "B", Kind: "function"},
-			{ID: 3, Name: "A", Kind: "function"},
+			{ID: 1, Qualified: "C", Kind: "function", LineStart: 9},
+			{ID: 3, Qualified: "B", Kind: "function", LineStart: 2},
+			{ID: 5, Qualified: "A", Kind: "function", LineStart: 2},
 		}
-		conn := map[int64]int{5: 2, 3: 2}
-		rep := pickRepresentative(symbols, conn)
-		if rep.ID != 3 {
-			t.Errorf("expected ID 3 (lower), got %d", rep.ID)
+		rep := pickRepresentative(symbols, map[int64]int{1: 2, 3: 2, 5: 2})
+		if rep.Qualified != "A" {
+			t.Errorf("got %s, want A", rep.Qualified)
 		}
 	})
 

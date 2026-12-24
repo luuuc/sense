@@ -134,8 +134,7 @@ func (ix *Index) resolveGoImportPath(req Request) (Result, bool, bool) {
 // per-depth collection before pickBest decides (Go's shadowing rule: the
 // shallowest declaration wins; two at the same depth are a compile-time
 // ambiguity and ride the clamp), seen-guard for cycles, maxAncestryDepth as
-// the runaway cap (deliberately deeper than satisfy's promotion depth 3;
-// deeper is MORE correct for call binding; do not "align" them down).
+// the runaway cap.
 func (ix *Index) resolveGoEmbedded(dir, typeName, method string, req Request) (Result, bool) {
 	if len(ix.goEmbeddings) == 0 {
 		return Result{}, false

@@ -2,6 +2,7 @@ package scan
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -193,42 +194,53 @@ func expandInterfaceMethods(id int64, interfaces map[int64]*ifaceInfo, embedding
 }
 
 // promoteEmbeddedMethodSets promotes embedded structs' methods onto their
-// embedders, up to depth 3, so an embedded method counts toward interface
-// satisfaction. An embedded interface field delegates its whole (expanded)
-// method set, so interface targets union in full.
+// embedders, through any number of levels as Go does, so an embedded method
+// counts toward interface satisfaction. An embedded interface field delegates
+// its whole (expanded) method set.
 func promoteEmbeddedMethodSets(structs map[int64]*structInfo, interfaces map[int64]*ifaceInfo, embeddings map[int64][]int64) {
-	// Snapshot each struct's OWN method names before any promotion mutates
-	// the maps: own declarations shadow embedded ones (Go), while two
-	// EMBEDDED sources disagreeing on an absent name collapse to UNKNOWN —
-	// embed order must never pick a winner and drop a compile-true edge.
-	own := make(map[int64]map[string]bool, len(structs))
+	// What each type brings by itself, kept apart from the sets being completed,
+	// so the result does not depend on which struct comes first.
+	own := make(map[int64]map[string]arity, len(structs)+len(interfaces))
 	for id, st := range structs {
-		names := make(map[string]bool, len(st.methods))
-		for m := range st.methods {
-			names[m] = true
-		}
-		own[id] = names
+		own[id] = maps.Clone(st.methods)
+	}
+	for id, iface := range interfaces {
+		own[id] = iface.methods
 	}
 	for id, st := range structs {
-		promoteEmbeddedMethods(st, id, own, embeddings, structs, interfaces, 3)
+		promoteEmbeddedMethods(st, id, own, embeddings)
 	}
 }
 
-// mergePromoted folds one embedded source's method set into the embedder:
-// names the embedder declares itself are never touched; a name two embedded
-// sources disagree on collapses to UNKNOWN (conservative: keeps the edge).
-func mergePromoted(st *structInfo, ownNames map[string]bool, promoted map[string]arity) {
-	for m, ar := range promoted {
-		if ownNames[m] {
-			continue
-		}
-		if have, ok := st.methods[m]; ok {
-			if have != ar {
-				st.methods[m] = arity{}
+// promoteEmbeddedMethods adds to st the methods of the types it embeds, level
+// by level: the nearest declaration of a name wins. Two that disagree at the
+// same level collapse to UNKNOWN: embed order must never pick a winner and drop
+// a compile-true edge. Targets that are neither struct nor interface of the
+// repo contribute nothing.
+func promoteEmbeddedMethods(st *structInfo, id int64, own map[int64]map[string]arity, embeddings map[int64][]int64) {
+	seen := map[int64]bool{id: true}
+	for level := embeddings[id]; len(level) > 0; {
+		found := map[string]arity{}
+		var next []int64
+		for _, embedded := range level {
+			if seen[embedded] {
+				continue
 			}
-			continue
+			seen[embedded] = true
+			for m, ar := range own[embedded] {
+				if have, ok := found[m]; ok && have != ar {
+					ar = arity{}
+				}
+				found[m] = ar
+			}
+			next = append(next, embeddings[embedded]...)
 		}
-		st.methods[m] = ar
+		for m, ar := range found {
+			if _, nearer := st.methods[m]; !nearer {
+				st.methods[m] = ar
+			}
+		}
+		level = next
 	}
 }
 
@@ -306,26 +318,6 @@ func (h *harness) writeSatisfactionEdges(interfaces map[int64]*ifaceInfo, bucket
 		return nil
 	})
 	return written, err
-}
-
-func promoteEmbeddedMethods(st *structInfo, id int64, own map[int64]map[string]bool, embeddings map[int64][]int64, structs map[int64]*structInfo, interfaces map[int64]*ifaceInfo, depth int) {
-	if depth <= 0 {
-		return
-	}
-	for _, embeddedID := range embeddings[id] {
-		if iface, ok := interfaces[embeddedID]; ok {
-			// An embedded interface value delegates its whole method set;
-			// the set is already fully expanded, no recursion needed.
-			mergePromoted(st, own[id], iface.methods)
-			continue
-		}
-		embedded, ok := structs[embeddedID]
-		if !ok {
-			continue
-		}
-		promoteEmbeddedMethods(embedded, embeddedID, own, embeddings, structs, interfaces, depth-1)
-		mergePromoted(st, own[id], embedded.methods)
-	}
 }
 
 func methodSetSatisfies(methods, required map[string]arity) bool {

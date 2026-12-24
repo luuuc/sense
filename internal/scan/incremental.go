@@ -15,21 +15,22 @@ import (
 
 // IncrementalOptions controls an incremental re-index.
 type IncrementalOptions struct {
-	Root              string
-	Idx               *sqlite.Adapter
-	Matcher           *ignore.Matcher
-	MaxFileSizeKB     int
-	EmbeddingsEnabled bool
-	Output            io.Writer
-	Warnings          io.Writer
-	Changed           []string     // relative paths of modified/created files
-	Removed           []string     // relative paths of deleted files
-	Parsers           *ParserCache // reusable parser cache; nil creates a temporary one
+	Root          string
+	Idx           *sqlite.Adapter
+	Matcher       *ignore.Matcher
+	MaxFileSizeKB int
+	Output        io.Writer
+	Warnings      io.Writer
+	Changed       []string     // relative paths of modified/created files
+	Removed       []string     // relative paths of deleted files
+	Parsers       *ParserCache // reusable parser cache; nil creates a temporary one
 }
 
 // RunIncremental re-indexes a specific set of changed files and removes
-// deleted ones. It uses the same per-file processing, edge resolution,
-// and embedding logic as the full scan but scoped to the provided paths.
+// deleted ones. It uses the same per-file processing and edge resolution as the
+// full scan but scoped to the provided paths. It drops the embeddings the
+// change outdates and leaves writing new ones to EmbedPending. summary.md is
+// only marked as outdated: session start, its one reader, builds it.
 func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, error) {
 	out := opts.Output
 	if out == nil {
@@ -80,23 +81,14 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 	defer func() { h.symbolStmt = nil }()
 
 	t0 := time.Now()
-	if err := h.processFiles(opts.Root, opts.Changed); err != nil {
+	if err := h.processFiles(opts.Root, opts.Changed, opts.Removed); err != nil {
 		return nil, err
 	}
 	h.restampUnchanged()
-	phases.Walk = time.Since(t0)
+	phases.Walk = time.Since(t0) - h.beginTime
+	phases.RemoveStale = h.beginTime
 
-	if len(opts.Removed) > 0 {
-		t0 = time.Now()
-		if err := h.removeDeleted(opts.Removed); err != nil {
-			return nil, err
-		}
-		// += not =: processFile may already have evicted generated files.
-		h.removed += len(opts.Removed)
-		phases.RemoveStale = time.Since(t0)
-	}
-
-	if err := h.deriveIncremental(opts.EmbeddingsEnabled, &phases); err != nil {
+	if err := h.writeLinks(false, &phases); err != nil {
 		return nil, err
 	}
 
@@ -110,63 +102,6 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 	return buildIncrementalResult(h, opts, time.Since(start), phases), nil
 }
 
-// removeDeleted deletes the given relative paths from the index in one
-// transaction; FK CASCADE removes their symbols and edges, after
-// DeleteFile detaches cross-file parent links into them.
-func (h *harness) removeDeleted(removed []string) error {
-	err := h.idx.InTx(h.ctx, func() error {
-		for _, rel := range removed {
-			if err := h.idx.DeleteFile(h.ctx, rel); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("remove deleted files: %w", err)
-	}
-	return nil
-}
-
-// deriveIncremental runs the post-walk edge passes an incremental scan needs —
-// resolve, associate tests, naming conventions, and (when enabled) embedding —
-// recording each phase's timing.
-func (h *harness) deriveIncremental(embeddingsEnabled bool, phases *PhaseTiming) error {
-	t0 := time.Now()
-	// The parent-link leg is load-bearing here, not symmetry:
-	// WriteSymbol's upsert clobbers parent_id on every rescan of a
-	// child's file; the resolve phase restores the cross-file links for
-	// the files this run touched. The clobber commits per file and the
-	// repair lands at end of run — a crash in between leaves those
-	// links NULL until the file changes again or a rebuild (benign,
-	// same class as the DeleteFile detach window).
-	if err := h.resolvePhase(); err != nil {
-		return fmt.Errorf("resolve: %w", err)
-	}
-	phases.ResolveEdges = time.Since(t0)
-
-	t0 = time.Now()
-	if err := h.associateTests(); err != nil {
-		return fmt.Errorf("associate tests: %w", err)
-	}
-	phases.AssociateTests = time.Since(t0)
-
-	t0 = time.Now()
-	if err := h.namingConventionEdges(); err != nil {
-		return fmt.Errorf("naming convention edges: %w", err)
-	}
-	phases.NamingConventions = time.Since(t0)
-
-	if embeddingsEnabled {
-		t0 = time.Now()
-		if err := h.embedSymbols(); err != nil {
-			return fmt.Errorf("embed symbols: %w", err)
-		}
-		phases.Embed = time.Since(t0)
-	}
-	return nil
-}
-
 // buildIncrementalResult assembles the incremental run summary from the harness
 // tallies. Files counts only the changed set an incremental scan was handed.
 func buildIncrementalResult(h *harness, opts IncrementalOptions, elapsed time.Duration, phases PhaseTiming) *Result {
@@ -178,7 +113,6 @@ func buildIncrementalResult(h *harness, opts IncrementalOptions, elapsed time.Du
 		Removed:    h.removed,
 		Symbols:    h.symbols,
 		Edges:      h.edges,
-		Embedded:   h.embedded,
 		Unresolved: h.unresolved,
 		External:   h.droppedExternal,
 		Warnings:   h.collector.count(),

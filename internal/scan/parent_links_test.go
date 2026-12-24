@@ -145,7 +145,7 @@ func TestCrossFileMethodParentResolves(t *testing.T) {
 
 // TestCrossFileParentSurvivesIncrementalRescan pins the clobber-heal
 // invariant: WriteSymbol's upsert resets parent_id on every rescan of the
-// method's file, and deriveIncremental's parent pass must restore it in
+// method's file, and writeLinks's parent pass must restore it in
 // the same run.
 func TestCrossFileParentSurvivesIncrementalRescan(t *testing.T) {
 	root := t.TempDir()
@@ -171,11 +171,9 @@ func (s *Store) Clear() {
 	}
 }
 
-// TestParentFileAddedIncrementallyHealsOnlyOnRebuild pins the accepted
-// limitation: when the parent's file arrives later, an untouched child
-// stays orphaned (its ParentQualified lives only in memory during its own
-// file's scan) until a rebuild rewrites every file.
-func TestParentFileAddedIncrementallyHealsOnlyOnRebuild(t *testing.T) {
+// When the parent's file arrives later, the update links the untouched child:
+// its file names the type that appeared.
+func TestParentFileAddedIncrementallyLinksItsChildren(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore_txn.go"), storeTxnSrc)
 
@@ -189,18 +187,8 @@ func TestParentFileAddedIncrementallyHealsOnlyOnRebuild(t *testing.T) {
 	// The type arrives in a new file; only that file is scanned.
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 	runIncrementalOn(t, root, []string{"kvstore.go"}, nil)
-	if got := parentOf(t, root, "mvcc.Store.Read"); got != "" {
-		t.Errorf("mvcc.Store.Read parent = %q after parent-only incremental, want still none (pinned limitation)", got)
-	}
-
-	// A rebuild rewrites every file and heals.
-	opts := quietOpts(root)
-	opts.Rebuild = true
-	if _, err := scan.Run(context.Background(), opts); err != nil {
-		t.Fatalf("Run -rebuild: %v", err)
-	}
 	if got := parentOf(t, root, "mvcc.Store.Read"); got != "mvcc.Store" {
-		t.Errorf("mvcc.Store.Read parent = %q after rebuild, want mvcc.Store", got)
+		t.Errorf("mvcc.Store.Read parent = %q after its type arrived, want mvcc.Store", got)
 	}
 }
 

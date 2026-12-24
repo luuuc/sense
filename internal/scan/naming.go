@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/luuuc/sense/internal/index"
 	"github.com/luuuc/sense/internal/model"
 )
 
@@ -27,7 +26,7 @@ var excludedSuffixes = map[string]bool{
 }
 
 type namingCandidate struct {
-	sym      model.Symbol
+	sym      model.SymbolRef
 	prefixes []string
 }
 
@@ -39,20 +38,11 @@ type namingCandidate struct {
 // Only runs for projects with Ruby or Python files — Go and TypeScript
 // have explicit references that tree-sitter already captures.
 func (h *harness) namingConventionEdges() error {
-	dynamicFiles, err := h.dynamicFileIDs()
+	refs, err := h.idx.SymbolRefs(h.ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("naming: load symbols: %w", err)
 	}
-	if len(dynamicFiles) == 0 {
-		return nil
-	}
-
-	syms, err := h.idx.Query(h.ctx, index.Filter{})
-	if err != nil {
-		return fmt.Errorf("naming: query symbols: %w", err)
-	}
-
-	classesByName, candidates := collectNamingCandidates(syms, dynamicFiles)
+	classesByName, candidates := collectNamingCandidates(refs)
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -65,36 +55,14 @@ func (h *harness) namingConventionEdges() error {
 	return nil
 }
 
-// dynamicFileIDs returns the set of file ids whose language uses naming-based
-// dispatch (Ruby and Python). Go and TypeScript have explicit references
-// tree-sitter already captures, so they are excluded.
-func (h *harness) dynamicFileIDs() (map[int64]bool, error) {
-	rubyFiles, err := h.idx.FileIDsByLanguage(h.ctx, "ruby")
-	if err != nil {
-		return nil, fmt.Errorf("naming: query ruby files: %w", err)
-	}
-	pythonFiles, err := h.idx.FileIDsByLanguage(h.ctx, "python")
-	if err != nil {
-		return nil, fmt.Errorf("naming: query python files: %w", err)
-	}
-	dynamicFiles := make(map[int64]bool, len(rubyFiles)+len(pythonFiles))
-	for id := range rubyFiles {
-		dynamicFiles[id] = true
-	}
-	for id := range pythonFiles {
-		dynamicFiles[id] = true
-	}
-	return dynamicFiles, nil
-}
-
-// collectNamingCandidates indexes the dynamic-language classes/modules by bare
-// name and collects those whose name matches a role suffix (the WorkPackages-
-// Controller / CreateService forms) as edge candidates.
-func collectNamingCandidates(syms []model.Symbol, dynamicFiles map[int64]bool) (map[string][]model.Symbol, []namingCandidate) {
-	classesByName := map[string][]model.Symbol{}
+// collectNamingCandidates indexes the Ruby and Python classes/modules by bare
+// name, in the order of refs, and collects those whose name matches a role
+// suffix (the WorkPackagesController / CreateService forms) as edge candidates.
+func collectNamingCandidates(refs []model.SymbolRef) (map[string][]model.SymbolRef, []namingCandidate) {
+	classesByName := map[string][]model.SymbolRef{}
 	var candidates []namingCandidate
-	for _, s := range syms {
-		if !dynamicFiles[s.FileID] {
+	for _, s := range refs {
+		if s.Language != "ruby" && s.Language != "python" {
 			continue
 		}
 		if s.Kind != model.KindClass && s.Kind != model.KindModule {
@@ -109,26 +77,31 @@ func collectNamingCandidates(syms []model.Symbol, dynamicFiles map[int64]bool) (
 	return classesByName, candidates
 }
 
-// writeNamingEdges resolves each candidate to its model class and writes a
-// low-confidence calls edge, in one transaction, skipping self-edges and
-// candidates whose target is absent.
-func (h *harness) writeNamingEdges(candidates []namingCandidate, classesByName map[string][]model.Symbol) (int, error) {
+// writeNamingEdges links each candidate to its model class, in one transaction,
+// skipping candidates whose target is absent or themselves. It owns the calls
+// links without a line and writes them all again: a new Order can take over
+// OrdersController, whose text never says Order.
+func (h *harness) writeNamingEdges(candidates []namingCandidate, classesByName map[string][]model.SymbolRef) (int, error) {
 	var written int
 	err := h.idx.InTx(h.ctx, func() error {
 		for _, c := range candidates {
+			if _, err := h.idx.DB().ExecContext(h.ctx, `DELETE FROM sense_edges
+				WHERE source_id = ? AND kind = 'calls' AND line IS NULL AND confidence = ?`,
+				c.sym.ID, confidenceNamingConvention); err != nil {
+				return fmt.Errorf("clear naming edges of %s: %w", c.sym.Qualified, err)
+			}
 			target, found := resolveModelTarget(c.prefixes, classesByName)
 			if !found || target.ID == c.sym.ID {
 				continue
 			}
-			_, werr := h.idx.WriteEdge(h.ctx, &model.Edge{
+			if _, err := h.idx.WriteEdge(h.ctx, &model.Edge{
 				SourceID:   model.Int64Ptr(c.sym.ID),
 				TargetID:   target.ID,
 				Kind:       model.EdgeCalls,
 				FileID:     c.sym.FileID,
 				Confidence: confidenceNamingConvention,
-			})
-			if werr != nil {
-				return fmt.Errorf("write naming edge %s → %s: %w", c.sym.Qualified, target.Qualified, werr)
+			}); err != nil {
+				return fmt.Errorf("write naming edge %s → %s: %w", c.sym.Qualified, target.Qualified, err)
 			}
 			written++
 		}
@@ -207,7 +180,7 @@ func modelPrefixes(qualified string) ([]string, bool) {
 // candidate prefixes. Singularized forms are tried first so the
 // model class (WorkPackage) is preferred over a namespace module
 // (WorkPackages) that shares the plural name.
-func resolveModelTarget(prefixes []string, classesByName map[string][]model.Symbol) (model.Symbol, bool) {
+func resolveModelTarget(prefixes []string, classesByName map[string][]model.SymbolRef) (model.SymbolRef, bool) {
 	for _, prefix := range prefixes {
 		singular := singularize(prefix)
 		if singular != prefix {
@@ -221,7 +194,7 @@ func resolveModelTarget(prefixes []string, classesByName map[string][]model.Symb
 			return ss[0], true
 		}
 	}
-	return model.Symbol{}, false
+	return model.SymbolRef{}, false
 }
 
 func singularize(s string) string {
