@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/luuuc/sense/internal/cli"
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/profile"
 )
 
 // seedDefaultsFixture extends the handler fixture so that every default
@@ -192,4 +194,30 @@ func conventionsAnswer(t *testing.T, raw []byte) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// TestToolDescriptionsStateRealDefaults keeps the parameter text the AI reads
+// in step with the defaults the handlers use.
+func TestToolDescriptionsStateRealDefaults(t *testing.T) {
+	d := profile.DefaultParams()
+	for _, tc := range []struct {
+		tool  mcp.Tool
+		param string
+		want  string
+	}{
+		{blastTool(), "max_hops", fmt.Sprintf("(default %d)", d.BlastMaxHops)},
+		{blastTool(), "min_confidence", fmt.Sprintf("(default %g,", d.BlastMinConfidence)},
+		{conventionsTool(), "min_strength", fmt.Sprintf("(default %g)", d.ConventionsMinStrength)},
+		{graphTool(), "min_confidence", fmt.Sprintf("(default %g)", mcpio.GraphConfidenceFloor)},
+		{graphTool(), "depth", fmt.Sprintf("(default %d, or %d when direction is callers)",
+			mcpio.DefaultGraphDepth(model.DirectionBoth), mcpio.DefaultGraphDepth(model.DirectionCallers))},
+	} {
+		t.Run(tc.tool.Name+" "+tc.param, func(t *testing.T) {
+			prop, _ := tc.tool.InputSchema.Properties[tc.param].(map[string]any)
+			text, _ := prop["description"].(string)
+			if !strings.Contains(text, tc.want) {
+				t.Errorf("description = %q, want it to state %q", text, tc.want)
+			}
+		})
+	}
 }
