@@ -40,7 +40,7 @@ Exit codes:
   1  general error
   2  symbol not found or ambiguous
   3  index missing (run 'sense scan' first)
-  4  index corrupt (rebuild via 'rm -rf .sense/ && sense scan';
+  4  index corrupt (rebuild via 'rm .sense/index.db && sense scan';
      for a version/model-stale index use 'sense scan --rebuild')
 `
 
@@ -155,8 +155,8 @@ func RunGraph(args []string, cio IO) int {
 }
 
 // handleIndexOpenError maps OpenIndex's sentinels to the right exit
-// code and hint. Missing → 3 ("run sense scan"); corrupt → 4 ("rm -rf
-// .sense/ && sense scan"); anything else → 1.
+// code and hint. Missing → 3 ("run sense scan"); corrupt → 4 (rebuild);
+// busy, read-only and anything else → 1.
 func handleIndexOpenError(stderr io.Writer, err error) int {
 	switch {
 	case errors.Is(err, ErrIndexMissing):
@@ -165,6 +165,12 @@ func handleIndexOpenError(stderr io.Writer, err error) int {
 	case errors.Is(err, ErrIndexCorrupt):
 		_, _ = fmt.Fprintln(stderr, "sense: index corrupt. Rebuild with 'rm .sense/index.db && sense scan'.")
 		return ExitIndexCorrupt
+	case errors.Is(err, ErrIndexBusy):
+		_, _ = fmt.Fprintln(stderr, "sense: index is busy, another process is using it. Try again in a moment.")
+		return ExitGeneralError
+	case errors.Is(err, ErrIndexReadOnly):
+		_, _ = fmt.Fprintln(stderr, "sense: index cannot be written. Make the .sense directory and its files writable, then try again.")
+		return ExitGeneralError
 	default:
 		_, _ = fmt.Fprintln(stderr, "sense:", err)
 		return ExitGeneralError

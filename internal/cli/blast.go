@@ -46,7 +46,7 @@ Exit codes:
   1  general error
   2  symbol not found or ambiguous
   3  index missing (run 'sense scan' first)
-  4  index corrupt (rebuild via 'rm -rf .sense/ && sense scan';
+  4  index corrupt (rebuild via 'rm .sense/index.db && sense scan';
      for a version/model-stale index use 'sense scan --rebuild')
 `
 

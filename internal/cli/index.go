@@ -17,23 +17,27 @@ import (
 // Sentinel errors the command runners map to exit codes 3 and 4 per
 // .doc/definition/06-mcp-and-cli.md. ErrIndexMissing fires before
 // any SQL — we check the file exists and bail with a helpful hint.
-// ErrIndexCorrupt fires when SQLite opens but rejects the schema.
+// ErrIndexCorrupt fires when SQLite cannot use the file's content.
+// ErrIndexBusy and ErrIndexReadOnly leave the index intact, so they exit 1
+// and never suggest a rebuild.
 var (
-	ErrIndexMissing = errors.New("index not found")
-	ErrIndexCorrupt = errors.New("index corrupt")
+	ErrIndexMissing  = errors.New("index not found")
+	ErrIndexCorrupt  = errors.New("index corrupt")
+	ErrIndexBusy     = errors.New("index busy")
+	ErrIndexReadOnly = errors.New("index read-only")
 )
 
 // OpenIndex opens <dir>/.sense/index.db. A missing file returns
-// ErrIndexMissing; a present file that SQLite refuses returns
-// ErrIndexCorrupt. Callers translate each sentinel to the correct
+// ErrIndexMissing; a present file that SQLite refuses is sorted by
+// classifyOpenError. Callers translate each sentinel to the correct
 // exit code.
 //
 // A readability probe runs between stat and sqlite.Open: if the
-// file exists but cannot be opened for read (permission denied,
-// locked by another process), that error falls through unwrapped
+// file exists but cannot be opened for read (permission denied),
+// that error falls through unwrapped
 // so handleIndexOpenError's default branch maps it to exit 1 — a
 // permission problem is not "corrupt", and the exit-4 hint
-// ("rebuild with rm -rf .sense/ && sense scan") would mislead the user.
+// ("rebuild with rm .sense/index.db && sense scan") would mislead the user.
 //
 // The caller owns the returned Adapter and must Close it.
 func OpenIndex(ctx context.Context, dir string) (*sqlite.Adapter, error) {
@@ -47,8 +51,7 @@ func OpenIndex(ctx context.Context, dir string) (*sqlite.Adapter, error) {
 		}
 		return nil, fmt.Errorf("stat index: %w", err)
 	}
-	// Readability probe: separates permission/locking failures from
-	// genuine "SQLite rejects the bytes" corruption below.
+	// Readability probe: names a permission failure before SQLite sees it.
 	if f, err := os.Open(path); err != nil {
 		return nil, fmt.Errorf("open index %s: %w", path, err)
 	} else {
@@ -56,9 +59,25 @@ func OpenIndex(ctx context.Context, dir string) (*sqlite.Adapter, error) {
 	}
 	adapter, err := sqlite.Open(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrIndexCorrupt, err)
+		return nil, classifyOpenError(path, err)
 	}
 	return adapter, nil
+}
+
+// classifyOpenError attaches the sentinel that matches why SQLite refused the
+// index. Anything it does not recognise (disk full, I/O error) stays a plain
+// error: a rebuild is only suggested when the content is known to be damaged.
+func classifyOpenError(path string, err error) error {
+	switch {
+	case sqlite.IsBusy(err):
+		return fmt.Errorf("%w: %w", ErrIndexBusy, err)
+	case sqlite.IsReadOnly(err):
+		return fmt.Errorf("%w: %w", ErrIndexReadOnly, err)
+	case sqlite.IsDamaged(err):
+		return fmt.Errorf("%w: %w", ErrIndexCorrupt, err)
+	default:
+		return fmt.Errorf("open index %s: %w", path, err)
+	}
 }
 
 // collectFileIDs walks a SymbolContext and returns the unique file

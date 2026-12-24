@@ -33,7 +33,7 @@ Exit codes:
   0  success
   1  general error
   3  index missing (run 'sense scan' first)
-  4  index corrupt
+  4  index corrupt (rebuild via 'rm .sense/index.db && sense scan')
 `
 
 type deadOptions struct {
