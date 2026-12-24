@@ -337,9 +337,6 @@ func TestRenderFunctionsOnEmptyDB(t *testing.T) {
 	if _, err := queryLanguages(ctx, db); err == nil {
 		t.Error("queryLanguages expected error on schemaless db")
 	}
-	if _, err := queryStrings(ctx, db, "SELECT path FROM sense_files"); err == nil {
-		t.Error("queryStrings expected error on schemaless db")
-	}
 	if _, err := queryFrameworks(ctx, db); err == nil {
 		t.Error("queryFrameworks expected error on schemaless db")
 	}
@@ -394,5 +391,22 @@ func TestRenderKeyAbstractionsError(t *testing.T) {
 	}
 	if _, err := renderKeyAbstractions(ctx, adapter); err == nil {
 		t.Error("expected error when underlying query fails")
+	}
+}
+
+// Rows that cannot be read fail the build, so the old summary stays.
+func TestHubSymbolsReportDamagedRows(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE VIEW sense_symbols AS SELECT 1 AS id, NULL AS qualified;
+		CREATE VIEW sense_edges AS SELECT 1 AS id, 1 AS target_id, 'calls' AS kind, 1.0 AS confidence`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renderHubSymbols(context.Background(), db); err == nil {
+		t.Error("expected an error")
 	}
 }

@@ -799,6 +799,14 @@ func TestGenerateCleansUpWhenTheFileCannotBeReplaced(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp.*")); len(left) > 0 {
 		t.Errorf("left behind: %v", left)
 	}
+
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if err := summary.Generate(context.Background(), adapter, dir, root); err == nil && os.Getuid() != 0 {
+		t.Error("expected an error when the folder is read-only")
+	}
 }
 
 func writeFile(t *testing.T, path, content string) {

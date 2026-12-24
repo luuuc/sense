@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -114,5 +115,61 @@ func TestCancelledTransactionIsRolledBack(t *testing.T) {
 	}
 	if err := a.InTx(context.Background(), func() error { return nil }); err != nil {
 		t.Errorf("next transaction: %v", err)
+	}
+}
+
+// A caller must not take rows it cannot read for an index with nothing in it.
+func TestLinkingReadsReportDamagedRows(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		table, row string
+		read       func(*sqlite.Adapter) error
+	}{
+		"DeclaredSymbols": {"sense_symbols", "1 AS file_id, NULL AS name, 'A' AS qualified, 'class' AS kind", func(a *sqlite.Adapter) error {
+			_, err := a.DeclaredSymbols(ctx, []int64{1})
+			return err
+		}},
+		"QualifiedNames": {"sense_symbols", "'A' AS name, NULL AS qualified", func(a *sqlite.Adapter) error {
+			_, err := a.QualifiedNames(ctx, []string{"A"})
+			return err
+		}},
+		"TypeLinks": {"sense_symbols", "1 AS id, 1 AS file_id, NULL AS qualified", func(a *sqlite.Adapter) error {
+			_, err := a.TypeLinks(ctx, []int64{1})
+			return err
+		}},
+		"OutsideLinks": {"sense_symbols", "1 AS id, NULL AS name", func(a *sqlite.Adapter) error {
+			_, err := a.OutsideLinks(ctx)
+			return err
+		}},
+		"EmbeddedTexts": {"sense_symbols", `'damaged' AS id, 1 AS file_id;
+			DROP TABLE sense_embeddings; CREATE VIEW sense_embeddings AS SELECT 'damaged' AS symbol_id`, func(a *sqlite.Adapter) error {
+			_, err := a.EmbeddedTexts(ctx, []int64{1})
+			return err
+		}},
+		"FilesLinkedTo": {"sense_edges", "'damaged' AS file_id, 1 AS target_id", func(a *sqlite.Adapter) error {
+			_, err := a.FilesLinkedTo(ctx, "A", "a.rb", "a.rb")
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "index.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = a.Close() }()
+			// The damaged table keeps its name; joins still find the other ones.
+			if _, err := a.DB().Exec(`PRAGMA foreign_keys = OFF;
+				INSERT INTO sense_files (id, path, language, hash, symbols, indexed_at) VALUES (1, 'a.rb', 'ruby', 'h', 1, '');
+				INSERT INTO sense_symbols (id, file_id, name, qualified, kind, line_start, line_end) VALUES (1, 1, 'A', 'A', 'class', 1, 1);
+				INSERT INTO sense_edges (source_id, target_id, kind, file_id, line, confidence) VALUES (1, 1, 'includes', 1, 1, 1);
+				PRAGMA legacy_alter_table = ON;
+				ALTER TABLE ` + tc.table + ` RENAME TO intact;
+				CREATE VIEW ` + tc.table + ` AS SELECT ` + tc.row); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.read(a); err == nil {
+				t.Error("expected an error")
+			}
+		})
 	}
 }

@@ -175,6 +175,10 @@ func TestABarrelThatForwardsAnotherFile(t *testing.T) {
 			map[string]string{},
 			map[string]string{"src/index.ts": "export * from './b'\n"},
 		},
+		"instead of a package outside the repo": {
+			map[string]string{"src/index.ts": "export * from 'lodash'\n"},
+			map[string]string{"src/index.ts": "export * from './b'\n"},
+		},
 		"removed": {
 			map[string]string{"src/index.ts": "export * from './b'\n"},
 			map[string]string{"src/index.ts": ""},

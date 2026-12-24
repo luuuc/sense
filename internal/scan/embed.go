@@ -218,24 +218,24 @@ func embeddedTextHash(in embed.EmbedInput) string {
 
 // writeEmbeddingChunk persists one chunk of vectors in a single transaction,
 // each with a record of the text it was made from. outside is OutsideLinks'.
-func writeEmbeddingChunk(ctx context.Context, idx indexStore, syms []sqlite.EmbedSymbol, inputs []embed.EmbedInput, vecs [][]float32, outside map[int64]int64) error {
-	return idx.InTx(ctx, func() error {
-		vector, err := idx.PrepareEmbeddingStmt(ctx)
+func (h *harness) writeEmbeddingChunk(syms []sqlite.EmbedSymbol, inputs []embed.EmbedInput, vecs [][]float32, outside map[int64]int64) error {
+	return h.idx.InTx(h.ctx, func() error {
+		vector, err := h.idx.PrepareEmbeddingStmt(h.ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = vector.Close() }()
-		text, err := idx.PrepareEmbeddingTextStmt(ctx)
+		text, err := h.idx.PrepareEmbeddingTextStmt(h.ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = text.Close() }()
 		for j, vec := range vecs {
 			id := syms[j].ID
-			if _, err := vector.ExecContext(ctx, id, vectorToBlob(vec)); err != nil {
+			if _, err := vector.ExecContext(h.ctx, id, vectorToBlob(vec)); err != nil {
 				return fmt.Errorf("write embedding symbol=%d: %w", id, err)
 			}
-			if _, err := text.ExecContext(ctx, id, embeddedTextHash(inputs[j]), outside[id]); err != nil {
+			if _, err := text.ExecContext(h.ctx, id, embeddedTextHash(inputs[j]), outside[id]); err != nil {
 				return fmt.Errorf("record embedded text symbol=%d: %w", id, err)
 			}
 		}
@@ -313,7 +313,7 @@ func (h *harness) embedSymbols() error {
 		if err != nil {
 			return fmt.Errorf("generate embeddings: %w", err)
 		}
-		if err := writeEmbeddingChunk(h.ctx, h.idx, syms[i:end], inputs[i:end], vecs, outside); err != nil {
+		if err := h.writeEmbeddingChunk(syms[i:end], inputs[i:end], vecs, outside); err != nil {
 			return fmt.Errorf("write embeddings: %w", err)
 		}
 		h.embedded += len(vecs)

@@ -2,10 +2,13 @@ package scan_test
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
+	"github.com/luuuc/sense/internal/sqlite"
 )
 
 // An update leaves pending exactly the symbols whose embedded text it changed.
@@ -158,4 +161,26 @@ func (r *randomTree) pending() []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// The mark that work is left stays when it cannot be cleared, and the caller
+// hears of it.
+func TestEmbedPendingReportsAMarkItCannotClear(t *testing.T) {
+	useFakeEmbedder(t)
+	repo := scantest.NewRepo(t, map[string]string{"a.rb": "class A\nend\n"})
+	repo.Scan(scan.Options{})
+	idx, err := sqlite.Open(context.Background(), filepath.Join(repo.Root, ".sense", "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+	if err := idx.WriteMeta(context.Background(), "embedding_watermark", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.DB().Exec(`CREATE TRIGGER refuse BEFORE DELETE ON sense_meta BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := scan.EmbedPending(context.Background(), idx, repo.Root); err == nil || n == 0 {
+		t.Errorf("EmbedPending = %d, %v, want what it embedded and the refusal", n, err)
+	}
 }

@@ -72,6 +72,12 @@ func (h *harness) reboundTypes() (*changedSet, error) {
 	if err != nil {
 		return c, err
 	}
+	// An update that died may have written the new links of a file already, so
+	// those of an unfinished file do not tell what its users were linked by.
+	unfinished := map[int64]bool{}
+	for _, f := range h.known {
+		unfinished[f.ID] = f.Hash == ""
+	}
 	now := typeLinkSet(links)
 	for _, pair := range [][2]map[sqlite.TypeLink]bool{{now, h.typeLinksBefore}, {h.typeLinksBefore, now}} {
 		for l := range pair[0] {
@@ -81,7 +87,14 @@ func (h *harness) reboundTypes() (*changedSet, error) {
 		}
 	}
 	for i := range h.pendingEdges {
-		if pe := &h.pendingEdges[i]; isTypeLink(pe.Kind) && c.types[pe.SourceQualified] {
+		pe := &h.pendingEdges[i]
+		if !isTypeLink(pe.Kind) {
+			continue
+		}
+		if unfinished[pe.FileID] && !h.relinkedIDs[pe.FileID] && !h.relinkedTypes[pe.SourceQualified] {
+			c.types[pe.SourceQualified] = true
+		}
+		if c.types[pe.SourceQualified] {
 			c.names.add(pe.Field)
 		}
 	}

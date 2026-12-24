@@ -245,3 +245,43 @@ func (r *randomTree) unmarked() bool {
 	}
 	return true
 }
+
+// Links are written before the update finds out which types are bound to
+// another base than before, and so who else must be linked again. An update that
+// dies in between leaves the new links, but not the knowledge of the old ones.
+func TestAnInterruptedChangeOfSuperclassIsFinished(t *testing.T) {
+	useFakeEmbedder(t)
+	const parcel = "class Parcel < %s::Order\nend\n"
+	tree := func(t *testing.T) *randomTree {
+		return randomTreeOf(t, 0, map[string]string{
+			".sense/config.yml": "ignore: []\n",
+			"shop/order.rb":     "module Shop\n  class Order\n    def ship\n    end\n  end\nend\n",
+			"store/order.rb":    "module Store\n  class Order\n    def ship\n    end\n  end\nend\n",
+			"parcel.rb":         fmt.Sprintf(parcel, "Shop"),
+			"caller.rb":         "class Caller\n  def run\n    Parcel.new.ship\n  end\nend\n",
+		})
+	}
+	base := tree(t)
+	base.updateByScan()
+	edit := func(r *randomTree, ctx context.Context) error {
+		r.repo.Write("parcel.rb", fmt.Sprintf(parcel, "Store"))
+		return r.runLive(ctx, []string{"parcel.rb"}, nil)
+	}
+	whole := newDyingContext(1 << 40)
+	if err := edit(base.clone(t), whole); err != nil {
+		t.Fatal(err)
+	}
+	const points = 48 // the update is in between for one point in eight
+	for i := range int64(points) {
+		at := whole.calls.Load() * i / points
+		t.Run(fmt.Sprint(at), func(t *testing.T) {
+			t.Parallel()
+			r := base.clone(t)
+			_ = edit(r, newDyingContext(at)) // the last points only cost a warning
+			r.updateByScan()
+			if diff := diffLines(r.rebuilt(), r.dump(".sense")); len(diff) > 0 {
+				t.Errorf("differs from a rebuild:\n  %s", strings.Join(diff, "\n  "))
+			}
+		})
+	}
+}

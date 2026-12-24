@@ -429,3 +429,20 @@ func TestStampSchemaVersion(t *testing.T) {
 		t.Error("user_version should not be 0 after stamp")
 	}
 }
+
+// A commit can fail on its own, when a deferred check only then finds a problem.
+func TestInTxReportsAFailedCommitAndEndsTheTransaction(t *testing.T) {
+	a := openTestDB(t)
+	ctx := context.Background()
+	err := a.InTx(ctx, func() error {
+		_, err := a.DB().Exec(`PRAGMA defer_foreign_keys = ON;
+			INSERT INTO sense_embedding_texts (symbol_id, hash, outside) VALUES (99, 'h', 0)`)
+		return err
+	})
+	if err == nil {
+		t.Fatal("expected the commit to fail")
+	}
+	if err := a.InTx(ctx, func() error { return nil }); err != nil {
+		t.Errorf("the next transaction: %v", err)
+	}
+}

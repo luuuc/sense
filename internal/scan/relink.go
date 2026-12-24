@@ -298,9 +298,13 @@ func (c *changedSet) splitMoved() {
 // models ahead of other classes.
 func movesFreely(from, to string) bool {
 	a, b := extensionOf(from), extensionOf(to)
-	return a != nil && b != nil && a.Language() == b.Language() && !bindsByImport(a.Language()) &&
-		resolve.IsTestPath(from) == resolve.IsTestPath(to) &&
-		(a.Language() != "python" || resolve.IsDjangoModelPath(from) == resolve.IsDjangoModelPath(to))
+	if a == nil || b == nil || a.Language() != b.Language() || bindsByImport(a.Language()) {
+		return false
+	}
+	if a.Language() == "python" && resolve.IsDjangoModelPath(from) != resolve.IsDjangoModelPath(to) {
+		return false
+	}
+	return resolve.IsTestPath(from) == resolve.IsTestPath(to)
 }
 
 // bindsByImport reports whether the resolver goes through a file's imports or

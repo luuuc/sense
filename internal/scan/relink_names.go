@@ -158,15 +158,21 @@ func (n nameSet) canFold(word []byte) bool {
 
 // hyphened returns the run of words joined by single hyphens source starts with.
 func hyphened(source []byte) string {
-	i := 0
-	for i < len(source) && (isWordByte(source[i]) || source[i] == '-' && i+1 < len(source) && isWordByte(source[i+1])) {
-		i++
+	for i, b := range source {
+		joins := b == '-' && i+1 < len(source) && isWordByte(source[i+1])
+		if !joins && !isWordByte(b) {
+			return string(source[:i])
+		}
 	}
-	return string(source[:i])
+	return string(source)
 }
 
 func isWordByte(b byte) bool {
-	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b >= utf8.RuneSelf
+	switch {
+	case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9':
+		return true
+	}
+	return b == '_' || b >= utf8.RuneSelf
 }
 
 // lastWord returns the last word of a qualified name: "total" for User#total?.

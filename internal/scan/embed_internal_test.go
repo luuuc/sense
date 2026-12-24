@@ -30,10 +30,10 @@ func newOpenAdapter(t *testing.T) *sqlite.Adapter {
 // prepared-statement build fails on a closed index, so the chunk write returns
 // the error instead of persisting a partial set of vectors.
 func TestWriteEmbeddingChunkPrepareStmtError(t *testing.T) {
-	ctx := context.Background()
+	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t)}
 	chunk := []sqlite.EmbedSymbol{{ID: 1, FileID: 1}}
 	vecs := [][]float32{make([]float32, embed.Dimensions)}
-	if err := writeEmbeddingChunk(ctx, newClosedAdapter(t), chunk, make([]embed.EmbedInput, 1), vecs, nil); err == nil {
+	if err := h.writeEmbeddingChunk(chunk, make([]embed.EmbedInput, 1), vecs, nil); err == nil {
 		t.Fatal("expected error preparing the embedding stmt on a closed index")
 	}
 }

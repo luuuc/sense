@@ -30,12 +30,15 @@ func TestNamesAreFoundHoweverTheyAreWritten(t *testing.T) {
 		{"single route", "SessionsController", "routes.rb", "resource :session", true},
 		{"stimulus controller", "UserFormController", "a.html.erb", `data-controller="user-form"`, true},
 		{"stimulus controller in a folder", "Admin::UsersController", "a.html.erb", `data-controller="admin--users"`, true},
+		{"hyphens up to the end of the file", "UserForm", "a.js", "user-form", true},
 		{"role suffix", "WorkPackage", "a.rb", "class WorkPackagesController", true},
 		{"other spelling in Go", "Order", "a.go", "orders := 1", false},
 		{"unknown extension", "Order", "a.xyz", "orders", false},
 		{"not at all", "Order", "a.rb", "class Invoice; end", false},
 		{"only defined", "total", "a.rb", "def total\nend\ndef self.total\nend", false},
 		{"accented", "Été", "a.py", "Été()", true},
+		{"next to a lone underscore", "Order", "a.rb", "_, a = Order.pair", true},
+		{"only an underscore", "Order", "a.rb", "_ = 1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			names := newNameSet()
@@ -276,6 +279,41 @@ func TestUpdateStopsWhenItCannotTrackItsFiles(t *testing.T) {
 				t.Errorf("err = %v, want the injected one", err)
 			}
 		})
+	}
+}
+
+// failsLaterStore answers SymbolRefs once, then fails.
+type failsLaterStore struct {
+	*sqlite.Adapter
+	asked bool
+}
+
+func (f *failsLaterStore) SymbolRefs(ctx context.Context) ([]model.SymbolRef, error) {
+	if f.asked {
+		return nil, errLinking
+	}
+	f.asked = true
+	return f.Adapter.SymbolRefs(ctx)
+}
+
+// When a missing base appears, the index holds no link to it yet, so the types
+// below it are looked up a second time, from the text of the files naming it. If
+// that fails, so must the update, or files that use them keep their old links.
+func TestUpdateStopsWhenItCannotFindTheSubclassesOfANewBase(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "sub.rb", "class Sub < Base\nend\n")
+	writeSource(t, dir, "user.rb", "Sub.new.ship\n")
+	if _, err := Run(context.Background(), Options{Root: dir, Output: io.Discard, Warnings: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	adapter := openIndex(t, dir)
+	t.Cleanup(func() { _ = adapter.Close() })
+	h := newWalkHarness(&failsLaterStore{Adapter: adapter})
+	h.root = dir
+	t.Cleanup(h.closeParsers)
+	writeSource(t, dir, "base.rb", "class Base\n  def ship\n  end\nend\n")
+	if err := h.processFiles(dir, []string{"base.rb"}, nil); !errors.Is(err, errLinking) {
+		t.Errorf("err = %v, want the injected one", err)
 	}
 }
 

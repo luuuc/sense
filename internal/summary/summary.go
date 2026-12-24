@@ -590,7 +590,7 @@ func renderKnownNoise(ctx context.Context, db *sql.DB) (string, error) {
 
 func longestNoisePrefix(ctx context.Context, db *sql.DB, like string) (string, error) {
 	fallback := strings.Trim(like, "%")
-	paths, err := queryStrings(ctx, db,
+	paths, err := sqlite.Column[string](ctx, db,
 		`SELECT f.path FROM sense_files f WHERE f.path LIKE ? ORDER BY f.path LIMIT 20`, like)
 	if err != nil || len(paths) == 0 {
 		return fallback, err
@@ -636,7 +636,7 @@ func queryLanguages(ctx context.Context, db *sql.DB) ([]langEntry, error) {
 }
 
 func queryFrameworks(ctx context.Context, db *sql.DB) ([]string, error) {
-	vals, err := queryStrings(ctx, db, `SELECT value FROM sense_meta WHERE key = 'frameworks'`)
+	vals, err := sqlite.Column[string](ctx, db, `SELECT value FROM sense_meta WHERE key = 'frameworks'`)
 	if err != nil || len(vals) == 0 {
 		return nil, err
 	}
@@ -676,23 +676,6 @@ func capitalize(s string) string {
 		return s
 	}
 	return string(unicode.ToUpper(r)) + s[size:]
-}
-
-func queryStrings(ctx context.Context, db *sql.DB, query string, args ...any) ([]string, error) {
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
 }
 
 func renderQuickOrientation(ctx context.Context, db *sql.DB) (string, error) {
@@ -791,7 +774,7 @@ func renderHubSymbols(ctx context.Context, db *sql.DB) (string, error) {
 }
 
 func renderTestStructure(ctx context.Context, db *sql.DB) (string, error) {
-	testPaths, err := queryStrings(ctx, db, `
+	testPaths, err := sqlite.Column[string](ctx, db, `
 		SELECT f.path FROM sense_files f
 		WHERE f.path LIKE '%_test.%'
 		   OR f.path LIKE '%.test.%'

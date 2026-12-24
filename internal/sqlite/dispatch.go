@@ -43,7 +43,7 @@ func dispatchFromInterface(ctx context.Context, db *sql.DB, ifaceID int64, metho
 		JOIN sense_symbols m ON m.parent_id = e.source_id AND m.name = ?
 		WHERE e.target_id = ? AND e.kind = 'inherits' AND e.source_id IS NOT NULL`
 
-	return collectIDs(ctx, db, q, methodName, ifaceID)
+	return Column[int64](ctx, db, q, methodName, ifaceID)
 }
 
 // dispatchFromConcrete: parent is a concrete type → find methods with the
@@ -55,7 +55,7 @@ func dispatchFromConcrete(ctx context.Context, db *sql.DB, typeID int64, methodN
 		JOIN sense_symbols m ON m.parent_id = iface.id AND m.name = ?
 		WHERE e.source_id = ? AND e.kind = 'inherits'`
 
-	return collectIDs(ctx, db, q, methodName, typeID)
+	return Column[int64](ctx, db, q, methodName, typeID)
 }
 
 // InterfaceMethodKey identifies a method on an implementing type by its
@@ -95,20 +95,21 @@ func InterfaceAliveMethods(ctx context.Context, db *sql.DB) (map[InterfaceMethod
 	return out, rows.Err()
 }
 
-func collectIDs(ctx context.Context, db *sql.DB, q string, args ...any) ([]int64, error) {
+// Column returns the only column of a query's rows.
+func Column[T any](ctx context.Context, db *sql.DB, q string, args ...any) ([]T, error) {
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
-	var ids []int64
+	var out []T
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var v T
+		if err := rows.Scan(&v); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		out = append(out, v)
 	}
-	return ids, rows.Err()
+	return out, rows.Err()
 }
