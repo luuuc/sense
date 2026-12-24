@@ -88,11 +88,7 @@ func parseGraphParams(req mcp.CallToolRequest) (graphParams, *mcp.CallToolResult
 		return graphParams{}, mcp.NewToolResultError(fmt.Sprintf("sense_graph: direction must be both, callers, or callees (got %q)", direction))
 	}
 
-	defaultDepth := 1
-	if direction == model.DirectionCallers {
-		defaultDepth = 2
-	}
-	depth := req.GetInt("depth", defaultDepth)
+	depth := req.GetInt("depth", mcpio.DefaultGraphDepth(direction))
 	if depth < 1 {
 		depth = 1
 	}

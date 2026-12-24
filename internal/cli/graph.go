@@ -20,7 +20,7 @@ const graphHelp = `usage: sense graph <symbol> [flags]
 Print a symbol's relationships — inheritance, calls, callers, tests.
 
 Flags:
-  --depth N                 Traversal depth around the subject (default 1)
+  --depth N                 Traversal depth around the subject (default 1, or 2 with --direction callers)
   --direction DIR           One of: both, callers, callees (default both)
   --file PATH               Disambiguate by file path substring
   --language LANG           Disambiguate by language (e.g. "ruby", "go")
@@ -187,7 +187,7 @@ func parseGraphArgs(args []string, stderr io.Writer) (graphOptions, error) {
 
 	var opts graphOptions
 	var direction string
-	fs.IntVar(&opts.Depth, "depth", 1, "traversal depth around the subject")
+	fs.IntVar(&opts.Depth, "depth", 0, "traversal depth around the subject")
 	fs.StringVar(&direction, "direction", string(DirectionBoth), "both|callers|callees")
 	fs.StringVar(&opts.File, "file", "", "disambiguate by file path substring")
 	fs.StringVar(&opts.Language, "language", "", "disambiguate by language")
@@ -213,6 +213,14 @@ func parseGraphArgs(args []string, stderr io.Writer) (graphOptions, error) {
 		_, _ = fmt.Fprintf(stderr, "sense graph: --direction must be one of both, callers, callees (got %q)\n", direction)
 		_, _ = fmt.Fprintln(stderr, "run 'sense graph --help' for usage")
 		return graphOptions{}, fmt.Errorf("invalid --direction value: %q", direction)
+	}
+
+	// The default depth depends on --direction, so it is filled in after
+	// parsing, and only when --depth was not passed: an explicit 0 is clamped.
+	depthSet := false
+	fs.Visit(func(f *flag.Flag) { depthSet = depthSet || f.Name == "depth" })
+	if !depthSet {
+		opts.Depth = mcpio.DefaultGraphDepth(opts.Direction)
 	}
 
 	return opts, nil

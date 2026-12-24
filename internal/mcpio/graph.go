@@ -126,6 +126,16 @@ const (
 	MaxPerHop     = 200
 )
 
+// DefaultGraphDepth is the depth a graph query uses when the caller names
+// none: two hops for callers, one otherwise. The MCP server and the CLI both
+// read it, so the two surfaces cannot drift.
+func DefaultGraphDepth(direction model.Direction) int {
+	if direction == model.DirectionCallers {
+		return 2
+	}
+	return 1
+}
+
 // graphConfidenceFloor hides usage edges (calls / references) whose
 // resolution confidence is below blast's traversal floor. It tracks the same
 // constant the sqlite fold uses (extract.ConfidenceUnresolved == 0.5) so the

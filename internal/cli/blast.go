@@ -10,6 +10,7 @@ import (
 	"github.com/luuuc/sense/internal/blast"
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/profile"
 )
 
 // blastHelp mirrors the `sense blast` example block in
@@ -23,8 +24,8 @@ Compute blast radius: the set of symbols affected if <symbol> changes,
 or the union radius for every symbol touched by <ref>.
 
 Flags:
-  --max-hops N              Traversal depth (default 3)
-  --min-confidence F        Edge-confidence threshold 0.0–1.0 (default 0.7)
+  --max-hops N              Traversal depth (default 5)
+  --min-confidence F        Edge-confidence threshold 0.0–1.0 (default 0.3)
   --include-tests           Include affected test files (default true)
   --diff REF                Compute blast for symbols modified in git diff REF
   --file PATH               Disambiguate by file path substring
@@ -295,9 +296,10 @@ func parseBlastArgs(args []string, stderr io.Writer) (blastOptions, error) {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprint(stderr, blastHelp) }
 
+	defaults := profile.DefaultParams()
 	var opts blastOptions
-	fs.IntVar(&opts.MaxHops, "max-hops", 3, "traversal depth")
-	fs.Float64Var(&opts.MinConfidence, "min-confidence", 0.7, "edge-confidence threshold 0.0–1.0")
+	fs.IntVar(&opts.MaxHops, "max-hops", defaults.BlastMaxHops, "traversal depth")
+	fs.Float64Var(&opts.MinConfidence, "min-confidence", defaults.BlastMinConfidence, "edge-confidence threshold 0.0–1.0")
 	fs.BoolVar(&opts.IncludeTests, "include-tests", true, "include affected test files")
 	fs.StringVar(&opts.Diff, "diff", "", "compute blast for symbols modified in git diff REF")
 	fs.StringVar(&opts.File, "file", "", "disambiguate by file path substring")
