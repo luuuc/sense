@@ -2,10 +2,10 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/luuuc/sense/internal/ignore"
@@ -101,9 +101,9 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 	}
 
 	if h.changed > 0 || h.removed > 0 {
-		senseDir := filepath.Join(opts.Root, ".sense")
-		if serr := summary.Generate(ctx, opts.Idx, senseDir, opts.Root); serr != nil {
-			_, _ = fmt.Fprintf(warn, "warn: generate summary: %v\n", serr)
+		err := errors.Join(summary.MarkOutdated(ctx, opts.Idx), summary.StoreDescription(ctx, opts.Idx, opts.Root))
+		if err != nil {
+			_, _ = fmt.Fprintf(warn, "warn: mark summary outdated: %v\n", err)
 		}
 	}
 

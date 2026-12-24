@@ -1,14 +1,17 @@
 package summary
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,34 +49,90 @@ type section struct {
 	render func(ctx context.Context, db *sql.DB) (string, error)
 }
 
-func Generate(ctx context.Context, adapter *sqlite.Adapter, senseDir, repoRoot string) error {
-	db := adapter.DB()
-	path := filepath.Join(senseDir, "summary.md")
+// outdatedMetaKey marks summary.md as older than the index. Its value is
+// different for every mark, so that a build clears only the one it started from.
+const outdatedMetaKey = "summary_outdated"
 
-	var fileCount int
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sense_files").Scan(&fileCount); err != nil {
+// MarkOutdated notes that the index changed since summary.md was built. A live
+// update calls it instead of Generate, which would be most of its time.
+func MarkOutdated(ctx context.Context, adapter *sqlite.Adapter) error {
+	return adapter.WriteMeta(ctx, outdatedMetaKey, strconv.FormatInt(time.Now().UnixNano(), 10))
+}
+
+// Refresh builds summary.md again if it is marked as outdated.
+func Refresh(ctx context.Context, adapter *sqlite.Adapter, senseDir, repoRoot string) error {
+	mark, err := adapter.ReadMeta(ctx, outdatedMetaKey)
+	if err != nil || mark == "" {
 		return err
 	}
+	return Generate(ctx, adapter, senseDir, repoRoot)
+}
+
+// StoreDescription saves the project's description, which sense_status shows.
+func StoreDescription(ctx context.Context, adapter *sqlite.Adapter, repoRoot string) error {
+	desc := renderProject(repoRoot)
+	if desc == "" {
+		return nil
+	}
+	return adapter.WriteMeta(ctx, "project_description", desc)
+}
+
+// Generate builds summary.md. When any part fails, or ctx ends, it returns the
+// error and leaves the file as it was.
+func Generate(ctx context.Context, adapter *sqlite.Adapter, senseDir, repoRoot string) error {
+	mark, err := adapter.ReadMeta(ctx, outdatedMetaKey)
+	if err != nil {
+		return err
+	}
+	content, err := render(ctx, adapter, repoRoot)
+	if err != nil {
+		return err
+	}
+	if err := replaceFile(senseDir, "summary.md", content); err != nil {
+		return err
+	}
+	_, err = adapter.DB().ExecContext(ctx, `DELETE FROM sense_meta WHERE key = ? AND value = ?`, outdatedMetaKey, mark)
+	return err
+}
+
+// replaceFile swaps dir/name for a file with the given content, so that a
+// reader sees either the old file or the whole new one.
+func replaceFile(dir, name, content string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, name+".tmp.*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.WriteString(content)
+	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), filepath.Join(dir, name))
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// render returns the text of summary.md, within the token budget.
+func render(ctx context.Context, adapter *sqlite.Adapter, repoRoot string) (string, error) {
+	db := adapter.DB()
+	var fileCount int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sense_files").Scan(&fileCount); err != nil {
+		return "", err
+	}
 	if fileCount == 0 {
-		if err := os.MkdirAll(senseDir, 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(path, []byte(stubSummary), 0o644)
+		return stubSummary, nil
 	}
 
 	budget := TokenBudget() * charsPerToken
 
-	desc := renderProject(repoRoot)
-	if desc != "" {
-		if err := adapter.WriteMeta(ctx, "project_description", desc); err != nil {
-			return err
-		}
-	}
-
 	sections := []section{
 		{"Fingerprint", renderFingerprint},
 		{"Project", func(_ context.Context, _ *sql.DB) (string, error) {
-			return desc, nil
+			return renderProject(repoRoot), nil
 		}},
 		{"Quick Orientation", renderQuickOrientation},
 		{"Main Areas", renderMainAreas},
@@ -93,7 +152,10 @@ func Generate(ctx context.Context, adapter *sqlite.Adapter, senseDir, repoRoot s
 	var omitted []string
 	for i, s := range sections {
 		body, err := s.render(ctx, db)
-		if err != nil || body == "" {
+		if err != nil {
+			return "", fmt.Errorf("summary section %s: %w", s.title, err)
+		}
+		if body == "" {
 			continue
 		}
 		block := fmt.Sprintf("\n## %s\n\n%s\n", s.title, body)
@@ -119,8 +181,7 @@ func Generate(ctx context.Context, adapter *sqlite.Adapter, senseDir, repoRoot s
 		parts = append(parts, footer)
 	}
 
-	content := strings.Join(parts, "")
-	return os.WriteFile(path, []byte(content), 0o644)
+	return strings.Join(parts, ""), nil
 }
 
 func renderFingerprint(ctx context.Context, db *sql.DB) (string, error) {
@@ -147,7 +208,10 @@ func renderFingerprint(ctx context.Context, db *sql.DB) (string, error) {
 		primary = langs[0].name
 	}
 
-	frameworks := queryFrameworks(ctx, db)
+	frameworks, err := queryFrameworks(ctx, db)
+	if err != nil {
+		return "", err
+	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s project", capitalize(primary))
@@ -385,7 +449,9 @@ func renderMainAreas(ctx context.Context, db *sql.DB) (string, error) {
 	for name, d := range areas {
 		entries = append(entries, nsEntry{name, d.total, dominantKindDesc(d.kinds)})
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].symbols > entries[j].symbols })
+	slices.SortFunc(entries, func(a, b nsEntry) int {
+		return cmp.Or(cmp.Compare(b.symbols, a.symbols), cmp.Compare(a.name, b.name))
+	})
 
 	if len(entries) > 8 {
 		entries = entries[:8]
@@ -406,7 +472,7 @@ func dominantKindDesc(kinds map[string]int) string {
 	best := ""
 	bestN := 0
 	for k, n := range kinds {
-		if n > bestN {
+		if n > bestN || n == bestN && k < best {
 			best = k
 			bestN = n
 		}
@@ -508,7 +574,10 @@ func renderKnownNoise(ctx context.Context, db *sql.DB) (string, error) {
 			return "", err
 		}
 		if count > 0 {
-			prefix := longestNoisePrefix(ctx, db, p.like)
+			prefix, err := longestNoisePrefix(ctx, db, p.like)
+			if err != nil {
+				return "", err
+			}
 			if seen[prefix] {
 				continue
 			}
@@ -519,35 +588,22 @@ func renderKnownNoise(ctx context.Context, db *sql.DB) (string, error) {
 	return b.String(), nil
 }
 
-func longestNoisePrefix(ctx context.Context, db *sql.DB, like string) string {
+func longestNoisePrefix(ctx context.Context, db *sql.DB, like string) (string, error) {
 	fallback := strings.Trim(like, "%")
-	rows, err := db.QueryContext(ctx,
+	paths, err := queryStrings(ctx, db,
 		`SELECT f.path FROM sense_files f WHERE f.path LIKE ? ORDER BY f.path LIMIT 20`, like)
-	if err != nil {
-		return fallback
-	}
-	defer func() { _ = rows.Close() }()
-
-	var paths []string
-	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
-			continue
-		}
-		paths = append(paths, filepath.Dir(p))
-	}
-	if err := rows.Err(); err != nil || len(paths) == 0 {
-		return fallback
+	if err != nil || len(paths) == 0 {
+		return fallback, err
 	}
 
-	prefix := paths[0]
+	prefix := filepath.Dir(paths[0])
 	for _, p := range paths[1:] {
-		prefix = commonPrefix(prefix, p)
+		prefix = commonPrefix(prefix, filepath.Dir(p))
 	}
 	if prefix == "" || prefix == "." {
-		return fallback
+		return fallback, nil
 	}
-	return prefix + "/"
+	return prefix + "/", nil
 }
 
 type langEntry struct {
@@ -579,17 +635,16 @@ func queryLanguages(ctx context.Context, db *sql.DB) ([]langEntry, error) {
 	return out, rows.Err()
 }
 
-func queryFrameworks(ctx context.Context, db *sql.DB) []string {
-	var val string
-	err := db.QueryRowContext(ctx, `SELECT value FROM sense_meta WHERE key = 'frameworks'`).Scan(&val)
-	if err != nil || val == "" {
-		return nil
+func queryFrameworks(ctx context.Context, db *sql.DB) ([]string, error) {
+	vals, err := queryStrings(ctx, db, `SELECT value FROM sense_meta WHERE key = 'frameworks'`)
+	if err != nil || len(vals) == 0 {
+		return nil, err
 	}
 	var out []string
-	if err := json.Unmarshal([]byte(val), &out); err != nil {
-		return nil
+	if err := json.Unmarshal([]byte(vals[0]), &out); err != nil {
+		return nil, nil // a value this version cannot read is only left out
 	}
-	return out
+	return out, nil
 }
 
 func namespacePrefixFromPath(p string) string {
@@ -623,38 +678,36 @@ func capitalize(s string) string {
 	return string(unicode.ToUpper(r)) + s[size:]
 }
 
-func queryStrings(ctx context.Context, db *sql.DB, query string) []string {
-	rows, err := db.QueryContext(ctx, query)
+func queryStrings(ctx context.Context, db *sql.DB, query string, args ...any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var s string
 		if err := rows.Scan(&s); err != nil {
-			continue
+			return nil, err
 		}
 		out = append(out, s)
 	}
-	return out
+	return out, rows.Err()
 }
 
 func renderQuickOrientation(ctx context.Context, db *sql.DB) (string, error) {
 	var b strings.Builder
-	if s := renderEntryPoints(ctx, db); s != "" {
-		b.WriteString(s)
-	}
-	if s := renderHubSymbols(ctx, db); s != "" {
-		b.WriteString(s)
-	}
-	if s := renderTestStructure(ctx, db); s != "" {
+	for _, part := range []func(context.Context, *sql.DB) (string, error){renderEntryPoints, renderHubSymbols, renderTestStructure} {
+		s, err := part(ctx, db)
+		if err != nil {
+			return "", err
+		}
 		b.WriteString(s)
 	}
 	return b.String(), nil
 }
 
-func renderEntryPoints(ctx context.Context, db *sql.DB) string {
+func renderEntryPoints(ctx context.Context, db *sql.DB) (string, error) {
 	// NB: unlike renderHubSymbols, this does not confidence-filter its edges yet;
 	// its dominant noise source is build-artifact symbols (minified JS bundles),
 	// addressed at the scanner layer, not here.
@@ -677,7 +730,7 @@ func renderEntryPoints(ctx context.Context, db *sql.DB) string {
 		ORDER BY o.cnt DESC
 		LIMIT 5`)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -686,17 +739,20 @@ func renderEntryPoints(ctx context.Context, db *sql.DB) string {
 		var qual, file string
 		var line int
 		if err := rows.Scan(&qual, &file, &line); err != nil {
-			continue
+			return "", err
 		}
 		entries = append(entries, fmt.Sprintf("`%s` (%s:%d)", qual, file, line))
 	}
-	if len(entries) == 0 {
-		return ""
+	if err := rows.Err(); err != nil {
+		return "", err
 	}
-	return fmt.Sprintf("- Entry points: %s\n", strings.Join(entries, ", "))
+	if len(entries) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("- Entry points: %s\n", strings.Join(entries, ", ")), nil
 }
 
-func renderHubSymbols(ctx context.Context, db *sql.DB) string {
+func renderHubSymbols(ctx context.Context, db *sql.DB) (string, error) {
 	// Count only edges at or above blast's traversal floor. Bare-name
 	// collision guesses (ConfidenceNameCollision, 0.3) are deliberately below
 	// it so impact analysis ignores them; counting them here manufactured
@@ -712,7 +768,7 @@ func renderHubSymbols(ctx context.Context, db *sql.DB) string {
 		ORDER BY callers DESC
 		LIMIT 5`, extract.ConfidenceUnresolved)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -721,18 +777,21 @@ func renderHubSymbols(ctx context.Context, db *sql.DB) string {
 		var qual string
 		var count int
 		if err := rows.Scan(&qual, &count); err != nil {
-			continue
+			return "", err
 		}
 		hubs = append(hubs, fmt.Sprintf("`%s` (%d callers)", qual, count))
 	}
-	if len(hubs) == 0 {
-		return ""
+	if err := rows.Err(); err != nil {
+		return "", err
 	}
-	return fmt.Sprintf("- Hub symbols: %s\n", strings.Join(hubs, ", "))
+	if len(hubs) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("- Hub symbols: %s\n", strings.Join(hubs, ", ")), nil
 }
 
-func renderTestStructure(ctx context.Context, db *sql.DB) string {
-	testPaths := queryStrings(ctx, db, `
+func renderTestStructure(ctx context.Context, db *sql.DB) (string, error) {
+	testPaths, err := queryStrings(ctx, db, `
 		SELECT f.path FROM sense_files f
 		WHERE f.path LIKE '%_test.%'
 		   OR f.path LIKE '%.test.%'
@@ -741,8 +800,11 @@ func renderTestStructure(ctx context.Context, db *sql.DB) string {
 		   OR f.path LIKE '%/spec/%'
 		ORDER BY f.path
 		LIMIT 100`)
+	if err != nil {
+		return "", err
+	}
 	if len(testPaths) == 0 {
-		return ""
+		return "", nil
 	}
 	dirs := map[string]int{}
 	for _, p := range testPaths {
@@ -756,5 +818,5 @@ func renderTestStructure(ctx context.Context, db *sql.DB) string {
 	if len(dirNames) > 3 {
 		dirNames = dirNames[:3]
 	}
-	return fmt.Sprintf("- Test structure: %d test files in %s\n", len(testPaths), strings.Join(dirNames, ", "))
+	return fmt.Sprintf("- Test structure: %d test files in %s\n", len(testPaths), strings.Join(dirNames, ", ")), nil
 }

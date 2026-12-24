@@ -12,6 +12,7 @@ package scan
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -397,7 +398,11 @@ func finalizeScan(ctx context.Context, idx *sqlite.Adapter, h *harness, senseDir
 		}
 	}
 
-	if serr := summary.Generate(ctx, idx, senseDir, h.root); serr != nil {
+	if serr := summary.StoreDescription(ctx, idx, h.root); serr != nil {
+		_, _ = fmt.Fprintf(h.warn, "warn: store project description: %v\n", serr)
+	}
+	// Marked first, so that a failed build is tried again at session start.
+	if serr := errors.Join(summary.MarkOutdated(ctx, idx), summary.Generate(ctx, idx, senseDir, h.root)); serr != nil {
 		_, _ = fmt.Fprintf(h.warn, "warn: generate summary: %v\n", serr)
 	}
 

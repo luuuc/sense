@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -277,6 +278,18 @@ func main() {}
 	if desc != "A test project from package.json" {
 		t.Errorf("project_description = %q, want %q", desc, "A test project from package.json")
 	}
+
+	// An edit keeps it current, without building the summary.
+	writeFile(t, filepath.Join(root, "package.json"), `{"name":"test","description":"A new description"}`)
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() { run() }\n\nfunc run() {}\n")
+	if _, err := scan.RunIncremental(ctx, scan.IncrementalOptions{
+		Root: root, Idx: adapter, MaxFileSizeKB: 512, Warnings: io.Discard, Changed: []string{"main.go"},
+	}); err != nil {
+		t.Fatalf("RunIncremental: %v", err)
+	}
+	if desc, err := adapter.ReadMeta(ctx, "project_description"); err != nil || desc != "A new description" {
+		t.Errorf("after an edit: project_description = %q, %v, want the new one", desc, err)
+	}
 }
 
 func TestGenerateIncludesQuickOrientation(t *testing.T) {
@@ -495,19 +508,296 @@ func TestGenerateMkdirError(t *testing.T) {
 	}
 }
 
-// TestGenerateWriteMetaError surfaces the error path when project_description cannot be persisted.
-func TestGenerateWriteMetaError(t *testing.T) {
+// Without sense_meta neither the description nor the outdated mark can be kept.
+func TestMissingMetaTableIsReported(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
 	writeFile(t, filepath.Join(root, "README.md"), "# Proj\n\nA real description here.\n")
 	adapter := scanAdapter(t, root)
 
-	// Drop sense_meta so WriteMeta (project_description) fails while files exist.
 	if _, err := adapter.DB().ExecContext(context.Background(), "DROP TABLE sense_meta"); err != nil {
 		t.Fatal(err)
 	}
-	if err := summary.Generate(context.Background(), adapter, t.TempDir(), root); err == nil {
-		t.Error("expected WriteMeta error when sense_meta is missing")
+	ctx := context.Background()
+	for name, err := range map[string]error{
+		"StoreDescription": summary.StoreDescription(ctx, adapter, root),
+		"MarkOutdated":     summary.MarkOutdated(ctx, adapter),
+		"Refresh":          summary.Refresh(ctx, adapter, t.TempDir(), root),
+		"Generate":         summary.Generate(ctx, adapter, t.TempDir(), root),
+	} {
+		if err == nil {
+			t.Errorf("%s: expected an error without sense_meta", name)
+		}
+	}
+}
+
+// A summary is built again only when marked, and a build that fails or runs out
+// of time leaves both the file and the mark, so the next one tries again.
+func TestRefreshReplacesTheFileOnlyWhenItSucceeds(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	adapter := scanAdapter(t, root)
+	ctx, dir := context.Background(), t.TempDir()
+	path := filepath.Join(dir, "summary.md")
+	writeFile(t, path, "old")
+	refresh := func(ctx context.Context) (string, error) {
+		t.Helper()
+		err := summary.Refresh(ctx, adapter, dir, root)
+		files, _ := filepath.Glob(filepath.Join(dir, "*"))
+		if len(files) != 1 {
+			t.Errorf("files left behind: %v", files)
+		}
+		text, rerr := os.ReadFile(path)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		return string(text), err
+	}
+	if text, err := refresh(ctx); text != "old" || err != nil {
+		t.Errorf("not marked: %q, %v, want the old file", text, err)
+	}
+
+	if err := summary.MarkOutdated(ctx, adapter); err != nil {
+		t.Fatal(err)
+	}
+	expired, cancel := context.WithCancel(ctx)
+	cancel()
+	if text, err := refresh(expired); text != "old" || err == nil {
+		t.Errorf("out of time: %q, %v, want the old file and an error", text, err)
+	}
+	// One section fails: the others alone must not replace the file.
+	if _, err := adapter.DB().Exec("ALTER TABLE sense_edges RENAME TO hidden"); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := refresh(ctx); text != "old" || err == nil {
+		t.Errorf("failed section: %q, %v, want the old file and an error", text, err)
+	}
+	if _, err := adapter.DB().Exec("ALTER TABLE hidden RENAME TO sense_edges"); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := refresh(ctx); !strings.Contains(text, "# Codebase Summary") || err != nil {
+		t.Errorf("marked: %q, %v, want a new summary", text, err)
+	}
+	writeFile(t, path, "kept")
+	if text, err := refresh(ctx); text != "kept" || err != nil {
+		t.Errorf("after a build: %q, %v, want no second one", text, err)
+	}
+}
+
+// What an update removes is in the summary too, and a scan that could not write
+// the file leaves it to the next session.
+func TestSummaryIsDueAfter(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T) (root, path string, adapter *sqlite.Adapter) {
+		root = t.TempDir()
+		writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+		writeFile(t, filepath.Join(root, "gone.go"), "package main\n\nfunc gone() {}\n")
+		adapter = scanAdapter(t, root)
+		return root, filepath.Join(root, ".sense", "summary.md"), adapter
+	}
+	isDue := func(t *testing.T, root, path string, adapter *sqlite.Adapter) {
+		t.Helper()
+		writeFile(t, path, "old")
+		if err := summary.Refresh(ctx, adapter, filepath.Dir(path), root); err != nil {
+			t.Fatal(err)
+		}
+		if text, _ := os.ReadFile(path); string(text) == "old" {
+			t.Error("the summary was not built again")
+		}
+	}
+
+	t.Run("a removal", func(t *testing.T) {
+		root, path, adapter := setup(t)
+		if err := os.Remove(filepath.Join(root, "gone.go")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := scan.RunIncremental(ctx, scan.IncrementalOptions{
+			Root: root, Idx: adapter, MaxFileSizeKB: 512, Warnings: io.Discard, Removed: []string{"gone.go"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		isDue(t, root, path, adapter)
+	})
+	t.Run("a scan that could not write it", func(t *testing.T) {
+		root, path, adapter := setup(t)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0o755); err != nil { // cannot be replaced by a file
+			t.Fatal(err)
+		}
+		if _, err := scan.Run(ctx, scan.Options{Root: root, Output: io.Discard, Warnings: io.Discard}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		isDue(t, root, path, adapter)
+	})
+}
+
+// countingContext calls at when it has been consulted a given number of times.
+// Every query consults it, so a test can act in the middle of a build.
+type countingContext struct {
+	context.Context
+	calls atomic.Int64
+	last  int64
+	at    func()
+}
+
+func (c *countingContext) Done() <-chan struct{} {
+	if c.calls.Add(1) == c.last {
+		c.at()
+	}
+	return c.Context.Done()
+}
+
+// Wherever the time runs out, summary.md is the old file or the whole new one,
+// and it is still due unless it was replaced.
+func TestABuildThatRunsOutOfTimeNeverLeavesAPartialFile(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() { run() }\n\nfunc run() {}\n")
+	adapter := scanAdapter(t, root)
+	ctx, dir := context.Background(), t.TempDir()
+	path := filepath.Join(dir, "summary.md")
+	text := func() string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, body, _ := strings.Cut(string(data), "\n") // without the date
+		return body
+	}
+	build := func(last int64) (calls int64, err error) {
+		t.Helper()
+		if err := summary.MarkOutdated(ctx, adapter); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, path, "old\nold")
+		inner, cancel := context.WithCancel(ctx)
+		defer cancel()
+		c := &countingContext{Context: inner, last: last, at: cancel}
+		err = summary.Refresh(c, adapter, dir, root)
+		return c.calls.Load(), err
+	}
+
+	total, err := build(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := text()
+	interrupted := 0
+	for last := int64(1); last <= total; last += max(1, total/25) {
+		_, err := build(last)
+		got := text()
+		if got != "old" && got != whole {
+			t.Errorf("out of time at %d of %d: %q", last, total, got)
+		}
+		if err == nil {
+			continue
+		}
+		interrupted++
+		mark, merr := adapter.ReadMeta(ctx, "summary_outdated")
+		if merr != nil || mark == "" {
+			t.Errorf("out of time at %d of %d: no longer due, %v", last, total, merr)
+		}
+	}
+	if interrupted < 10 {
+		t.Errorf("only %d builds were interrupted", interrupted)
+	}
+}
+
+// An edit that lands while the summary is built is not in it, so the summary
+// is due again.
+func TestAnEditDuringABuildKeepsTheSummaryDue(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	adapter := scanAdapter(t, root)
+	ctx, dir := context.Background(), t.TempDir()
+	if err := summary.MarkOutdated(ctx, adapter); err != nil {
+		t.Fatal(err)
+	}
+	// Another process, as a running server is.
+	other, err := sqlite.Open(ctx, filepath.Join(root, ".sense", "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	edited := false
+	during := &countingContext{Context: ctx, last: 12, at: func() {
+		edited = true
+		if err := summary.MarkOutdated(ctx, other); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := summary.Refresh(during, adapter, dir, root); err != nil || !edited {
+		t.Fatalf("build: %v, edited during it: %v", err, edited)
+	}
+	path := filepath.Join(dir, "summary.md")
+	writeFile(t, path, "without the edit")
+	if err := summary.Refresh(ctx, adapter, dir, root); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) == "without the edit" {
+		t.Error("the summary misses the edit and is not built again")
+	}
+}
+
+// A session may start while a scan replaces the file: it reads a whole summary,
+// the old or the new one.
+func TestReadersNeverSeeAHalfWrittenSummary(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	adapter := scanAdapter(t, root)
+	dir := t.TempDir()
+	generate := func() {
+		if err := summary.Generate(context.Background(), adapter, dir, root); err != nil {
+			t.Error(err)
+		}
+	}
+	generate()
+	path := filepath.Join(dir, "summary.md")
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("mode = %v, %v, want one others can read", info.Mode(), err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 40 {
+			generate()
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		if text, err := os.ReadFile(path); err != nil || len(text) != len(whole) {
+			t.Fatalf("read %d bytes, %v, want %d", len(text), err, len(whole))
+		}
+	}
+}
+
+// When the file cannot be swapped, nothing is left behind.
+func TestGenerateCleansUpWhenTheFileCannotBeReplaced(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	adapter := scanAdapter(t, root)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "summary.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := summary.Generate(context.Background(), adapter, dir, root); err == nil {
+		t.Error("expected an error when summary.md is a folder")
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp.*")); len(left) > 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
 
