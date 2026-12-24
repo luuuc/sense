@@ -70,7 +70,7 @@ func graphTool() mcp.Tool {
 			mcp.Description("Disambiguate by file path substring when the symbol name is ambiguous (e.g. a re-opened class, or a name shared with a JS/TS component), e.g. 'app/models/status.rb'. Resolves to the single matching candidate."),
 		),
 		mcp.WithNumber("depth",
-			mcp.Description("How many hops to traverse from the symbol (default 1)"),
+			mcp.Description("How many hops to traverse from the symbol (default 1, or 2 when direction is callers)"),
 		),
 		mcp.WithString("direction",
 			mcp.Description("Which edges to follow: 'both' (default), 'callers' (who calls this), or 'callees' (what this calls)"),
@@ -122,7 +122,7 @@ func blastTool() mcp.Tool {
 			mcp.Description("Git ref for diff-based blast, e.g. 'HEAD~1', 'main..feature'. Mutually exclusive with symbol."),
 		),
 		mcp.WithNumber("max_hops",
-			mcp.Description("How many dependency hops to follow (default 3). Higher values find more distant impacts."),
+			mcp.Description("How many dependency hops to follow (default 5). Higher values find more distant impacts."),
 		),
 		mcp.WithNumber("min_confidence",
 			mcp.Description("Minimum edge confidence 0.0–1.0 (default 0.3, which already includes weak edges). Raising it above 0.5 silently drops unverified-receiver call edges — most production dependents. Prefer leaving it unset."),
@@ -175,7 +175,7 @@ func conventionsTool() mcp.Tool {
 			mcp.Description("Filter conventions by domain, e.g. 'models', 'controllers', 'services', 'test'. Matches path substrings."),
 		),
 		mcp.WithNumber("min_strength",
-			mcp.Description("Minimum convention strength 0.0–1.0 (default 0.3). Lower to see weaker patterns, raise to see only strong, well-established ones."),
+			mcp.Description("Minimum convention strength 0.0–1.0 (default 0.15). Lower to see weaker patterns, raise to see only strong, well-established ones."),
 		),
 	)
 }

@@ -20,7 +20,7 @@ const graphHelp = `usage: sense graph <symbol> [flags]
 Print a symbol's relationships — inheritance, calls, callers, tests.
 
 Flags:
-  --depth N                 Traversal depth around the subject (default 1)
+  --depth N                 Traversal depth around the subject (default 1, or 2 with --direction callers)
   --direction DIR           One of: both, callers, callees (default both)
   --file PATH               Disambiguate by file path substring
   --language LANG           Disambiguate by language (e.g. "ruby", "go")
@@ -40,7 +40,7 @@ Exit codes:
   1  general error
   2  symbol not found or ambiguous
   3  index missing (run 'sense scan' first)
-  4  index corrupt (rebuild via 'rm -rf .sense/ && sense scan';
+  4  index corrupt (rebuild via 'rm .sense/index.db && sense scan';
      for a version/model-stale index use 'sense scan --rebuild')
 `
 
@@ -155,8 +155,8 @@ func RunGraph(args []string, cio IO) int {
 }
 
 // handleIndexOpenError maps OpenIndex's sentinels to the right exit
-// code and hint. Missing → 3 ("run sense scan"); corrupt → 4 ("rm -rf
-// .sense/ && sense scan"); anything else → 1.
+// code and hint. Missing → 3 ("run sense scan"); corrupt → 4 (rebuild);
+// busy, read-only and anything else → 1.
 func handleIndexOpenError(stderr io.Writer, err error) int {
 	switch {
 	case errors.Is(err, ErrIndexMissing):
@@ -165,6 +165,12 @@ func handleIndexOpenError(stderr io.Writer, err error) int {
 	case errors.Is(err, ErrIndexCorrupt):
 		_, _ = fmt.Fprintln(stderr, "sense: index corrupt. Rebuild with 'rm .sense/index.db && sense scan'.")
 		return ExitIndexCorrupt
+	case errors.Is(err, ErrIndexBusy):
+		_, _ = fmt.Fprintln(stderr, "sense: index is busy, another process is using it. Try again in a moment.")
+		return ExitGeneralError
+	case errors.Is(err, ErrIndexReadOnly):
+		_, _ = fmt.Fprintln(stderr, "sense: index cannot be written. Make the .sense directory and its files writable, then try again.")
+		return ExitGeneralError
 	default:
 		_, _ = fmt.Fprintln(stderr, "sense:", err)
 		return ExitGeneralError
@@ -181,7 +187,7 @@ func parseGraphArgs(args []string, stderr io.Writer) (graphOptions, error) {
 
 	var opts graphOptions
 	var direction string
-	fs.IntVar(&opts.Depth, "depth", 1, "traversal depth around the subject")
+	fs.IntVar(&opts.Depth, "depth", 0, "traversal depth around the subject")
 	fs.StringVar(&direction, "direction", string(DirectionBoth), "both|callers|callees")
 	fs.StringVar(&opts.File, "file", "", "disambiguate by file path substring")
 	fs.StringVar(&opts.Language, "language", "", "disambiguate by language")
@@ -207,6 +213,14 @@ func parseGraphArgs(args []string, stderr io.Writer) (graphOptions, error) {
 		_, _ = fmt.Fprintf(stderr, "sense graph: --direction must be one of both, callers, callees (got %q)\n", direction)
 		_, _ = fmt.Fprintln(stderr, "run 'sense graph --help' for usage")
 		return graphOptions{}, fmt.Errorf("invalid --direction value: %q", direction)
+	}
+
+	// The default depth depends on --direction, so it is filled in after
+	// parsing, and only when --depth was not passed: an explicit 0 is clamped.
+	depthSet := false
+	fs.Visit(func(f *flag.Flag) { depthSet = depthSet || f.Name == "depth" })
+	if !depthSet {
+		opts.Depth = mcpio.DefaultGraphDepth(opts.Direction)
 	}
 
 	return opts, nil

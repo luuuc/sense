@@ -2,12 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/luuuc/sense/internal/mcpio"
+	"github.com/luuuc/sense/internal/profile"
 	"github.com/luuuc/sense/internal/search"
 	"github.com/luuuc/sense/internal/setup"
 )
@@ -66,6 +69,27 @@ func TestRunBlastHelp(t *testing.T) {
 	}
 }
 
+// TestHelpStatesRealDefaults keeps the hand-written help text in step with the
+// defaults the flags actually use.
+func TestHelpStatesRealDefaults(t *testing.T) {
+	d := profile.DefaultParams()
+	for _, tc := range []struct{ name, help, flag, want string }{
+		{"blast hops", blastHelp, "--max-hops", fmt.Sprintf("(default %d)", d.BlastMaxHops)},
+		{"blast confidence", blastHelp, "--min-confidence", fmt.Sprintf("(default %g)", d.BlastMinConfidence)},
+		{"conventions strength", conventionsHelp, "--min-strength F", fmt.Sprintf("(default %g)", d.ConventionsMinStrength)},
+		{"graph depth", graphHelp, "--depth N", fmt.Sprintf("(default %d, or %d with --direction callers)",
+			mcpio.DefaultGraphDepth(DirectionBoth), mcpio.DefaultGraphDepth(DirectionCallers))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, rest, found := strings.Cut(tc.help, tc.flag)
+			line, _, _ := strings.Cut(rest, "\n")
+			if !found || !strings.Contains(line, tc.want) {
+				t.Errorf("help line for %s = %q, want it to state %q", tc.flag, line, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseGraphArgs(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -81,6 +105,16 @@ func TestParseGraphArgs(t *testing.T) {
 		{
 			name: "callers direction",
 			args: []string{"--direction", "callers", "User#email"},
+			want: graphOptions{Symbol: "User#email", Depth: 2, Direction: DirectionCallers},
+		},
+		{
+			name: "explicit zero depth is not mistaken for unset",
+			args: []string{"--depth", "0", "--direction", "callers", "User#email"},
+			want: graphOptions{Symbol: "User#email", Depth: 0, Direction: DirectionCallers},
+		},
+		{
+			name: "explicit depth beats the callers default",
+			args: []string{"--depth", "1", "User#email", "--direction", "callers"},
 			want: graphOptions{Symbol: "User#email", Depth: 1, Direction: DirectionCallers},
 		},
 		{
@@ -187,17 +221,17 @@ func TestParseBlastArgs(t *testing.T) {
 		{
 			name: "symbol with defaults",
 			args: []string{"User#email_verified?"},
-			want: blastOptions{Symbol: "User#email_verified?", MaxHops: 3, MinConfidence: 0.7, IncludeTests: true},
+			want: blastOptions{Symbol: "User#email_verified?", MaxHops: 5, MinConfidence: 0.3, IncludeTests: true},
 		},
 		{
 			name: "diff form",
 			args: []string{"--diff", "HEAD~1"},
-			want: blastOptions{Diff: "HEAD~1", MaxHops: 3, MinConfidence: 0.7, IncludeTests: true},
+			want: blastOptions{Diff: "HEAD~1", MaxHops: 5, MinConfidence: 0.3, IncludeTests: true},
 		},
 		{
 			name: "symbol with flags",
-			args: []string{"--max-hops", "5", "--json", "CheckoutService"},
-			want: blastOptions{Symbol: "CheckoutService", MaxHops: 5, MinConfidence: 0.7, IncludeTests: true, JSON: true},
+			args: []string{"--max-hops", "2", "--json", "CheckoutService"},
+			want: blastOptions{Symbol: "CheckoutService", MaxHops: 2, MinConfidence: 0.3, IncludeTests: true, JSON: true},
 		},
 		{name: "missing symbol and diff", args: nil, wantErr: true},
 		{name: "both forms", args: []string{"--diff", "HEAD", "Foo"}, wantErr: true},

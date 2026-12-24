@@ -9,6 +9,7 @@ import (
 
 	"github.com/luuuc/sense/internal/conventions"
 	"github.com/luuuc/sense/internal/mcpio"
+	"github.com/luuuc/sense/internal/profile"
 )
 
 const conventionsHelp = `usage: sense conventions [flags]
@@ -17,7 +18,7 @@ Detect and display project conventions from the indexed graph.
 
 Flags:
   --domain DOMAIN           Scope to files matching DOMAIN (e.g. "models", "controllers")
-  --min-strength F          Minimum strength threshold 0.0–1.0 (default 0.5)
+  --min-strength F          Minimum strength threshold 0.0–1.0 (default 0.15)
   --json                    Emit JSON matching the sense_conventions MCP schema
   --no-color                Disable ANSI color (NO_COLOR env var is also respected)
   -h, --help                Show this help
@@ -125,7 +126,7 @@ func parseConventionsArgs(args []string, stderr io.Writer) (conventionsOptions, 
 
 	var opts conventionsOptions
 	fs.StringVar(&opts.Domain, "domain", "", "")
-	fs.Float64Var(&opts.MinStrength, "min-strength", 0.0, "")
+	fs.Float64Var(&opts.MinStrength, "min-strength", profile.DefaultParams().ConventionsMinStrength, "")
 	fs.BoolVar(&opts.JSON, "json", false, "")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "")
 

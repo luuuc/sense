@@ -12,8 +12,9 @@ Your AI uses Sense automatically through these tools:
 | `sense_search` | Hybrid semantic + keyword search |
 | `sense_blast` | Blast radius for a symbol or diff |
 | `sense_conventions` | Detected project conventions |
+| `sense_status` | Index health and session metrics |
 
-The CLI commands below mirror some of these capabilities for manual use, but the primary interface is MCP.
+The exploration commands below ask the same questions by hand, with the same defaults as the MCP tools. The output is not identical: MCP also shortens answers to fit a token budget and hides what the session already saw.
 
 ---
 
@@ -83,6 +84,8 @@ sense search "retry with backoff"
 sense search "payment error handling" --min-score 0.7
 ```
 
+Defaults: `--limit 10`, `--min-score 0.0`, `--mode hybrid`.
+
 ### `sense graph`
 
 Symbol relationships.
@@ -90,8 +93,9 @@ Symbol relationships.
 ```bash
 sense graph "CheckoutService"          # callers and callees
 sense graph "User" --direction callers # callers only
-sense graph --dead                     # find dead code
 ```
+
+Defaults: `--direction both`, `--depth 1` (2 with `--direction callers`). For dead code, use `sense dead`.
 
 ### `sense blast`
 
@@ -101,6 +105,8 @@ Blast radius for a symbol or diff.
 sense blast "User#email_verified?"     # symbol-based
 sense blast --diff HEAD~1              # diff-based
 ```
+
+Defaults: `--max-hops 5`, `--min-confidence 0.3`, tests included.
 
 ### `sense dead`
 
@@ -123,7 +129,7 @@ verdicts rather than a flat "dead" list:
   majority verdict, grouped by reason, each group with a `verify` recipe.
 
 A symbol earns `dead` only when a language voice can prove closed-world for
-its language; a stack with no voice (today: anything but Ruby) is always
+its language; a stack with no voice is always
 `possibly_dead`, so Sense never emits a confident lie on an unsupported stack.
 
 ```bash
@@ -131,7 +137,7 @@ sense dead                     # human-readable verdicts
 sense dead --language ruby     # filter by language
 sense dead --domain services   # filter by path substring
 sense dead --json              # JSON matching the sense_graph dead_code schema
-sense dead --limit 50          # cap reported symbols (dead is never truncated)
+sense dead --limit 50          # cap reported symbols, default 100 (dead is never truncated)
 ```
 
 ### `sense conventions`
@@ -139,7 +145,8 @@ sense dead --limit 50          # cap reported symbols (dead is never truncated)
 Detected project conventions.
 
 ```bash
-sense conventions          # all conventions
+sense conventions                    # strength 0.15 and up (the default)
+sense conventions --min-strength 0   # everything detected
 sense conventions --domain errors
 ```
 
@@ -161,6 +168,7 @@ sense conventions --domain errors
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | General error |
-| 2 | Invalid arguments |
+| 1 | General error, including invalid flags and an index that is busy or cannot be written |
+| 2 | Symbol not found or ambiguous, or `sense` run without a command |
 | 3 | Index missing (run `sense scan` first) |
+| 4 | Index corrupt (rebuild with `rm .sense/index.db && sense scan`) |
