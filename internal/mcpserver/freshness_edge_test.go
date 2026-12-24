@@ -2,10 +2,14 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
+	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -113,4 +117,49 @@ func TestRepairAndSnapshotNoFreshenService(t *testing.T) {
 		t.Fatal("repairAndSnapshot returned nil snapshot")
 	}
 	_ = ts.handlers.watchState // documents that no watcher is involved here
+}
+
+// More files than workers: every changed file is found, in index order, files
+// gone from disk are skipped, and the newest date is kept.
+func TestScanStaleFilesChecksEveryFile(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	adapter, err := sqlite.Open(ctx, filepath.Join(dir, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = adapter.Close() }()
+
+	indexed := time.Now().Add(-time.Hour).Truncate(time.Second)
+	newest := indexed.Add(30 * time.Minute)
+	var want []string
+	for i := range 11 {
+		name := fmt.Sprintf("f%02d.go", i)
+		if _, err := adapter.WriteFile(ctx, &model.File{Path: name, Language: "go", Hash: "h", IndexedAt: indexed}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 4 {
+			continue // gone from disk
+		}
+		mtime := indexed.Add(-time.Minute)
+		if i%3 == 0 {
+			mtime = newest.Add(-time.Duration(i) * time.Minute)
+			want = append(want, name)
+		}
+		full := filepath.Join(dir, name)
+		if err := os.WriteFile(full, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(full, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	snap := scanStaleFiles(ctx, adapter.DB(), dir)
+	if !slices.Equal(snap.staleRels, want) {
+		t.Errorf("stale files = %v, want %v", snap.staleRels, want)
+	}
+	if snap.maxMtime == nil || !snap.maxMtime.Equal(newest) {
+		t.Errorf("newest date = %v, want %v", snap.maxMtime, newest)
+	}
 }

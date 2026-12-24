@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/luuuc/sense/internal/mcpio"
@@ -27,14 +28,54 @@ type staleSnapshot struct {
 	maxMtime  *time.Time
 }
 
+// statWorkers is how many files scanStaleFiles stats at once.
+const statWorkers = 4
+
 func scanStaleFiles(ctx context.Context, db *sql.DB, dir string) staleSnapshot {
+	files := indexedFiles(ctx, db)
+	mtimes := make([]time.Time, len(files))
+	var wg sync.WaitGroup
+	for w := range statWorkers {
+		wg.Go(func() {
+			for i := w; i < len(files); i += statWorkers {
+				if info, err := os.Stat(filepath.Join(dir, files[i].path)); err == nil {
+					mtimes[i] = info.ModTime()
+				}
+			}
+		})
+	}
+	wg.Wait()
+
 	var snap staleSnapshot
+	for i, mtime := range mtimes {
+		if mtime.IsZero() {
+			continue // gone from disk
+		}
+		if mtime.After(files[i].indexedAt) {
+			snap.staleRels = append(snap.staleRels, files[i].path)
+		}
+		if snap.maxMtime == nil || mtime.After(*snap.maxMtime) {
+			snap.maxMtime = &mtimes[i]
+		}
+	}
+	return snap
+}
+
+type indexedFile struct {
+	path      string
+	indexedAt time.Time
+}
+
+// indexedFiles lists the files in the index, without those whose row cannot
+// be read.
+func indexedFiles(ctx context.Context, db *sql.DB) []indexedFile {
 	rows, err := db.QueryContext(ctx, `SELECT path, indexed_at FROM sense_files`)
 	if err != nil {
-		return snap
+		return nil
 	}
 	defer func() { _ = rows.Close() }()
 
+	var files []indexedFile
 	for rows.Next() {
 		var path, indexedAtStr string
 		if err := rows.Scan(&path, &indexedAtStr); err != nil {
@@ -44,20 +85,9 @@ func scanStaleFiles(ctx context.Context, db *sql.DB, dir string) staleSnapshot {
 		if err != nil {
 			continue
 		}
-
-		info, err := os.Stat(filepath.Join(dir, path))
-		if err != nil {
-			continue
-		}
-		mtime := info.ModTime()
-		if mtime.After(indexedAt) {
-			snap.staleRels = append(snap.staleRels, path)
-		}
-		if snap.maxMtime == nil || mtime.After(*snap.maxMtime) {
-			snap.maxMtime = &mtime
-		}
+		files = append(files, indexedFile{path, indexedAt})
 	}
-	return snap
+	return files
 }
 
 // computeFreshness builds the freshness footer. When snap is non-nil it
@@ -122,6 +152,11 @@ func computeFreshness(ctx context.Context, db *sql.DB, dir string, includeMaxMti
 // "re-resolve the world" on a hot query.
 const maxInlineRepairFiles = 8
 
+// maxInlineRepairTime bounds how long a query waits for that re-index. One
+// edited file is usually far quicker, but a new method with a common name can
+// change links in over a thousand others.
+const maxInlineRepairTime = 3 * time.Second
+
 // repairAndSnapshot sweeps for stale files and, when this server owns the
 // writer and the stale set is small, re-indexes those files inline before
 // the query reads them — so an edit-then-immediately-query reflects the
@@ -138,7 +173,9 @@ func (h *handlers) repairAndSnapshot(ctx context.Context) *staleSnapshot {
 	if n == 0 || n > maxInlineRepairFiles {
 		return &snap
 	}
-	if err := h.freshen.RepairFiles(ctx, snap.staleRels); err != nil {
+	rctx, cancel := context.WithTimeout(ctx, maxInlineRepairTime)
+	defer cancel()
+	if err := h.freshen.RepairFiles(rctx, snap.staleRels); err != nil {
 		fmt.Fprintf(os.Stderr, "sense mcp: read-repair failed: %v\n", err)
 		return &snap
 	}
