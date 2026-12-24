@@ -137,3 +137,17 @@ func TestUnrecognisedOpenErrorKeepsItsOwnWords(t *testing.T) {
 		t.Errorf("exit = %d, stderr = %q, want exit %d and the original message", code, stderr.String(), ExitGeneralError)
 	}
 }
+
+// A plain file named .sense is a setup mistake, not a damaged or missing index.
+func TestSenseDirThatIsAFileIsNotCalledCorrupt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".sense"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range runEveryQueryCommand(dir) {
+		if got.code != ExitGeneralError || strings.Contains(got.stderr, "corrupt") {
+			t.Errorf("%s: exit = %d, stderr = %q, want exit %d and no mention of corruption",
+				name, got.code, got.stderr, ExitGeneralError)
+		}
+	}
+}

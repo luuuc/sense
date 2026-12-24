@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -131,5 +132,28 @@ func TestRunConventionsMissingIndex(t *testing.T) {
 	code := RunConventions(nil, IO{Stdout: &stdout, Stderr: &stderr, Dir: dir})
 	if code != ExitIndexMissing {
 		t.Errorf("expected exit %d, got %d", ExitIndexMissing, code)
+	}
+}
+
+// TestRunConventionsUnreadableRowExit1 covers damage that opening the index
+// does not reveal: a parent_id that is not a number fails the query itself.
+func TestRunConventionsUnreadableRowExit1(t *testing.T) {
+	dir := seedConventionsProject(t)
+	db, err := sql.Open("sqlite", filepath.Join(dir, ".sense", "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE sense_symbols SET parent_id = 'not a number'"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := RunConventions(nil, IO{Stdout: &stdout, Stderr: &stderr, Dir: dir})
+	if code != ExitGeneralError || !strings.Contains(stderr.String(), "sense conventions:") {
+		t.Errorf("exit = %d, stderr = %q, want exit %d and the query error", code, stderr.String(), ExitGeneralError)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want nothing on failure", stdout.String())
 	}
 }
