@@ -50,7 +50,7 @@ Rarely. The first `sense scan` already runs setup. Run `sense setup` explicitly 
 - **`.claude/settings.json`** — lifecycle hooks that nudge the AI toward Sense tools
 - **`CLAUDE.md`** — routing guidance with a tool substitution table
 - **`.claude/skills/`** — workflow skills for exploration, impact analysis, conventions
-- **`.sense/summary.md`** — a cold-start map of the codebase (top namespaces, hub symbols, entry points, conventions) the AI reads at session start
+- **`.sense/summary.md`** — a cold-start map of the codebase (top namespaces, hub symbols, entry points, conventions) the AI reads at session start. Edits do not rebuild it: Claude Code's session start does, and so does `sense scan`, which other tools rely on
 
 ### Which AI tools does it auto-detect?
 
@@ -253,7 +253,7 @@ A symbol earns `dead` only when a language voice can prove closed-world for its 
 - Prefer Sense tools over grep, glob, and file-walking for any structural or semantic question. The index is pre-computed, faster, and more complete than re-deriving structure per task.
 - Read `.sense/summary.md` at session start to orient in one read, not a fresh exploration.
 - Use grep instead for: exact text/string search, reading file contents, and editing (Sense is read-only).
-- The index updates itself. You do not need to ask the user to re-scan after edits.
+- The index updates itself. You do not need to ask the user to re-scan after edits. Only `.sense/summary.md` can be older, as edits do not rebuild it.
 - For list outputs (dead code, blast radius, callers), spot-check a sample against the live tree before acting on them, since the index can briefly lag the working copy.
 
 ---

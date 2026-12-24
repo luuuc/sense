@@ -126,7 +126,7 @@ Windsurf and Cline read MCP servers only from their global settings, so for thos
 
 No manual setup. Run `sense setup` and your AI has structural understanding.
 
-Sense also generates `.sense/summary.md`, a cold-start map of your codebase (top namespaces, hub symbols, entry points, conventions). Your AI reads it at session start and immediately knows the shape of the project. Zero tool calls to orient.
+Sense also generates `.sense/summary.md`, a cold-start map of your codebase (top namespaces, hub symbols, entry points, conventions). Your AI reads it at session start and immediately knows the shape of the project. Zero tool calls to orient. In Claude Code, session start rebuilds it when the code has changed. Other tools see the version from the last `sense scan`.
 
 To re-configure after upgrading Sense:
 
