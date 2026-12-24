@@ -1,6 +1,19 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.21.1] - 2026-12-24
+
+### Bug Fixes
+
+- make an update leave the same links as a rebuild
+- finish an interrupted change of superclass
+
+### Enhancements
+
+- stop rebuilding an index at every open
+- load the model and vectors on the first search
+- build summary.md at session start, not on edits
+- read file dates in parallel and cap the repair wait
 ## [1.21.0] - 2026-12-23
 
 ### Bug Fixes
