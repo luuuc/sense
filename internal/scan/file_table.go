@@ -3,6 +3,7 @@ package scan
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // A file table keeps, per file path, facts the resolver needs of every file. A
@@ -15,7 +16,9 @@ import (
 // the path of every indexed file the table covers to its id.
 func syncFileTable[T any](h *harness, key string, files map[string]int64, rows map[string][]T) map[string][]T {
 	stored, raw := readFileTable[T](h, key)
-	changed, err := h.idx.FilePathsByIDs(h.ctx, h.changedFileIDs)
+	// The rows of a file linked again still hold, as its text did not change.
+	edited := slices.DeleteFunc(slices.Clone(h.changedFileIDs), func(id int64) bool { return h.relinkedIDs[id] })
+	changed, err := h.idx.FilePathsByIDs(h.ctx, edited)
 	if err != nil {
 		h.warnf("load changed files for %s: %v", key, err)
 	}

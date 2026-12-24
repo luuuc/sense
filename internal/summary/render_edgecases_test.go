@@ -105,15 +105,15 @@ func TestQueryFrameworks(t *testing.T) {
 	defer cleanup()
 
 	// No frameworks meta yet -> nil.
-	if got := queryFrameworks(context.Background(), db); got != nil {
-		t.Errorf("expected nil frameworks, got: %v", got)
+	if got, err := queryFrameworks(context.Background(), db); got != nil || err != nil {
+		t.Errorf("expected nil frameworks, got: %v, %v", got, err)
 	}
 
 	if _, err := db.Exec(`INSERT INTO sense_meta(key, value) VALUES('frameworks', '["Django"]')`); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
-	got := queryFrameworks(context.Background(), db)
-	if len(got) != 1 || got[0] != "Django" {
+	got, err := queryFrameworks(context.Background(), db)
+	if err != nil || len(got) != 1 || got[0] != "Django" {
 		t.Errorf("expected [Django], got: %v", got)
 	}
 
@@ -121,8 +121,8 @@ func TestQueryFrameworks(t *testing.T) {
 	if _, err := db.Exec(`UPDATE sense_meta SET value = 'not-json' WHERE key = 'frameworks'`); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if got := queryFrameworks(context.Background(), db); got != nil {
-		t.Errorf("expected nil for invalid json, got: %v", got)
+	if got, err := queryFrameworks(context.Background(), db); got != nil || err != nil {
+		t.Errorf("expected nil for invalid json, got: %v, %v", got, err)
 	}
 }
 
@@ -220,6 +220,26 @@ func TestRenderMainAreasCapsAtEight(t *testing.T) {
 
 // --- renderKnownNoise dedup when two patterns share a prefix ---
 
+func TestRenderMainAreasOrdersEqualAreasByName(t *testing.T) {
+	var specs []fileSpec
+	for _, area := range []string{"e", "c", "a", "d", "b"} {
+		specs = append(specs, fileSpec{path: area + "/x.go", lang: "go"})
+	}
+	got, err := renderMainAreas(context.Background(), seedFilesDB(t, specs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, line := range strings.Split(got, "\n") {
+		if area, ok := strings.CutPrefix(line, "- `"); ok {
+			order = append(order, area[:1])
+		}
+	}
+	if strings.Join(order, "") != "abcde" {
+		t.Errorf("equal areas listed as %v, want them by name", order)
+	}
+}
+
 func TestRenderKnownNoiseDedupsPrefix(t *testing.T) {
 	// "fixtures" matches both %testdata% (no) — use a path matching two patterns:
 	// "pkg/testdata/fixtures.go" matches %testdata% and %fixture%, same dir prefix.
@@ -246,8 +266,8 @@ func TestLongestNoisePrefix(t *testing.T) {
 		})
 		// commonPrefix strips the trailing path segment even for identical dirs,
 		// so two files in a/testdata reduce to "a/".
-		got := longestNoisePrefix(context.Background(), db, "%testdata%")
-		if got != "a/" {
+		got, err := longestNoisePrefix(context.Background(), db, "%testdata%")
+		if err != nil || got != "a/" {
 			t.Errorf("got %q, want %q", got, "a/")
 		}
 	})
@@ -257,8 +277,8 @@ func TestLongestNoisePrefix(t *testing.T) {
 			{path: "x/testdata/a.go", lang: "go"},
 			{path: "y/testdata/b.go", lang: "go"},
 		})
-		got := longestNoisePrefix(context.Background(), db, "%testdata%")
-		if got != "testdata" {
+		got, err := longestNoisePrefix(context.Background(), db, "%testdata%")
+		if err != nil || got != "testdata" {
 			t.Errorf("got %q, want fallback %q", got, "testdata")
 		}
 	})
@@ -267,15 +287,8 @@ func TestLongestNoisePrefix(t *testing.T) {
 		db := seedFilesDB(t, []fileSpec{
 			{path: "src/app.go", lang: "go"},
 		})
-		got := longestNoisePrefix(context.Background(), db, "%vendor%")
-		if got != "vendor" {
-			t.Errorf("got %q, want fallback %q", got, "vendor")
-		}
-	})
-
-	t.Run("query error falls back to pattern", func(t *testing.T) {
-		got := longestNoisePrefix(context.Background(), emptyDB(t), "%vendor%")
-		if got != "vendor" {
+		got, err := longestNoisePrefix(context.Background(), db, "%vendor%")
+		if err != nil || got != "vendor" {
 			t.Errorf("got %q, want fallback %q", got, "vendor")
 		}
 	})
@@ -290,7 +303,10 @@ func TestRenderTestStructureCapsDirs(t *testing.T) {
 		{path: "c/foo_test.go", lang: "go"},
 		{path: "d/foo_test.go", lang: "go"},
 	})
-	got := renderTestStructure(context.Background(), db)
+	got, err := renderTestStructure(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(got, "4 test files") {
 		t.Errorf("expected 4 test files, got: %s", got)
 	}
@@ -321,24 +337,23 @@ func TestRenderFunctionsOnEmptyDB(t *testing.T) {
 	if _, err := queryLanguages(ctx, db); err == nil {
 		t.Error("queryLanguages expected error on schemaless db")
 	}
-	// These swallow errors and return zero values.
-	if got := queryStrings(ctx, db, "SELECT path FROM sense_files"); got != nil {
-		t.Errorf("queryStrings expected nil on schemaless db, got: %v", got)
+	if _, err := queryFrameworks(ctx, db); err == nil {
+		t.Error("queryFrameworks expected error on schemaless db")
 	}
-	if got := queryFrameworks(ctx, db); got != nil {
-		t.Errorf("queryFrameworks expected nil on schemaless db, got: %v", got)
+	if _, err := longestNoisePrefix(ctx, db, "%vendor%"); err == nil {
+		t.Error("longestNoisePrefix expected error on schemaless db")
 	}
-	if got := renderEntryPoints(ctx, db); got != "" {
-		t.Errorf("renderEntryPoints expected empty on schemaless db, got: %q", got)
+	if _, err := renderEntryPoints(ctx, db); err == nil {
+		t.Error("renderEntryPoints expected error on schemaless db")
 	}
-	if got := renderHubSymbols(ctx, db); got != "" {
-		t.Errorf("renderHubSymbols expected empty on schemaless db, got: %q", got)
+	if _, err := renderHubSymbols(ctx, db); err == nil {
+		t.Error("renderHubSymbols expected error on schemaless db")
 	}
-	if got := renderTestStructure(ctx, db); got != "" {
-		t.Errorf("renderTestStructure expected empty on schemaless db, got: %q", got)
+	if _, err := renderTestStructure(ctx, db); err == nil {
+		t.Error("renderTestStructure expected error on schemaless db")
 	}
-	if _, err := renderQuickOrientation(ctx, db); err != nil {
-		t.Errorf("renderQuickOrientation should not error, got: %v", err)
+	if _, err := renderQuickOrientation(ctx, db); err == nil {
+		t.Error("renderQuickOrientation expected error on schemaless db")
 	}
 }
 
@@ -376,5 +391,22 @@ func TestRenderKeyAbstractionsError(t *testing.T) {
 	}
 	if _, err := renderKeyAbstractions(ctx, adapter); err == nil {
 		t.Error("expected error when underlying query fails")
+	}
+}
+
+// Rows that cannot be read fail the build, so the old summary stays.
+func TestHubSymbolsReportDamagedRows(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE VIEW sense_symbols AS SELECT 1 AS id, NULL AS qualified;
+		CREATE VIEW sense_edges AS SELECT 1 AS id, 1 AS target_id, 'calls' AS kind, 1.0 AS confidence`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renderHubSymbols(context.Background(), db); err == nil {
+		t.Error("expected an error")
 	}
 }

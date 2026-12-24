@@ -94,24 +94,3 @@ func TestStartOneShotEmbedNoPendingWorkClosesQuietly(t *testing.T) {
 	defer cancel()
 	<-done // must close; the n == 0 branch returns without reloading vectors
 }
-
-func TestStartOneShotEmbedReloadFailureClosesQuietly(t *testing.T) {
-	ts := setupTestServer(t)
-	ctx := context.Background()
-	if debt, _ := ts.handlers.adapter.EmbeddingDebtCount(ctx); debt == 0 {
-		t.Skip("fixture unexpectedly has no embedding debt")
-	}
-
-	d := defaultDeps()
-	// Embed reports work done, but reloading the fresh vectors fails — the
-	// goroutine logs and exits without swapping vectors into the live engine.
-	d.embedPending = func(context.Context, *sqlite.Adapter, string) (int, error) { return 3, nil }
-	d.loadEmbeddings = func(context.Context, *sqlite.Adapter) (map[int64][]float32, error) {
-		return nil, errors.New("reload boom")
-	}
-
-	cancel, done := startOneShotEmbed(ctx, ts.handlers.dir, true, false, nil,
-		ts.handlers.adapter, ts.handlers.search, d)
-	defer cancel()
-	<-done
-}

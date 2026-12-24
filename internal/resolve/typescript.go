@@ -212,6 +212,17 @@ func (ix *Index) tsDefinitions(fileID int64, qualified string) []model.SymbolRef
 	return out
 }
 
+// TSModuleFile returns the indexed file a specifier names when written in a file
+// of fromDir.
+func (ix *Index) TSModuleFile(spec, fromDir string) (int64, bool) {
+	for _, stem := range ix.tsModuleStems(spec, fromDir) {
+		if id, ok := ix.tsModuleFile(stem); ok {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
 // tsModuleStems lists the repo paths a specifier can name, in the order they
 // are tried: a relative one (`./`-prefixed by the extractor) names exactly one;
 // a bare one goes through the tsconfig aliases in scope of the importing

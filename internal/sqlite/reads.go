@@ -228,21 +228,23 @@ func (a *Adapter) ContainerRefs(ctx context.Context) ([]ContainerRef, error) {
 }
 
 // SymbolRefs returns every symbol's (id, qualified, file_id, receiver, kind,
-// language) ordered by ascending id. It exists so resolution passes that build
-// an in-memory qualified-name index can avoid hydrating Snippet / Docstring /
-// Visibility fields that they immediately discard — about a 5× reduction in
-// bytes loaded on a real-sized repo. The ascending id guarantee lets callers
-// build multi-value maps without a follow-up sort: the first id under each key
-// is deterministically the earliest written. The language is left-joined from
-// sense_files so the resolver can gate cross-language bare-name matches; a
-// symbol whose file row is missing returns an empty language. Kind is interned
-// to the canonical model constants so half a million refs share backing data
-// instead of each carrying a fresh string.
+// language, path) in the order a first scan writes them: files as it walks the
+// tree, then the shortest name first, by line. Ids would not do: they depend on
+// which files were updated since the first scan.
+//
+// It exists so resolution passes that build an in-memory qualified-name index
+// can avoid hydrating Snippet / Docstring / Visibility fields that they
+// immediately discard — about a 5× reduction in bytes loaded on a real-sized
+// repo. The language is left-joined from sense_files so the resolver can gate
+// cross-language bare-name matches; a symbol whose file row is missing returns
+// an empty language. Kind is interned to the canonical model constants so half
+// a million refs share backing data instead of each carrying a fresh string.
 func (a *Adapter) SymbolRefs(ctx context.Context) ([]model.SymbolRef, error) {
-	const q = `SELECT s.id, s.qualified, s.file_id, s.receiver, s.kind, COALESCE(f.language, ''), COALESCE(f.path, '')
+	q := `SELECT s.id, s.qualified, s.file_id, s.receiver, s.kind, COALESCE(f.language, ''), COALESCE(f.path, '')
 		FROM sense_symbols s
 		LEFT JOIN sense_files f ON f.id = s.file_id
-		ORDER BY s.id ASC`
+		ORDER BY ` + walkOrder("f.path") + `,
+			length(CAST(s.qualified AS BLOB)), s.line_start, s.qualified`
 	rows, err := a.db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite SymbolRefs: %w", err)

@@ -37,23 +37,15 @@ func (a *Adapter) DeleteFile(ctx context.Context, path string) error {
 	return nil
 }
 
-// parsedEdgeKinds are the edge kinds only a file's own parse writes, plus
-// calls, whose one other writer (the naming pass) reruns on every scan. A
-// changed file's edges of these kinds are rewritten from the fresh parse,
-// so they can be deleted first. inherits, composes, tests and temporal also
-// come from passes that an incremental scan does not rerun; they are kept.
-const parsedEdgeKinds = `'calls', 'references', 'imports', 'includes'`
-
-// DeleteParsedEdges deletes the edges the given files' last parse wrote: all
-// their file-level edges (source_id NULL, only ever written by a parse) and
-// their symbols' edges of parsedEdgeKinds. The scan calls it in the same
-// transaction that writes the files' fresh edges, so a rescan replaces a
-// file's edges instead of piling new ones on top of stale ones. Both
-// statements seek through existing indexes.
+// DeleteParsedEdges deletes every edge out of the given files, for the scan to
+// write back what still holds: their fresh parse and the passes after it, which
+// run on every update. Only temporal edges stay, as they come from git history,
+// which a live update does not read. The scan calls it in the transaction that
+// writes the fresh edges. Both statements seek through existing indexes.
 func (a *Adapter) DeleteParsedEdges(ctx context.Context, fileIDs []int64) error {
 	return a.execIDChunks(ctx, "DeleteParsedEdges", fileIDs,
 		`DELETE FROM sense_edges WHERE source_id IS NULL AND file_id IN (%s)`,
-		`DELETE FROM sense_edges WHERE kind IN (`+parsedEdgeKinds+`)
+		`DELETE FROM sense_edges WHERE kind <> 'temporal'
 			AND source_id IN (SELECT id FROM sense_symbols WHERE file_id IN (%s))`)
 }
 

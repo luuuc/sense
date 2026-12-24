@@ -3,6 +3,7 @@ package freshen
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -172,6 +173,20 @@ func TestServiceRepairFiles(t *testing.T) {
 	// Empty path set is a no-op.
 	if err := svc.RepairFiles(context.Background(), nil); err != nil {
 		t.Errorf("RepairFiles(nil) should be a no-op, got %v", err)
+	}
+}
+
+// A query must not wait for a long background update: it gives up when its time
+// is over.
+func TestRepairFilesGivesUpWhileAnUpdateRuns(t *testing.T) {
+	s := &Service{started: true, writing: true}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := s.RepairFiles(ctx, []string{"main.go"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("RepairFiles = %v, want the end of the wait", err)
 	}
 }
 

@@ -30,10 +30,10 @@ func newOpenAdapter(t *testing.T) *sqlite.Adapter {
 // prepared-statement build fails on a closed index, so the chunk write returns
 // the error instead of persisting a partial set of vectors.
 func TestWriteEmbeddingChunkPrepareStmtError(t *testing.T) {
-	ctx := context.Background()
+	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t)}
 	chunk := []sqlite.EmbedSymbol{{ID: 1, FileID: 1}}
 	vecs := [][]float32{make([]float32, embed.Dimensions)}
-	if err := writeEmbeddingChunk(ctx, newClosedAdapter(t), chunk, vecs); err == nil {
+	if err := h.writeEmbeddingChunk(chunk, make([]embed.EmbedInput, 1), vecs, nil); err == nil {
 		t.Fatal("expected error preparing the embedding stmt on a closed index")
 	}
 }
@@ -128,32 +128,6 @@ func TestMigrateEmbeddingModelDeleteMetaError(t *testing.T) {
 	h := &harness{ctx: ctx, idx: &faultDeleteMetaStore{Adapter: adapter}, out: io.Discard, warn: io.Discard}
 	if _, err := h.migrateEmbeddingModel(); err == nil {
 		t.Fatal("expected error when deleting the old model meta fails")
-	}
-}
-
-// faultSymbolsForFilesStore fails SymbolsForFiles, the first query embedSymbols
-// makes once it has a non-empty changed-file set.
-type faultSymbolsForFilesStore struct {
-	*sqlite.Adapter
-}
-
-func (f *faultSymbolsForFilesStore) SymbolsForFiles(context.Context, []int64) ([]sqlite.EmbedSymbol, error) {
-	return nil, errors.New("injected SymbolsForFiles failure")
-}
-
-// TestEmbedSymbolsQueryError covers embedSymbols' symbol-query failure
-// (embed.go:280-282): with a changed-file id set, loading the symbols for those
-// files fails and the wrapped error returns before any embedding work.
-func TestEmbedSymbolsQueryError(t *testing.T) {
-	h := &harness{
-		ctx:            context.Background(),
-		idx:            &faultSymbolsForFilesStore{Adapter: newOpenAdapter(t)},
-		out:            io.Discard,
-		warn:           io.Discard,
-		changedFileIDs: []int64{1},
-	}
-	if err := h.embedSymbols(); err == nil {
-		t.Fatal("expected error when SymbolsForFiles fails")
 	}
 }
 

@@ -234,17 +234,17 @@ func TestRepresentativeTestSymbol(t *testing.T) {
 		}
 	})
 
-	t.Run("ties broken by ID", func(t *testing.T) {
+	t.Run("ties broken by name", func(t *testing.T) {
 		symbols := []model.Symbol{
-			{ID: 10, Name: "TestB", LineStart: 1},
-			{ID: 3, Name: "TestA", LineStart: 1},
+			{ID: 3, Qualified: "TestB", LineStart: 1},
+			{ID: 10, Qualified: "TestA", LineStart: 1},
 		}
 		id, ok := representativeTestSymbol(symbols)
 		if !ok {
 			t.Fatal("expected true")
 		}
-		if id != 3 {
-			t.Errorf("got ID %d, want 3 (lower ID tie-break)", id)
+		if id != 10 {
+			t.Errorf("got ID %d, want 10 (TestA)", id)
 		}
 	})
 }

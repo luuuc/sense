@@ -678,7 +678,7 @@ func TestSearchModeHybrid(t *testing.T) {
 	}
 }
 
-func TestSearchModeUpgradeViaSetVectors(t *testing.T) {
+func TestSearchUsesNewVectorsAfterReload(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	a, err := sqlite.Open(ctx, filepath.Join(dir, "test.db"))
@@ -696,22 +696,17 @@ func TestSearchModeUpgradeViaSetVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	if meta1.Mode != search.ModeKeyword {
-		t.Errorf("before SetVectors: mode = %q, want %q", meta1.Mode, search.ModeKeyword)
+		t.Errorf("before the reload: mode = %q, want %q", meta1.Mode, search.ModeKeyword)
 	}
 
-	embeddings, err := a.LoadEmbeddings(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vectorIdx := search.BuildFlatIndex(embeddings)
-	engine.SetVectors(vectorIdx)
+	engine.ReloadVectors()
 
 	_, meta2, err := engine.Search(ctx, search.Options{Query: "payment", Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if meta2.Mode != search.ModeHybrid {
-		t.Errorf("after SetVectors: mode = %q, want %q", meta2.Mode, search.ModeHybrid)
+		t.Errorf("after the reload: mode = %q, want %q", meta2.Mode, search.ModeHybrid)
 	}
 }
 

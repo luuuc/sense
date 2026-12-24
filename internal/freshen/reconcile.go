@@ -63,32 +63,32 @@ func ReconcileDrift(ctx context.Context, adapter *sqlite.Adapter, dir string) (c
 	}
 
 	_, err = scan.RunIncremental(ctx, scan.IncrementalOptions{
-		Root:              dir,
-		Idx:               adapter,
-		Matcher:           matcher,
-		MaxFileSizeKB:     cfg.Scan.MaxFileSizeKB,
-		EmbeddingsEnabled: false,
-		Output:            io.Discard,
-		Warnings:          io.Discard,
-		Changed:           chPaths,
+		Root:          dir,
+		Idx:           adapter,
+		Matcher:       matcher,
+		MaxFileSizeKB: cfg.Scan.MaxFileSizeKB,
+		Output:        io.Discard,
+		Warnings:      io.Discard,
+		Changed:       chPaths,
 	})
 	return len(chPaths), false, err
 }
 
 // driftPaths returns indexed files whose on-disk mtime is newer than their
 // indexed_at. A git pull bumps file mtimes, so this catches git changes too
-// without persisting a HEAD. Files missing on disk are left alone (see
+// without persisting a HEAD. A file without a hash was left unfinished by an
+// interrupted update and is due as well. Files missing on disk are left alone (see
 // ReconcileDrift) — they are not treated as deletions here.
 func driftPaths(ctx context.Context, db *sql.DB, dir string) (changed []string) {
-	rows, err := db.QueryContext(ctx, `SELECT path, indexed_at FROM sense_files`)
+	rows, err := db.QueryContext(ctx, `SELECT path, indexed_at, hash FROM sense_files`)
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
-		var path, indexedAtStr string
-		if err := rows.Scan(&path, &indexedAtStr); err != nil {
+		var path, indexedAtStr, hash string
+		if err := rows.Scan(&path, &indexedAtStr, &hash); err != nil {
 			continue
 		}
 		indexedAt, err := time.Parse(time.RFC3339Nano, indexedAtStr)
@@ -99,7 +99,7 @@ func driftPaths(ctx context.Context, db *sql.DB, dir string) (changed []string) 
 		if err != nil {
 			continue
 		}
-		if info.ModTime().After(indexedAt) {
+		if hash == "" || info.ModTime().After(indexedAt) {
 			changed = append(changed, path)
 		}
 	}

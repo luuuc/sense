@@ -65,7 +65,7 @@ func TestProcessFileWriteErrorWarns(t *testing.T) {
 	t.Cleanup(func() { _ = adapter.Close() })
 
 	h := newWalkHarness(&faultWriteStore{Adapter: adapter, failPath: "a.rb"})
-	if err := h.processFiles(dir, []string{"a.rb"}); err != nil {
+	if err := h.processFiles(dir, []string{"a.rb"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(h.closeParsers)
@@ -97,18 +97,8 @@ func TestParseFileMetaErrorWarnsButStillParses(t *testing.T) {
 	}
 }
 
-// TestRemoveStaleFilesListErrorPropagates covers removeStaleFiles' first error
-// return: listing tracked files fails against a closed index.
-func TestRemoveStaleFilesListErrorPropagates(t *testing.T) {
-	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), warn: io.Discard}
-	if err := h.removeStaleFiles(); err == nil {
-		t.Fatal("expected error when listing tracked files fails")
-	}
-}
-
-// faultDeleteFileStore fails DeleteFile, the write removeStaleFiles issues
-// inside its transaction. Single named method, fail-always — the stale set in
-// the test has one entry, so one failure is enough.
+// faultDeleteFileStore fails DeleteFile, the write that removes a gone
+// file inside beginUpdate's transaction.
 type faultDeleteFileStore struct {
 	*sqlite.Adapter
 }
@@ -117,28 +107,27 @@ func (f *faultDeleteFileStore) DeleteFile(context.Context, string) error {
 	return errors.New("injected DeleteFile failure")
 }
 
-// TestRemoveStaleFilesDeleteErrorPropagates covers removeStaleFiles' in-tx
-// delete-error path: a tracked file is absent from this walk's seen set (so it
-// is stale), but deleting it fails, and the error surfaces from the transaction
-// rather than leaving a half-applied cleanup.
-func TestRemoveStaleFilesDeleteErrorPropagates(t *testing.T) {
+// A gone file that cannot be deleted fails the update, and the marks set in the
+// same transaction go with it.
+func TestGoneFileDeleteErrorPropagates(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)
 	t.Cleanup(func() { _ = adapter.Close() })
-
-	// Seed a tracked file the walk never sees, so it is classified stale.
-	if _, err := adapter.WriteFile(ctx, &model.File{Path: "gone.rb", Language: "ruby", Hash: "h", IndexedAt: time.Now().UTC()}); err != nil {
-		t.Fatalf("seed file: %v", err)
+	for _, rel := range []string{"gone.rb", "kept.rb"} {
+		if _, err := adapter.WriteFile(ctx, &model.File{Path: rel, Language: "ruby", Hash: "h", IndexedAt: time.Now().UTC()}); err != nil {
+			t.Fatalf("seed file: %v", err)
+		}
 	}
-
-	h := &harness{
-		ctx:       ctx,
-		idx:       &faultDeleteFileStore{Adapter: adapter},
-		warn:      io.Discard,
-		seenPaths: map[string]bool{}, // nothing seen ⇒ gone.rb is stale
+	h := newWalkHarness(&faultDeleteFileStore{Adapter: adapter})
+	if err := h.accountAndWrite(nil, nil, map[string]sqlite.CachedFile{"gone.rb": {ID: 1, Hash: "h"}}); err == nil {
+		t.Error("full scan: expected the delete error")
 	}
-	if err := h.removeStaleFiles(); err == nil {
-		t.Fatal("expected error when deleting a stale file fails")
+	writeSource(t, dir, "kept.rb", "class Kept\nend\n")
+	if err := h.processFiles(dir, []string{"kept.rb"}, []string{"gone.rb"}); err == nil {
+		t.Error("live update: expected the delete error")
+	}
+	if _, hash, err := adapter.FileMeta(ctx, "kept.rb"); err != nil || hash != "h" {
+		t.Errorf("kept.rb hash = %q (%v), want it unmarked", hash, err)
 	}
 }

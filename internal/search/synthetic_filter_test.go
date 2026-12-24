@@ -43,13 +43,8 @@ func TestSyntheticSymbolsFilteredFromSearch(t *testing.T) {
 		}
 	}
 
-	engine, embedder, err := search.BuildEngine(ctx, a, dir)
-	if err != nil {
-		t.Fatalf("BuildEngine: %v", err)
-	}
-	if embedder != nil {
-		defer func() { _ = embedder.Close() }()
-	}
+	engine := search.BuildEngine(a, dir)
+	defer func() { _ = engine.Close() }()
 
 	results, _, err := engine.Search(ctx, search.Options{Query: "Struct", Limit: 10})
 	if err != nil {
@@ -101,13 +96,8 @@ func TestRouteSymbolsFilteredFromSearch(t *testing.T) {
 		}
 	}
 
-	engine, embedder, err := search.BuildEngine(ctx, a, dir)
-	if err != nil {
-		t.Fatalf("BuildEngine: %v", err)
-	}
-	if embedder != nil {
-		defer func() { _ = embedder.Close() }()
-	}
+	engine := search.BuildEngine(a, dir)
+	defer func() { _ = engine.Close() }()
 
 	results, _, err := engine.Search(ctx, search.Options{Query: "orders_path", Limit: 10})
 	if err != nil {

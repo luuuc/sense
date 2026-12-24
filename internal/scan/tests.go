@@ -3,6 +3,7 @@ package scan
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,7 +33,11 @@ func (h *harness) associateTests() error {
 		return nil
 	}
 
-	idByPath, testsForImpl := buildTestPairs(h.indexedFiles)
+	written := make(map[int64]bool, len(h.indexedFiles))
+	for _, f := range h.indexedFiles {
+		written[f.ID] = true
+	}
+	idByPath, testsForImpl := buildTestPairs(slices.Concat(h.indexedFiles, h.unwritten), written)
 	if len(testsForImpl) == 0 {
 		return nil
 	}
@@ -45,11 +50,11 @@ func (h *harness) associateTests() error {
 	}
 	sort.Strings(implPaths)
 
-	written, err := h.writeTestEdges(implPaths, idByPath, testsForImpl)
+	n, err := h.writeTestEdges(implPaths, idByPath, testsForImpl)
 	if err != nil {
 		return err
 	}
-	h.edges += written
+	h.edges += n
 	return nil
 }
 
@@ -57,17 +62,24 @@ func (h *harness) associateTests() error {
 // implPath→test-file-ids map. The two pairings (same-directory siblings via
 // implSibling, cross-directory mirror trees via mirrorImpl) are folded in one
 // pass so a test file is paired with its implementation without re-querying
-// sense_files.
-func buildTestPairs(files []indexedFile) (map[string]int64, map[string][]int64) {
+// sense_files. Pairs without a file in written keep the edges they have.
+func buildTestPairs(files []indexedFile, written map[int64]bool) (map[string]int64, map[string][]int64) {
 	idByPath := make(map[string]int64, len(files))
 	testsForImpl := map[string][]int64{}
 	for _, f := range files {
 		idByPath[f.Path] = f.ID
-		if implPath, ok := implSibling(f.Path, f.Language); ok {
+	}
+	pair := func(implPath string, f indexedFile) {
+		if written[f.ID] || written[idByPath[implPath]] {
 			testsForImpl[implPath] = append(testsForImpl[implPath], f.ID)
 		}
+	}
+	for _, f := range files {
+		if implPath, ok := implSibling(f.Path, f.Language); ok {
+			pair(implPath, f)
+		}
 		for _, mp := range mirrorImpl(f.Path, f.Language) {
-			testsForImpl[mp] = append(testsForImpl[mp], f.ID)
+			pair(mp, f)
 		}
 	}
 	return idByPath, testsForImpl
@@ -241,7 +253,7 @@ func mirrorImpl(path, language string) []string {
 }
 
 // representativeTestSymbol picks the topmost symbol (by line_start,
-// then by id for tie-break) as the source of emitted `tests` edges.
+// then by name for tie-break) as the source of emitted `tests` edges.
 // The blast engine's test-lookup query joins source_id → sense_files
 // to surface the test file path; any symbol in the file will do, so
 // the representative is a deterministic pick for stable output.
@@ -258,7 +270,7 @@ func representativeTestSymbol(symbols []model.Symbol) (int64, bool) {
 		switch {
 		case s.LineStart < best.LineStart:
 			best = s
-		case s.LineStart == best.LineStart && s.ID < best.ID:
+		case s.LineStart == best.LineStart && s.Qualified < best.Qualified:
 			best = s
 		}
 	}

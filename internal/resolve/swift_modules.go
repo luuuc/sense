@@ -66,7 +66,10 @@ func (ix *Index) WithSwift(files map[int64]SwiftFile, packages []SwiftPackage) *
 	}
 	// `extension Models.List` names its members Models.List.title: list them
 	// under List.title too, the name every use is looked up by.
-	slices.SortFunc(dotted, func(a, b model.SymbolRef) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(dotted, func(a, b model.SymbolRef) int {
+		return cmp.Or(model.CompareWalk(a.Path, b.Path), cmp.Compare(len(a.Qualified), len(b.Qualified)),
+			cmp.Compare(a.Qualified, b.Qualified))
+	})
 	for _, r := range dotted {
 		if name, module := ix.swiftWithoutModule(r.Qualified); module != "" {
 			ix.byQualified[name] = append(ix.byQualified[name], r)

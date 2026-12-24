@@ -60,11 +60,10 @@ func resolveDiag(opts RunOptions) io.Writer {
 // via defaultDeps; the public Run / RunWithOptions signatures carry no seam.
 // This mirrors the lifecycle-collaborator pattern internal/watch already uses.
 type deps struct {
-	getwd          func() (string, error)
-	openIndex      func(context.Context, string) (*sqlite.Adapter, error)
-	scanRun        func(context.Context, scan.Options) (*scan.Result, error)
-	embedPending   func(context.Context, *sqlite.Adapter, string) (int, error)
-	loadEmbeddings func(context.Context, *sqlite.Adapter) (map[int64][]float32, error)
+	getwd        func() (string, error)
+	openIndex    func(context.Context, string) (*sqlite.Adapter, error)
+	scanRun      func(context.Context, scan.Options) (*scan.Result, error)
+	embedPending func(context.Context, *sqlite.Adapter, string) (int, error)
 }
 
 // defaultDeps wires the builder's collaborators to the real implementations.
@@ -74,9 +73,6 @@ func defaultDeps() deps {
 		openIndex:    cli.OpenIndex,
 		scanRun:      scan.Run,
 		embedPending: scan.EmbedPending,
-		loadEmbeddings: func(ctx context.Context, a *sqlite.Adapter) (map[int64][]float32, error) {
-			return a.LoadEmbeddings(ctx)
-		},
 	}
 }
 
@@ -139,15 +135,10 @@ func buildHandlers(opts RunOptions, d deps) (*handlers, func(), error) {
 
 	warnModelMismatch(ctx, adapter, diag)
 
-	engine, embedder, err := search.BuildEngine(ctx, adapter, dir)
-	if err != nil {
-		_ = adapter.Close()
-		return nil, nil, fmt.Errorf("sense mcp: %w", err)
-	}
-
+	engine := search.BuildEngine(adapter, dir)
 	embeddingsEnabled := cli.EmbeddingsEnabled(dir)
 
-	freshenSvc, watchState, serviceStarted := startFreshenService(ctx, dir, embeddingsEnabled, opts.WatchState, adapter, engine)
+	freshenSvc, watchState, serviceStarted := startFreshenService(ctx, dir, embeddingsEnabled, opts.WatchState, engine)
 	cancelEmbed, embedDone := startOneShotEmbed(ctx, dir, embeddingsEnabled, serviceStarted, opts.WatchState, adapter, engine, d)
 
 	tracker := metrics.NewTracker(adapter.DB())
@@ -165,9 +156,7 @@ func buildHandlers(opts RunOptions, d deps) (*handlers, func(), error) {
 		}
 		cancelEmbed()
 		<-embedDone
-		if embedder != nil {
-			_ = embedder.Close()
-		}
+		_ = engine.Close()
 		tracker.Close()
 		_ = adapter.Close()
 	}
@@ -269,7 +258,7 @@ func warnModelMismatch(ctx context.Context, adapter *sqlite.Adapter, diag io.Wri
 // watch state the server should report freshness against, and whether the
 // service started. The Service owns embedding when it runs; the one-shot embed
 // is the fallback for when it does not.
-func startFreshenService(ctx context.Context, dir string, embeddingsEnabled bool, externalWatch *mcpio.WatchState, adapter *sqlite.Adapter, engine *search.Engine) (*freshen.Service, *mcpio.WatchState, bool) {
+func startFreshenService(ctx context.Context, dir string, embeddingsEnabled bool, externalWatch *mcpio.WatchState, engine *search.Engine) (*freshen.Service, *mcpio.WatchState, bool) {
 	if externalWatch != nil || !config.IsWatchEnabled(dir) {
 		return nil, externalWatch, false
 	}
@@ -280,7 +269,7 @@ func startFreshenService(ctx context.Context, dir string, embeddingsEnabled bool
 		EmbeddingsEnabled: embeddingsEnabled,
 		WatchState:        ws,
 		Log:               func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) },
-		OnEmbedded:        upgradeSearchOnEmbed(adapter, engine),
+		OnEmbedded:        upgradeSearchOnEmbed(engine),
 	})
 	if serr != nil {
 		fmt.Fprintf(os.Stderr, "sense mcp: background watcher unavailable, index will not auto-refresh: %v\n", serr)
@@ -296,8 +285,8 @@ func startFreshenService(ctx context.Context, dir string, embeddingsEnabled bool
 
 // startOneShotEmbed closes the index's embedding debt once in the background
 // when embeddings are enabled, no freshen.Service runs them, and no external
-// watcher owns the index. On success it swaps the freshly built vectors into
-// the live engine, upgrading search to hybrid in place. It always returns a
+// watcher owns the index. On success the live engine reads the new vectors at
+// its next search, upgrading search to hybrid in place. It always returns a
 // cancel function and a done channel (closed immediately when no embed runs)
 // so cleanup can drain it uniformly.
 func startOneShotEmbed(ctx context.Context, dir string, embeddingsEnabled, serviceStarted bool, externalWatch *mcpio.WatchState, adapter *sqlite.Adapter, engine *search.Engine, d deps) (context.CancelFunc, <-chan struct{}) {
@@ -325,35 +314,20 @@ func startOneShotEmbed(ctx context.Context, dir string, embeddingsEnabled, servi
 		if n == 0 {
 			return
 		}
-		// Rebuild the flat index from the freshly written embeddings so
-		// search upgrades from keyword-only to hybrid in place.
-		embeddings, lerr := d.loadEmbeddings(embedCtx, adapter)
-		if lerr != nil {
-			fmt.Fprintf(os.Stderr, "sense mcp: reload embeddings after embed: %v\n", lerr)
-			return
-		}
-		engine.SetVectors(search.BuildFlatIndex(embeddings))
-		fmt.Fprintf(os.Stderr, "sense mcp: embeddings complete (%d symbols) — search upgraded to hybrid mode\n", n)
+		upgradeSearchOnEmbed(engine)(embedCtx, n)
 	}()
 
 	return cancelEmbed, embedDone
 }
 
-// upgradeSearchOnEmbed returns an OnEmbedded callback that reloads the
-// freshly written embeddings and swaps them into the live search engine,
-// upgrading search from keyword-only to hybrid in place. It reads through
-// the server's own adapter, which sees the Service's committed writes via
-// WAL. Errors are logged and skipped; the next embed round retries.
-func upgradeSearchOnEmbed(adapter *sqlite.Adapter, engine *search.Engine) func(context.Context, int) {
-	return func(ctx context.Context, n int) {
-		embeddings, lerr := adapter.LoadEmbeddings(ctx)
-		if lerr != nil {
-			if ctx.Err() == nil {
-				fmt.Fprintf(os.Stderr, "sense mcp: reload embeddings after embed: %v\n", lerr)
-			}
-			return
-		}
-		engine.SetVectors(search.BuildFlatIndex(embeddings))
+// upgradeSearchOnEmbed returns an OnEmbedded callback that makes the live
+// search engine read the freshly written embeddings at its next search,
+// upgrading search from keyword-only to hybrid in place. The engine reads them
+// through the server's own adapter, which sees the Service's committed writes
+// via WAL.
+func upgradeSearchOnEmbed(engine *search.Engine) func(context.Context, int) {
+	return func(_ context.Context, n int) {
+		engine.ReloadVectors()
 		fmt.Fprintf(os.Stderr, "sense mcp: embeddings complete (%d symbols) — search upgraded to hybrid mode\n", n)
 	}
 }

@@ -9,36 +9,34 @@ import (
 )
 
 func TestBuildAncestry(t *testing.T) {
+	class := func(id, file int64, name string) model.SymbolRef {
+		return model.SymbolRef{ID: id, FileID: file, Qualified: name, Kind: model.KindClass, Language: "ruby", Path: []string{"", "a.rb", "b.rb", "c.rb"}[file]}
+	}
+	refs := []model.SymbolRef{
+		class(1, 1, "Base"), class(2, 1, "OtherBase"), class(3, 1, "Shop::Crate"),
+		class(4, 2, "Sub"), class(5, 2, "Shop::Rush"), class(6, 3, "Sub"),
+	}
 	h := &harness{
 		pendingEdges: []pendingEdge{
-			// inherits edges → recorded as child → [parent].
-			{SourceQualified: "Sub", TargetName: "Base", Kind: model.EdgeInherits},
-			{SourceQualified: "Sub2", TargetName: "Base", Kind: model.EdgeInherits},
-			// A reopened class with a divergent superclass yields a multi-parent
-			// slice (rare, but the map must hold it).
-			{SourceQualified: "Sub", TargetName: "OtherBase", Kind: model.EdgeInherits},
-			// Non-inherits edges are ignored.
-			{SourceQualified: "Sub", TargetName: "Mixin", Kind: model.EdgeIncludes},
-			{SourceQualified: "Caller#m", TargetName: "Base#perform", Kind: model.EdgeCalls},
-			// Edges with an empty endpoint are skipped.
-			{SourceQualified: "", TargetName: "Base", Kind: model.EdgeInherits},
-			{SourceQualified: "Sub3", TargetName: "", Kind: model.EdgeInherits},
+			// Sub is opened in two files with different superclasses. This scan
+			// read c.rb; b.rb comes before it, from the index.
+			{FileID: 3, SourceQualified: "Sub", TargetName: "OtherBase", Kind: model.EdgeInherits, Confidence: 1},
+			// The base goes by its full name.
+			{FileID: 2, SourceQualified: "Shop::Rush", SourceParentQualified: "Shop", TargetName: "Crate", Kind: model.EdgeInherits, Confidence: 1},
+			// Bases outside the repo, other kinds and empty ends are left out.
+			{FileID: 2, SourceQualified: "Sub", TargetName: "ActiveRecord::Base", Kind: model.EdgeInherits, Confidence: 1},
+			{FileID: 2, SourceQualified: "Sub", TargetName: "Mixin", Kind: model.EdgeIncludes},
+			{FileID: 2, SourceQualified: "", TargetName: "Base", Kind: model.EdgeInherits, Confidence: 1},
+			{FileID: 2, SourceQualified: "Sub3", TargetName: "", Kind: model.EdgeInherits},
 		},
 	}
 
-	got := h.buildAncestry(resolve.NewIndex(nil), nil)
+	got := h.buildAncestry(resolve.NewIndex(refs), refs, nil, []baseLink{{"Sub", "Base", "b.rb"}})
 	want := map[string][]string{
-		"Sub":  {"Base", "OtherBase"},
-		"Sub2": {"Base"},
+		"Sub":        {"Base", "OtherBase"},
+		"Shop::Rush": {"Shop::Crate"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("buildAncestry() = %#v, want %#v", got, want)
-	}
-}
-
-func TestBuildAncestryEmpty(t *testing.T) {
-	h := &harness{}
-	if got := h.buildAncestry(resolve.NewIndex(nil), nil); len(got) != 0 {
-		t.Errorf("buildAncestry() on no edges = %#v, want empty", got)
 	}
 }

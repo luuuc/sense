@@ -23,9 +23,9 @@ import (
 // unqualified segment (the calls-edge fallback the pitch specifies).
 //
 // Both maps preserve insertion order within each bucket; because
-// SymbolRefs is guaranteed to return rows by ascending id, a bucket's
-// first element is the earliest-written match — the deterministic
-// tie-break when no scope preference can decide.
+// SymbolRefs returns rows in the order a first scan writes them, a bucket's
+// first element is the first match of the tree, whichever files were updated
+// since — the tie-break when no scope preference can decide.
 type Index struct {
 	// swiftFiles, swiftPackages, swiftModules and swiftDirModule decide which Swift
 	// declarations a file can see; see WithSwift.
@@ -98,7 +98,7 @@ type Index struct {
 }
 
 // NewIndex builds an Index from the bulk SymbolRefs output. The input
-// slice is expected to be ordered by ascending id; order is
+// slice is expected in SymbolRefs' order, which is
 // preserved in each map bucket.
 func NewIndex(refs []model.SymbolRef) *Index {
 	ix := &Index{
@@ -122,7 +122,7 @@ func NewIndex(refs []model.SymbolRef) *Index {
 			ix.fileLang[r.FileID] = r.Language
 		}
 		if r.Path != "" {
-			ix.fileIsTest[r.FileID] = isTestPath(r.Path)
+			ix.fileIsTest[r.FileID] = IsTestPath(r.Path)
 			ix.fileDir[r.FileID] = path.Dir(filepath.ToSlash(r.Path))
 		}
 		if r.Language == "go" {
@@ -752,9 +752,8 @@ func (ix *Index) isUnverifiedCrossScope(target, leaf, sep string, srcFileID int6
 // ambiguousConfidence, matching the pitch's rule that ambiguous
 // resolution drops confidence regardless of how the tie was broken.
 //
-// Tie-break order: same-file first (by NewIndex's ascending-id
-// contract, the earliest same-file match wins), then the lowest id
-// across files.
+// Tie-break order: the first match of the same file, then the first of the
+// tree, in SymbolRefs' order.
 func pickBest(matches []model.SymbolRef, sourceFileID int64, baseConfidence float64) Result {
 	if len(matches) == 1 {
 		return Result{SymbolID: matches[0].ID, Confidence: baseConfidence}
@@ -1086,14 +1085,14 @@ func filterByTestDirection(matches []model.SymbolRef, sourceIsTest bool, fileIsT
 	return kept
 }
 
-// isTestPath reports whether a file path is a test/spec file. It mirrors
+// IsTestPath reports whether a file path is a test/spec file. It mirrors
 // mcpio.IsTestPath (kept as a small local copy to avoid a dependency from this
 // low-level package on the presentation layer); the conventions it encodes —
 // `test/`/`spec/` directories, `_test`/`_spec`/`.test.`/`.spec.` infixes, a `test_`
 // prefix, and a `Test`/`Tests` filename suffix — are stable across the
 // supported languages.
 //
-// testPathInfixes and testPathPrefixes are the path conventions isTestPath
+// testPathInfixes and testPathPrefixes are the path conventions IsTestPath
 // recognizes as a whole-path substring or a leading prefix, respectively. Held
 // as tables so the check is a pair of loops rather than a long `||` chain.
 var (
@@ -1101,7 +1100,7 @@ var (
 	testPathPrefixes = []string{"test/", "tests/", "spec/"}
 )
 
-func isTestPath(path string) bool {
+func IsTestPath(path string) bool {
 	for _, infix := range testPathInfixes {
 		if strings.Contains(path, infix) {
 			return true

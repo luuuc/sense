@@ -16,10 +16,11 @@ import (
 
 	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/sqlite"
+	"github.com/luuuc/sense/internal/summary"
 )
 
-// reconcileTimeout bounds the session-start catch-up so a slow re-index can
-// never blow the hook's overall timeout.
+// reconcileTimeout bounds the session-start catch-up and the summary together,
+// so that neither can blow the hook's overall timeout.
 const reconcileTimeout = 4 * time.Second
 
 func formatScanAge(lastScan string, now time.Time) string {
@@ -118,12 +119,16 @@ func handleSessionStart(ctx context.Context, _ json.RawMessage, adapter *sqlite.
 	// query sees a current index. Respect the single-writer lock: if a
 	// `sense mcp` server is already watching this repo, it owns indexing and
 	// we skip — its watcher and read-repair keep the index fresh.
+	rctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
 	if release, ok := freshen.AcquireWriterLock(dir); ok {
-		rctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
 		_, _, _ = freshen.ReconcileDrift(rctx, adapter, dir)
-		cancel()
 		release()
 	}
+	// Updates only mark the summary as outdated. It is built here, whoever holds
+	// the lock, in what is left of the time. If that fails, the old one is shown.
+	senseDir := filepath.Join(dir, ".sense")
+	_ = summary.Refresh(rctx, adapter, senseDir, dir)
 
 	rows, err := db.QueryContext(ctx, `SELECT DISTINCT language FROM sense_files WHERE language != '' ORDER BY language`)
 	if err != nil {
@@ -172,11 +177,10 @@ func handleSessionStart(ctx context.Context, _ json.RawMessage, adapter *sqlite.
 	sb.WriteString("For structural questions — who calls X, what breaks if X changes, how symbols relate, what conventions to follow — these are faster and more complete than grep/glob/file-walking.\n")
 	sb.WriteString("Index health was verified at session start, so there is no need to call sense_status.")
 
-	summaryPath := filepath.Join(dir, ".sense", "summary.md")
-	if summary, err := os.ReadFile(summaryPath); err == nil && len(bytes.TrimSpace(summary)) > 0 {
+	if text, err := os.ReadFile(filepath.Join(senseDir, "summary.md")); err == nil && len(bytes.TrimSpace(text)) > 0 {
 		sb.WriteString("\n\n--- Codebase Summary ---\n")
-		sb.Write(summary)
-		if !bytes.HasSuffix(summary, []byte("\n")) {
+		sb.Write(text)
+		if !bytes.HasSuffix(text, []byte("\n")) {
 			sb.WriteByte('\n')
 		}
 		sb.WriteString("--- End Summary ---")

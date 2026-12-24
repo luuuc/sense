@@ -66,14 +66,8 @@ func RunSearch(args []string, cio IO) int {
 	}
 	defer func() { _ = adapter.Close() }()
 
-	engine, embedder, err := search.BuildEngine(ctx, adapter, cio.Dir)
-	if err != nil {
-		_, _ = fmt.Fprintln(cio.Stderr, "sense search:", err)
-		return ExitGeneralError
-	}
-	if embedder != nil {
-		defer func() { _ = embedder.Close() }()
-	}
+	engine := search.BuildEngine(adapter, cio.Dir)
+	defer func() { _ = engine.Close() }()
 
 	results, meta, err := engine.Search(ctx, search.Options{
 		Query:    opts.Query,

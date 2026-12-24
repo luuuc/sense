@@ -58,13 +58,16 @@ type Options struct {
 
 // Engine orchestrates hybrid search: keyword (FTS5) and vector (exact flat
 // index) in parallel, fused with reciprocal rank fusion, re-ranked by graph
-// centrality. The vector index can be swapped at runtime (e.g. after
-// background embedding completes) via SetVectors.
+// centrality. An engine from BuildEngine reads its vectors and model on the
+// first search, and the vectors again after ReloadVectors.
 type Engine struct {
-	mu       sync.RWMutex
-	adapter  *sqlite.Adapter
-	vectors  VectorIndex
-	embedder embed.Embedder
+	adapter *sqlite.Adapter
+
+	mu              sync.Mutex // guards the fields below, and use of the model
+	vectors         VectorIndex
+	vectorsOutdated bool
+	embedder        embed.Embedder
+	openEmbedder    func() (embed.Embedder, error)
 }
 
 // NewEngine creates a search engine. When vectors is nil or embedder
@@ -75,14 +78,6 @@ func NewEngine(adapter *sqlite.Adapter, vectors VectorIndex, embedder embed.Embe
 		vectors:  vectors,
 		embedder: embedder,
 	}
-}
-
-// SetVectors swaps the in-memory vector index. Safe for concurrent use
-// with Search — the next query will pick up the new index.
-func (e *Engine) SetVectors(v VectorIndex) {
-	e.mu.Lock()
-	e.vectors = v
-	e.mu.Unlock()
 }
 
 const (
@@ -183,12 +178,6 @@ func (e *Engine) prepareSearch(ctx context.Context, opts Options) (*searchContex
 		candidateLimit = 50
 	}
 
-	e.mu.RLock()
-	vectors := e.vectors
-	e.mu.RUnlock()
-
-	canVector := vectors != nil && vectors.Len() > 0 && e.embedder != nil
-
 	queries := expandQuery(opts.Query)
 
 	// Classify the ORIGINAL query once and propagate the shape to every
@@ -212,22 +201,15 @@ func (e *Engine) prepareSearch(ctx context.Context, opts Options) (*searchContex
 	}
 
 	// Batch-embed all sub-queries in one call when in hybrid mode.
-	var queryVecs [][]float32
-	if canVector {
-		inputs := make([]embed.EmbedInput, len(queries))
-		for i, q := range queries {
-			inputs[i] = embed.EmbedInput{Snippet: q}
-		}
-		queryVecs, err = e.embedder.Embed(ctx, inputs)
-		if err != nil {
-			return nil, fmt.Errorf("search embed: %w", err)
-		}
+	vectors, queryVecs, err := e.embedQueries(ctx, queries)
+	if err != nil {
+		return nil, fmt.Errorf("search embed: %w", err)
 	}
 
 	return &searchContext{
 		symbolCount:          symbolCount,
 		candidateLimit:       candidateLimit,
-		canVector:            canVector,
+		canVector:            vectors != nil,
 		vectors:              vectors,
 		queries:              queries,
 		queryVecs:            queryVecs,

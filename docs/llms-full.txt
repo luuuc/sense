@@ -86,7 +86,7 @@ Auto-detects installed AI tools (Claude Code, Cursor, Codex CLI, and OpenCode) a
 
 No manual setup. Run `sense setup` and your AI has structural understanding.
 
-Sense also generates `.sense/summary.md`, a cold-start map of your codebase (top namespaces, hub symbols, entry points, conventions). Your AI reads it at session start and immediately knows the shape of the project. Zero tool calls to orient.
+Sense also generates `.sense/summary.md`, a cold-start map of your codebase (top namespaces, hub symbols, entry points, conventions). Your AI reads it at session start and immediately knows the shape of the project. Zero tool calls to orient. In Claude Code, session start rebuilds it when the code has changed. Other tools see the version from the last `sense scan`.
 
 To re-configure after upgrading Sense:
 
@@ -285,7 +285,7 @@ Rarely. The first `sense scan` already runs setup. Run `sense setup` explicitly 
 - **`.claude/settings.json`** — lifecycle hooks that nudge the AI toward Sense tools
 - **`CLAUDE.md`** — routing guidance with a tool substitution table
 - **`.claude/skills/`** — workflow skills for exploration, impact analysis, conventions
-- **`.sense/summary.md`** — a cold-start map of the codebase (top namespaces, hub symbols, entry points, conventions) the AI reads at session start
+- **`.sense/summary.md`** — a cold-start map of the codebase (top namespaces, hub symbols, entry points, conventions) the AI reads at session start. Edits do not rebuild it: Claude Code's session start does, and so does `sense scan`, which other tools rely on
 
 ### Which AI tools does it auto-detect?
 
@@ -485,6 +485,7 @@ A symbol earns `dead` only when a language voice can prove closed-world for its 
 - The index updates itself. You do not need to ask the user to re-scan after edits. The one
   exception is right after a Sense upgrade that changed scan/resolve behavior: recommend one
   full `sense scan` then, so the whole index carries the same resolution semantics.
+  Only `.sense/summary.md` can be older, as edits do not rebuild it.
 - For list outputs (dead code, blast radius, callers), spot-check a sample against the live tree before acting on them, since the index can briefly lag the working copy.
 
 ---

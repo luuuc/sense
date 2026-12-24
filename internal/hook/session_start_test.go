@@ -14,6 +14,7 @@ import (
 	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/scan"
 	"github.com/luuuc/sense/internal/sqlite"
+	"github.com/luuuc/sense/internal/summary"
 )
 
 func TestHandleSessionStartQueryErrors(t *testing.T) {
@@ -486,5 +487,80 @@ func TestSessionStartSaysIndexIsBeingBuilt(t *testing.T) {
 				t.Errorf("message = %q, want 'being built' and no 'callable now'", resp.Message)
 			}
 		})
+	}
+}
+
+// An edit leaves summary.md alone. The next session start builds it, even while
+// a running server holds the writer lock.
+func TestSessionStartBuildsAnOutdatedSummary(t *testing.T) {
+	for name, locked := range map[string]bool{"no server": false, "server running": true} {
+		t.Run(name, func(t *testing.T) {
+			dir := indexedDir(t)
+			path := filepath.Join(dir, ".sense", "summary.md")
+			if err := os.WriteFile(path, []byte("old summary\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "added.go"), []byte("package main\n\nfunc Added() {}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			adapter, err := sqlite.Open(ctx, filepath.Join(dir, ".sense", "index.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = adapter.Close() }()
+			if _, err := scan.RunIncremental(ctx, scan.IncrementalOptions{
+				Root: dir, Idx: adapter, MaxFileSizeKB: 512, Warnings: io.Discard, Changed: []string{"added.go"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if text, _ := os.ReadFile(path); string(text) != "old summary\n" {
+				t.Fatalf("the edit rebuilt the summary: %q", text)
+			}
+			if locked {
+				release, ok := freshen.AcquireWriterLock(dir)
+				if !ok {
+					t.Fatal("test setup: should acquire lock")
+				}
+				defer release()
+			}
+
+			var buf bytes.Buffer
+			Run("session-start", dir, strings.NewReader("{}"), &buf)
+			if out := buf.String(); strings.Contains(out, "old summary") || !strings.Contains(out, "# Codebase Summary") {
+				t.Errorf("session start shows the old summary: %s", out)
+			}
+		})
+	}
+}
+
+// A summary that cannot be built costs the session nothing but its freshness:
+// the message still comes, with the old one.
+func TestSessionStartShowsTheOldSummaryWhenANewOneFails(t *testing.T) {
+	dir := indexedDir(t)
+	path := filepath.Join(dir, ".sense", "summary.md")
+	if err := os.WriteFile(path, []byte("old summary\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	adapter, err := sqlite.Open(ctx, filepath.Join(dir, ".sense", "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = adapter.Close() }()
+	if err := summary.MarkOutdated(ctx, adapter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.DB().Exec(`UPDATE sense_symbols SET line_start = 'damaged'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := summary.Refresh(ctx, adapter, t.TempDir(), dir); err == nil {
+		t.Fatal("test setup: the summary can be built")
+	}
+
+	var buf bytes.Buffer
+	Run("session-start", dir, strings.NewReader("{}"), &buf)
+	if out := buf.String(); !strings.Contains(out, "Sense index:") || !strings.Contains(out, "old summary") {
+		t.Errorf("session start = %q, want the message with the old summary", out)
 	}
 }

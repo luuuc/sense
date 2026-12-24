@@ -82,6 +82,27 @@ func TestBlastQueryUsesCoveringIndex(t *testing.T) {
 	}
 }
 
+// Opening an index must not rebuild anything in it: on a large repo, dropping
+// and creating one edge index again took longer than most queries.
+func TestReopeningLeavesTheSchemaAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	schemaChanges := func() (n int) {
+		a, err := sqlite.Open(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = a.Close() }()
+		if err := a.DB().QueryRow("PRAGMA schema_version").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	first := schemaChanges()
+	if again := schemaChanges(); again != first {
+		t.Errorf("reopening changed the schema %d times", again-first)
+	}
+}
+
 func TestSearchQueryUsesFTS5(t *testing.T) {
 	plan := openPlanDB(t)
 	joined := explainPlan(t, plan,

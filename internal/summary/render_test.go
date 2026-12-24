@@ -191,7 +191,10 @@ func TestRenderHubSymbolsConfidenceFilter(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
-	got := renderHubSymbols(ctx, db)
+	got, err := renderHubSymbols(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(got, "`Real` (3 callers)") {
 		t.Errorf("expected resolved hub `Real` (3 callers), got: %q", got)
 	}

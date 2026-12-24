@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -178,64 +179,25 @@ func (h *harness) migrateEmbeddingModel() (bool, error) {
 // Returns the number of symbols embedded. The caller rebuilds the in-memory
 // vector index from the embeddings table afterward.
 func EmbedPending(ctx context.Context, idx *sqlite.Adapter, root string) (int, error) {
-	syms, err := idx.SymbolsWithoutEmbeddings(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("query pending symbols: %w", err)
+	h := &harness{ctx: ctx, idx: idx, root: root, out: io.Discard, warn: io.Discard, progress: newProgress(io.Discard, true), newEmbedder: defaultEmbedderFactory}
+	if err := h.embedSymbols(); err != nil || h.embedded == 0 {
+		return h.embedded, err
 	}
-	if len(syms) == 0 {
-		return 0, nil
-	}
-
-	h := &harness{ctx: ctx, idx: idx, root: root, out: io.Discard, warn: io.Discard, newEmbedder: defaultEmbedderFactory}
-	h.extendMethodSnippets(syms)
-	contextMap := h.buildContextMap(syms)
-
-	fileIDs := uniqueFileIDs(syms)
-	paths, pathErr := idx.FilePathsByIDs(ctx, fileIDs)
-	if pathErr != nil {
-		_, _ = fmt.Fprintf(h.warn, "warn: resolve file paths for embeddings: %v\n", pathErr)
-	}
-	inputs := buildEmbedInputs(syms, contextMap, paths)
-
-	pool, err := newEmbedPool(h.newEmbedder)
-	if err != nil {
-		return 0, fmt.Errorf("create embed pool: %w", err)
-	}
-	defer func() { _ = pool.Close() }()
-
-	var total int
-	for i := 0; i < len(inputs); i += embedChunkSize {
-		end := i + embedChunkSize
-		if end > len(inputs) {
-			end = len(inputs)
-		}
-
-		vecs, err := pool.embed(ctx, inputs[i:end])
-		if err != nil {
-			return total, fmt.Errorf("generate embeddings: %w", err)
-		}
-		if err := writeEmbeddingChunk(ctx, idx, syms[i:end], vecs); err != nil {
-			return total, fmt.Errorf("write embeddings: %w", err)
-		}
-		total += len(vecs)
-	}
-
-	if total > 0 {
-		if err := idx.WriteMeta(ctx, "embedding_model", embed.ModelID); err != nil {
-			return total, fmt.Errorf("write embedding model meta: %w", err)
-		}
-	}
-
 	if err := idx.DeleteMeta(ctx, "embedding_watermark"); err != nil {
-		return total, fmt.Errorf("clear embedding watermark: %w", err)
+		return h.embedded, fmt.Errorf("clear embedding watermark: %w", err)
 	}
-	return total, nil
+	return h.embedded, nil
 }
 
-// buildEmbedInputs assembles the per-symbol embedder input from the resolved
-// context and file-path maps. Shared by the synchronous (embedSymbols) and
-// backfill (EmbedPending) callers so they build inputs identically.
-func buildEmbedInputs(syms []sqlite.EmbedSymbol, contextMap, paths map[int64]string) []embed.EmbedInput {
+// embedInputs assembles what the embedder needs for each symbol: its links, its
+// file's path and its first lines, read from the source.
+func (h *harness) embedInputs(syms []sqlite.EmbedSymbol) []embed.EmbedInput {
+	h.extendMethodSnippets(syms)
+	contextMap := h.buildContextMap(syms)
+	paths, err := h.idx.FilePathsByIDs(h.ctx, uniqueFileIDs(syms))
+	if err != nil {
+		_, _ = fmt.Fprintf(h.warn, "warn: resolve file paths for embeddings: %v\n", err)
+	}
 	inputs := make([]embed.EmbedInput, len(syms))
 	for i, s := range syms {
 		inputs[i] = embed.EmbedInput{
@@ -249,51 +211,93 @@ func buildEmbedInputs(syms []sqlite.EmbedSymbol, contextMap, paths map[int64]str
 	return inputs
 }
 
+// embeddedTextHash is what sense_embedding_texts keeps of an input's text.
+func embeddedTextHash(in embed.EmbedInput) string {
+	return hashSource([]byte(embed.FormatContext(in)))
+}
+
 // writeEmbeddingChunk persists one chunk of vectors in a single transaction,
-// pairing each vector with its symbol id positionally. Shared by both embed
-// callers; idx is the indexStore seam both satisfy.
-func writeEmbeddingChunk(ctx context.Context, idx indexStore, chunkSyms []sqlite.EmbedSymbol, vecs [][]float32) error {
-	return idx.InTx(ctx, func() error {
-		stmt, err := idx.PrepareEmbeddingStmt(ctx)
+// each with a record of the text it was made from. outside is OutsideLinks'.
+func (h *harness) writeEmbeddingChunk(syms []sqlite.EmbedSymbol, inputs []embed.EmbedInput, vecs [][]float32, outside map[int64]int64) error {
+	return h.idx.InTx(h.ctx, func() error {
+		vector, err := h.idx.PrepareEmbeddingStmt(h.ctx)
 		if err != nil {
 			return err
 		}
-		defer func() { _ = stmt.Close() }()
+		defer func() { _ = vector.Close() }()
+		text, err := h.idx.PrepareEmbeddingTextStmt(h.ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = text.Close() }()
 		for j, vec := range vecs {
-			blob := vectorToBlob(vec)
-			if _, err := stmt.ExecContext(ctx, chunkSyms[j].ID, blob); err != nil {
-				return fmt.Errorf("write embedding symbol=%d: %w", chunkSyms[j].ID, err)
+			id := syms[j].ID
+			if _, err := vector.ExecContext(h.ctx, id, vectorToBlob(vec)); err != nil {
+				return fmt.Errorf("write embedding symbol=%d: %w", id, err)
+			}
+			if _, err := text.ExecContext(h.ctx, id, embeddedTextHash(inputs[j]), outside[id]); err != nil {
+				return fmt.Errorf("record embedded text symbol=%d: %w", id, err)
 			}
 		}
 		return nil
 	})
 }
 
-// embedSymbols is pass 3: generate embeddings for symbols in changed files.
-// Only symbols whose file was re-indexed this scan get new embeddings.
-// Orphaned embeddings are cleaned by FK CASCADE when symbols are deleted.
-func (h *harness) embedSymbols() error {
-	if len(h.changedFileIDs) == 0 {
-		return nil
-	}
-
-	syms, err := h.idx.SymbolsForFiles(h.ctx, h.changedFileIDs)
+// dropOutdatedEmbeddings deletes the embeddings whose text this update changed,
+// which leaves their symbols pending. The text lists a symbol's links, so it can
+// change in files the update did not write. An embedding without a record of its
+// text goes when its own file was edited.
+func (h *harness) dropOutdatedEmbeddings() error {
+	files, err := h.idx.FilesWithNewOutsideLinks(h.ctx)
 	if err != nil {
-		return fmt.Errorf("query symbols for embedding: %w", err)
+		return err
+	}
+	written := make(map[int64]bool, len(h.changedFileIDs))
+	for _, id := range h.changedFileIDs {
+		written[id] = true
+	}
+	files = append(slices.DeleteFunc(files, func(id int64) bool { return written[id] }), h.changedFileIDs...)
+	recorded, err := h.idx.EmbeddedTexts(h.ctx, files)
+	if err != nil || len(recorded) == 0 {
+		return err
+	}
+	syms, err := h.idx.SymbolsForFiles(h.ctx, files)
+	if err != nil {
+		return err
+	}
+	var outdated []int64
+	syms = slices.DeleteFunc(syms, func(s sqlite.EmbedSymbol) bool {
+		hash, embedded := recorded[s.ID]
+		if embedded && hash == "" && written[s.FileID] && !h.relinkedIDs[s.FileID] {
+			outdated = append(outdated, s.ID)
+		}
+		return hash == ""
+	})
+	for i, in := range h.embedInputs(syms) {
+		if embeddedTextHash(in) != recorded[syms[i].ID] {
+			outdated = append(outdated, syms[i].ID)
+		}
+	}
+	h.outdated = len(outdated)
+	return h.idx.InTx(h.ctx, func() error { return h.idx.DeleteEmbeddings(h.ctx, outdated) })
+}
+
+// embedSymbols is pass 3: generate embeddings for the symbols that have none.
+// writeLinks has dropped the outdated ones, and FK CASCADE those of deleted
+// symbols.
+func (h *harness) embedSymbols() error {
+	syms, err := h.idx.SymbolsWithoutEmbeddings(h.ctx)
+	if err != nil {
+		return fmt.Errorf("query pending symbols: %w", err)
 	}
 	if len(syms) == 0 {
 		return nil
 	}
-
-	h.extendMethodSnippets(syms)
-	contextMap := h.buildContextMap(syms)
-
-	fileIDs := uniqueFileIDs(syms)
-	paths, pathErr := h.idx.FilePathsByIDs(h.ctx, fileIDs)
-	if pathErr != nil {
-		_, _ = fmt.Fprintf(h.warn, "warn: resolve file paths for embeddings: %v\n", pathErr)
+	inputs := h.embedInputs(syms)
+	outside, err := h.idx.OutsideLinks(h.ctx)
+	if err != nil {
+		return err
 	}
-	inputs := buildEmbedInputs(syms, contextMap, paths)
 
 	pool, err := newEmbedPool(h.newEmbedder)
 	if err != nil {
@@ -304,28 +308,21 @@ func (h *harness) embedSymbols() error {
 	h.progress.setPhase("Embedding...", int64(len(inputs)))
 
 	for i := 0; i < len(inputs); i += embedChunkSize {
-		end := i + embedChunkSize
-		if end > len(inputs) {
-			end = len(inputs)
-		}
-
+		end := min(i+embedChunkSize, len(inputs))
 		vecs, err := pool.embed(h.ctx, inputs[i:end])
 		if err != nil {
 			return fmt.Errorf("generate embeddings: %w", err)
 		}
-		if err := writeEmbeddingChunk(h.ctx, h.idx, syms[i:end], vecs); err != nil {
+		if err := h.writeEmbeddingChunk(syms[i:end], inputs[i:end], vecs, outside); err != nil {
 			return fmt.Errorf("write embeddings: %w", err)
 		}
 		h.embedded += len(vecs)
 		h.progress.current.Add(int64(len(vecs)))
 	}
 
-	if h.embedded > 0 {
-		if err := h.idx.WriteMeta(h.ctx, "embedding_model", embed.ModelID); err != nil {
-			return fmt.Errorf("write embedding model meta: %w", err)
-		}
+	if err := h.idx.WriteMeta(h.ctx, "embedding_model", embed.ModelID); err != nil {
+		return fmt.Errorf("write embedding model meta: %w", err)
 	}
-
 	return nil
 }
 
