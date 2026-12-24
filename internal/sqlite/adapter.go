@@ -310,6 +310,9 @@ func (a *Adapter) InTx(ctx context.Context, fn func() error) (err error) {
 		return fmt.Errorf("sqlite begin: %w", err)
 	}
 	defer func() {
+		// A cancelled ctx must still end the transaction: the connection is
+		// shared, and an open one would swallow every later write.
+		ctx := context.WithoutCancel(ctx)
 		if err != nil {
 			// Best-effort rollback; the returned error is the real one.
 			// A rollback failure after a primary error is almost always

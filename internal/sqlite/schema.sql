@@ -67,11 +67,7 @@ CREATE INDEX        IF NOT EXISTS idx_sense_edges_source ON sense_edges (source_
 -- kind='calls'." Including source_id makes the index COVERING for
 -- that exact query shape so BFS walks with zero row fetches per
 -- hop — `EXPLAIN QUERY PLAN` reports `USING COVERING INDEX` and
--- `internal/sqlite/plan_test.go` pins that guarantee. The DROP
--- below is an in-place upgrade path for databases that were created
--- before the index gained its third column; on a fresh DB it is a
--- no-op.
-DROP   INDEX        IF EXISTS     idx_sense_edges_target;
+-- `internal/sqlite/plan_test.go` pins that guarantee.
 CREATE INDEX        IF NOT EXISTS idx_sense_edges_target ON sense_edges (target_id, kind, source_id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sense_edges_unique ON sense_edges (source_id, target_id, kind, file_id);
@@ -92,4 +88,15 @@ CREATE TABLE IF NOT EXISTS sense_meta (
 CREATE TABLE IF NOT EXISTS sense_embeddings (
     symbol_id   INTEGER PRIMARY KEY REFERENCES sense_symbols(id) ON DELETE CASCADE,
     vector      BLOB    NOT NULL
+);
+
+-- sense_embedding_texts records what each embedding was made from, so that an
+-- update embeds again only the symbols whose text changed. An embedding written
+-- by an older version has no row here. hash is that of the embedded text.
+-- outside sums up the links in that text that other files decide on; see
+-- Adapter.OutsideLinks.
+CREATE TABLE IF NOT EXISTS sense_embedding_texts (
+    symbol_id   INTEGER PRIMARY KEY REFERENCES sense_symbols(id) ON DELETE CASCADE,
+    hash        TEXT    NOT NULL,
+    outside     INTEGER NOT NULL
 );
