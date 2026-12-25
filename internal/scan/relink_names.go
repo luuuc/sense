@@ -2,7 +2,6 @@ package scan
 
 import (
 	"bytes"
-	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -49,12 +48,15 @@ var restActions = map[string]bool{"index": true, "show": true, "new": true, "cre
 // to handle.
 func (n nameSet) addImplied(qualified string) {
 	class, method, _ := strings.Cut(qualified, "#")
-	n.exact[lastWord(class)+"Test"] = true
 	switch {
+	case method == "" && !strings.Contains(qualified, `\`):
+		n.exact[lastWord(class)+"Test"] = true
 	case restActions[method] && strings.HasSuffix(class, "Controller"):
 		n.exact["resources"], n.exact["resource"] = true, true
 	case method == "perform":
-		maps.Copy(n.exact, ruby.EnqueueMethods)
+		for word := range ruby.EnqueueMethods() {
+			n.exact[word] = true
+		}
 	case strings.HasSuffix(qualified, `\handle`):
 		for _, word := range []string{"listen", "dispatch", "middlewareAliases", "routeMiddleware"} {
 			n.exact[word] = true

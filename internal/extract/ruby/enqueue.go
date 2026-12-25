@@ -1,6 +1,8 @@
 package ruby
 
 import (
+	"iter"
+	"maps"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -9,14 +11,14 @@ import (
 	"github.com/luuuc/sense/internal/model"
 )
 
-// EnqueueMethods are the Sidekiq / ActiveJob enqueue entrypoints. A call to
+// enqueueMethods are the Sidekiq / ActiveJob enqueue entrypoints. A call to
 // one of these on a worker/job class ultimately runs that class's #perform —
 // an edge that does not exist in the greppable text, because the call names
 // the enqueue method, not #perform. Matching on the framework's enqueue API
 // (not on a `*Worker` name convention) is the structural signal that the
 // receiver is a worker: only a Sidekiq worker responds to perform_async /
 // push_bulk, only an ActiveJob job to perform_later.
-var EnqueueMethods = map[string]bool{
+var enqueueMethods = map[string]bool{
 	// Sidekiq
 	"perform_async": true,
 	"perform_in":    true,
@@ -27,6 +29,10 @@ var EnqueueMethods = map[string]bool{
 	"perform_later": true,
 }
 
+// EnqueueMethods lists the methods that queue a job, for whoever looks for the
+// callers of a #perform.
+func EnqueueMethods() iter.Seq[string] { return maps.Keys(enqueueMethods) }
+
 // enqueueTarget returns the worker run-method target (`Receiver#perform`) for
 // an enqueue call, or "" when the call is not an enqueue of a constant-named
 // worker. The receiver must be a constant or scope_resolution
@@ -34,7 +40,7 @@ var EnqueueMethods = map[string]bool{
 // (variable, self, or receiverless) cannot be tied to a worker class
 // statically, so no edge is emitted rather than a guessed one.
 func enqueueTarget(n *sitter.Node, methodName string, source []byte) string {
-	if !EnqueueMethods[methodName] {
+	if !enqueueMethods[methodName] {
 		return ""
 	}
 	recv := n.ChildByFieldName("receiver")
@@ -45,7 +51,7 @@ func enqueueTarget(n *sitter.Node, methodName string, source []byte) string {
 	case "constant", "scope_resolution":
 		// A constant/scope_resolution node always carries source text, so the
 		// trimmed receiver is non-empty by construction. Every method in
-		// EnqueueMethods runs the worker's `#perform`; if a future entry runs a
+		// enqueueMethods runs the worker's `#perform`; if a future entry runs a
 		// differently-named method, this target must become table-driven.
 		return strings.TrimSpace(extract.Text(recv, source)) + "#perform"
 	}
