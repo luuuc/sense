@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/luuuc/sense/internal/scan"
@@ -185,5 +187,73 @@ func TestFirstScanFromCopyDoesNotStampFullLinkage(t *testing.T) {
 	defer func() { _ = b.Close() }()
 	if v, _ := b.ReadMeta(ctx, "parent_linkage"); v != "" {
 		t.Errorf("parent_linkage = %q on a copied index, want it absent", v)
+	}
+}
+
+// Sessions that start together in a fresh worktree end up with one whole copy:
+// one of them makes it, the others wait for it.
+func TestSeedFromMainWorktreeByManySessionsAtOnce(t *testing.T) {
+	ctx := context.Background()
+	mainRoot, wt := mainWithWorktree(t)
+	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
+		t.Fatalf("scan main: %v", err)
+	}
+	var copies atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range 8 {
+		wg.Go(func() {
+			<-start
+			if scan.SeedFromMainWorktree(ctx, wt) {
+				copies.Add(1)
+			}
+			if _, err := os.Stat(filepath.Join(wt, ".sense", "index.db")); err != nil {
+				t.Errorf("a session went on without the copy: %v", err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if got := copies.Load(); got != 1 {
+		t.Errorf("copied %d times, want 1", got)
+	}
+	if got, want := symbolCount(t, wt), symbolCount(t, mainRoot); got != want {
+		t.Errorf("worktree symbols = %d, want main's %d", got, want)
+	}
+}
+
+// Git prints the folders one per line, so a space in the path is part of it.
+func TestSeedFromMainWorktreeWithSpaceInMainPath(t *testing.T) {
+	ctx := context.Background()
+	mainRoot, wt := mainWithWorktree(t)
+	spaced := filepath.Join(t.TempDir(), "main checkout")
+	if err := os.Rename(mainRoot, spaced); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "worktree", "repair")
+	cmd.Dir = spaced
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree repair: %v\n%s", err, out)
+	}
+	if _, err := scan.Run(ctx, quietOpts(spaced)); err != nil {
+		t.Fatalf("scan main: %v", err)
+	}
+	if !scan.SeedFromMainWorktree(ctx, wt) {
+		t.Error("nothing copied from a main checkout with a space in its path")
+	}
+}
+
+// Without the lock another session could be copying too, so nothing is copied.
+func TestSeedFromMainWorktreeSkipsWithoutLock(t *testing.T) {
+	ctx := context.Background()
+	mainRoot, wt := mainWithWorktree(t)
+	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
+		t.Fatalf("scan main: %v", err)
+	}
+	if err := os.MkdirAll(scan.UpdateLock(filepath.Join(wt, ".sense")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if scan.SeedFromMainWorktree(ctx, wt) {
+		t.Error("copied without the lock")
 	}
 }

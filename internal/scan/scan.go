@@ -262,7 +262,7 @@ func setupScan(ctx context.Context, opts Options) (*harness, *sqlite.Adapter, st
 	// A linked git worktree starts from a copy of its main checkout's index
 	// (default index location only), so this scan re-parses just what the
 	// branch changed.
-	seeded := firstRun && senseDir == filepath.Join(root, ".sense") && SeedFromMainWorktree(ctx, root)
+	seeded := firstRun && senseDir == filepath.Join(root, ".sense") && startsFromCopy(ctx, root)
 
 	if err := os.MkdirAll(senseDir, 0o755); err != nil {
 		return nil, nil, "", false, fmt.Errorf("create sense dir: %w", err)

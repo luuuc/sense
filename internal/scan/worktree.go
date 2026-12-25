@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/luuuc/sense/internal/flock"
 )
 
 // SeedFromMainWorktree gives a linked git worktree that has no index yet a
@@ -32,7 +34,25 @@ func SeedFromMainWorktree(ctx context.Context, root string) bool {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return false
 	}
+	release, err := flock.Exclusive(ctx, UpdateLock(filepath.Dir(dst)))
+	if err != nil {
+		return false
+	}
+	defer release()
+	if _, err := os.Stat(dst); err == nil {
+		return false // another session copied it meanwhile
+	}
 	return copyIndex(ctx, src, dst) == nil
+}
+
+// startsFromCopy is SeedFromMainWorktree for a first scan. It also reports a
+// copy that another session made meanwhile.
+func startsFromCopy(ctx context.Context, root string) bool {
+	if SeedFromMainWorktree(ctx, root) {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(root, ".sense", "index.db"))
+	return err == nil
 }
 
 // mainWorktreeRoot returns the main checkout's root when root is a linked
@@ -45,7 +65,7 @@ func mainWorktreeRoot(ctx context.Context, root string) string {
 	if err != nil {
 		return ""
 	}
-	dirs := strings.Fields(string(out))
+	dirs := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(dirs) != 2 || dirs[0] == dirs[1] || filepath.Base(dirs[0]) != ".git" {
 		return ""
 	}
