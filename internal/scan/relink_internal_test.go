@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -47,6 +49,44 @@ func TestNamesAreFoundHoweverTheyAreWritten(t *testing.T) {
 				t.Errorf("%q in %q = %v, want %v", tc.qualified, tc.text, got, tc.want)
 			}
 		})
+	}
+}
+
+// An update finds the users of a symbol by their text. An extractor that links to
+// a name the text does not hold needs a word for it in addImplied, or the link is
+// lost for good when the symbol goes away and comes back.
+func TestEveryLinkIsFoundFromTheTextOfItsFile(t *testing.T) {
+	const root = "../extract/testdata"
+	links := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || extensionOf(path) == nil {
+			return err
+		}
+		po := parseOpts{ctx: context.Background(), warnf: func(warningKind, string, ...any) {}}
+		fr := parseFileCore(po, path, path, func(string) bool { return false })
+		if fr == nil {
+			return nil
+		}
+		declared := newNameSet()
+		for _, s := range fr.Symbols {
+			declared.add(s.Qualified)
+		}
+		for _, e := range fr.Edges {
+			names := newNameSet()
+			names.add(e.TargetQualified)
+			if len(names.exact) == 0 || declared.exact[lastWord(e.TargetQualified)] {
+				continue // the file changes along with the symbol
+			}
+			names.addImplied(e.TargetQualified)
+			links++
+			if !names.mentionedIn(fr.Source, foldsNames(path)) {
+				t.Errorf("%s links to %s, but an update cannot tell from its text: add the word that leads there to addImplied", path, e.TargetQualified)
+			}
+		}
+		return nil
+	})
+	if err != nil || links < 100 {
+		t.Fatalf("checked %d links, err = %v", links, err)
 	}
 }
 

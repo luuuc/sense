@@ -139,6 +139,11 @@ func newRandomTree(t *testing.T, seed uint64) *randomTree {
 		"app/serializers/order_serializer.rb":  "class OrderSerializer\nend\n",
 		"config/routes.rb":                     "Rails.application.routes.draw do\n  resources :orders\nend\n",
 
+		// Links to a method the text does not call by name.
+		"app/workers/mail_worker.rb":      "class MailWorker\n  def perform(id)\n  end\nend\n",
+		"app/services/notifier.rb":        "class Notifier\n  def call\n    MailWorker.perform_async(1)\n  end\nend\n",
+		"app/services/monthly_billing.rb": "class MonthlyBilling < Billing\n  def call\n    super\n  end\nend\n",
+
 		// Two classes called Order, a superclass written by its short name, and
 		// one class opened twice with different superclasses.
 		"app/models/shop/order.rb":       "module Shop\n  class Order\n    def ship\n      weigh\n    end\n\n    def weigh\n    end\n  end\nend\n",
@@ -210,6 +215,8 @@ func newMoreLanguagesTree(t *testing.T, seed uint64) *randomTree {
 		"php/User.php":        "<?php\nnamespace App\\Models;\nclass User extends Model {\n  public function orders() { return $this->hasMany(Order::class); }\n}\n",
 		"php/Order.php":       "<?php\nnamespace App\\Models;\nclass Order extends Model {\n}\n",
 		"php/Signup.php":      "<?php\nnamespace App\\Services;\nuse App\\Models\\User;\nclass Signup {\n  public function run() { $u = new User(); $u->save(); return $u->orders(); }\n}\n",
+		"php/SendMail.php":    "<?php\nnamespace App\\Jobs;\nclass SendMail {\n  public function handle() { return 1; }\n}\n",
+		"php/Checkout.php":    "<?php\nnamespace App\\Services;\nuse App\\Jobs\\SendMail;\nclass Checkout {\n  public function run() { SendMail::dispatch(); }\n}\n",
 		"web/hook.ts":         "export function useThing() {\n  return 1\n}\n",
 		"web/button.tsx":      "import { useThing } from './hook'\n\nexport function Button() {\n  return useThing()\n}\n",
 		"web/old.js":          "import { useThing } from './hook'\n\nexport function legacy() {\n  return useThing()\n}\n",
@@ -426,6 +433,7 @@ var randomOps = map[string]func(*randomTree, string){
 	"rename":   (*randomTree).rename,
 	"replace":  (*randomTree).replace,
 	"renamefn": (*randomTree).renameFunction,
+	"comeback": (*randomTree).renameUnwritten,
 	"ignore": func(r *randomTree, f string) {
 		r.repo.Write(".gitignore", r.read(".gitignore")+"/"+filepath.Dir(f)+"/\n")
 	},
@@ -444,7 +452,7 @@ func (r *randomTree) change() []string {
 	for name := range randomOps {
 		names = append(names, name)
 	}
-	names = append(names, "append")
+	names = append(names, "append", "comeback")
 	sort.Strings(names)
 
 	var done []string
@@ -574,11 +582,28 @@ func (r *randomTree) replace(file string) {
 
 var firstFunction = regexp.MustCompile(`\b(?:func(?: \([^)]*\))?|fun|fn|def|function) (\w+)`)
 
-// renameFunction renames the first function of file, and none of its callers.
+// renameFunction renames the first function of file, or gives it its name back, and
+// leaves its callers alone.
 func (r *randomTree) renameFunction(file string) {
 	text := r.read(file)
 	if m := firstFunction.FindStringSubmatchIndex(text); m != nil {
-		r.repo.Write(file, text[:m[3]]+"2"+text[m[3]:])
+		name, renamed := strings.CutSuffix(text[m[2]:m[3]], "2")
+		if !renamed {
+			name += "2"
+		}
+		r.repo.Write(file, text[:m[2]]+name+text[m[3]:])
+	}
+}
+
+var unwritten = regexp.MustCompile(`def perform|function handle|class Billing\n`)
+
+// renameUnwritten is renameFunction for a method that is called without its name.
+// Rounds apart, the same one goes away and comes back.
+func (r *randomTree) renameUnwritten(string) {
+	for _, f := range r.files() {
+		if unwritten.MatchString(r.read(f)) && r.rng.IntN(2) == 0 {
+			r.renameFunction(f)
+		}
 	}
 }
 
