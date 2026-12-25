@@ -282,3 +282,25 @@ func writeTestFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestBuildSkipsAClosedFolder(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root opens every folder")
+	}
+	root := t.TempDir()
+	closed := filepath.Join(root, "data")
+	if err := os.Mkdir(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Build(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Match("a.log", false) {
+		t.Error("the rules of the root are lost")
+	}
+}
