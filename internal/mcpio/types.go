@@ -572,10 +572,9 @@ type BlastMetrics struct {
 // ---------------------------------------------------------------
 
 // Freshness tells an agent whether the index it is querying still
-// matches the working tree. All three fields are pointers so
-// emitters can omit cells they did not compute — sense_graph and
-// sense_blast populate only IndexAgeSeconds + StaleFilesSeen;
-// sense_status populates all three plus `last_scan`. The pitch
+// matches the working tree. The fields are pointers so emitters can
+// omit cells they did not compute: only `sense status` in a terminal
+// fills LastUpdate and IndexUpdateAgeSeconds. The pitch
 // (01-05 rabbit holes) calls out that IndexAgeSeconds alone is
 // misleading: "10 seconds since scan" looks fresh until a single
 // edit bumps StaleFilesSeen to 1. Both fields together tell the
@@ -586,12 +585,6 @@ type Freshness struct {
 	LastUpdate            *string `json:"last_update,omitempty"`
 	IndexUpdateAgeSeconds *int64  `json:"index_update_age_seconds,omitempty"`
 	StaleFilesSeen        *int    `json:"stale_files_seen,omitempty"`
-	MaxFileMtimeSinceScan *string `json:"max_file_mtime_since_scan,omitempty"`
-	Watching              *bool   `json:"watching,omitempty"`
-	WatchSince            *string `json:"watch_since,omitempty"`
-	// Pending is the number of symbols seen by the watcher but not yet
-	// embedded (embedding debt). Non-nil only while a watcher is active.
-	Pending *int `json:"pending,omitempty"`
 }
 
 // StatusResponse is the shape of the sense_status tool's reply (and

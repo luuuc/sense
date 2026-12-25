@@ -188,9 +188,8 @@ func writeClaudeSettings(root string) (bool, error) {
 	}
 
 	mergeHooks(existing, hooks)
-	// Retire the synchronous PostToolUse re-index hook (pitch 26-01): the
-	// embedded watcher in `sense mcp` plus per-query read-repair now keep
-	// the index fresh off the agent's critical path. Strip any Sense entry
+	// Retire the synchronous PostToolUse re-index hook (pitch 26-01):
+	// every query now brings the index up to date first. Strip any Sense entry
 	// an earlier setup wrote so re-running setup migrates old configs.
 	removeRetiredHook(existing, "PostToolUse")
 	mergePermissions(existing, []string{claudePermissionPattern})

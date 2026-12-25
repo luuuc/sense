@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
@@ -446,12 +445,6 @@ func TestQueryLangBreakdownQueryError(t *testing.T) {
 	}
 }
 
-func TestEmbeddingDebtCLIError(t *testing.T) {
-	if got := embeddingDebtCLI(context.Background(), closedQueryDB(t)); got != -1 {
-		t.Errorf("embeddingDebtCLI on closed DB = %d, want -1", got)
-	}
-}
-
 func TestAbs(t *testing.T) {
 	if got := abs(-5); got != 5 {
 		t.Errorf("abs(-5) = %d, want 5", got)
@@ -555,8 +548,7 @@ func TestComputeCLIFreshnessLastUpdate(t *testing.T) {
 }
 
 // TestRenderStatusHumanFullResponse exercises the optional render
-// branches: embeddings-disabled line, separate LastUpdate line, and
-// the Pending line.
+// branches: embeddings-disabled line and separate LastUpdate line.
 func TestRenderStatusHumanFullResponse(t *testing.T) {
 	t.Setenv("SENSE_EMBEDDINGS", "false")
 	dir := t.TempDir()
@@ -565,8 +557,6 @@ func TestRenderStatusHumanFullResponse(t *testing.T) {
 	lastUpdate := "2026-06-05T01:00:00Z"
 	var scanAge, updateAge int64 = 120, 60
 	stale := 2
-	watching := true
-	pending := 4
 
 	resp := mcpio.StatusResponse{
 		Freshness: mcpio.Freshness{
@@ -575,8 +565,6 @@ func TestRenderStatusHumanFullResponse(t *testing.T) {
 			LastUpdate:            &lastUpdate,
 			IndexUpdateAgeSeconds: &updateAge,
 			StaleFilesSeen:        &stale,
-			Watching:              &watching,
-			Pending:               &pending,
 		},
 		Version: &mcpio.StatusVersion{
 			Binary: "test", Schema: sqlite.SchemaVersion, SchemaCurrent: true,
@@ -595,51 +583,10 @@ func TestRenderStatusHumanFullResponse(t *testing.T) {
 		"Embeddings: disabled",
 		"Last update:",
 		"Stale files: 2",
-		"Watching:    yes",
-		"Pending:     4 symbols awaiting embeddings",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("render missing %q\ngot:\n%s", want, out)
 		}
-	}
-}
-
-func TestComputeCLIFreshnessWatchingAndPending(t *testing.T) {
-	dir := t.TempDir()
-	senseDir := filepath.Join(dir, ".sense")
-	if err := os.MkdirAll(senseDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, filepath.Join(senseDir, "index.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	fid, err := adapter.WriteFile(ctx, &model.File{Path: "main.go", Language: "go", Hash: "h", Symbols: 1, IndexedAt: time.Now()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := adapter.WriteSymbol(ctx, &model.Symbol{FileID: fid, Name: "Main", Qualified: "main.Main", Kind: "function", LineStart: 1, LineEnd: 1}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Simulate a running `sense mcp` watcher holding the single-writer lock.
-	release, ok := freshen.AcquireWriterLock(dir)
-	if !ok {
-		t.Fatal("test setup: should acquire writer lock")
-	}
-	defer release()
-
-	f := computeCLIFreshness(ctx, adapter.DB(), dir)
-	if f.Watching == nil || !*f.Watching {
-		t.Error("expected Watching=true when a watcher holds the lock")
-	}
-	if f.Pending == nil {
-		t.Error("expected Pending to be reported")
-	} else if *f.Pending != 1 {
-		t.Errorf("pending = %d, want 1 (one unembedded symbol)", *f.Pending)
 	}
 }
 
