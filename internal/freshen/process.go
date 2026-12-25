@@ -16,7 +16,6 @@ type processOptions struct {
 	root           string
 	matcher        *ignore.Matcher
 	maxFileSizeKB  int
-	parsers        *scan.ParserCache
 	idx            *sqlite.Adapter
 	log            func(format string, args ...any)
 	runIncremental func(ctx context.Context, opts scan.IncrementalOptions) (*scan.Result, error)
@@ -41,7 +40,6 @@ func processBatch(ctx context.Context, batch Batch, opts processOptions) error {
 		Warnings:      os.Stderr,
 		Changed:       batch.Changed,
 		Removed:       batch.Removed,
-		Parsers:       opts.parsers,
 	})
 	if err != nil {
 		opts.log("sense: re-index error: %v", err)

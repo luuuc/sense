@@ -135,13 +135,12 @@ func (a *Adapter) PrepareEmbeddingStmt(ctx context.Context) (*sql.Stmt, error) {
 	return a.db.PrepareContext(ctx, q)
 }
 
-// EmbeddingDebtCount returns the number of symbols that lack embeddings.
+// EmbeddingDebtCount returns the number of symbols that lack embeddings. Every
+// embedding goes with its symbol, so the row counts tell. Each search asks.
 func (a *Adapter) EmbeddingDebtCount(ctx context.Context) (int, error) {
 	var count int
 	err := a.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sense_symbols s
-		 LEFT JOIN sense_embeddings e ON e.symbol_id = s.id
-		 WHERE e.symbol_id IS NULL`).Scan(&count)
+		`SELECT (SELECT COUNT(*) FROM sense_symbols) - (SELECT COUNT(*) FROM sense_embeddings)`).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("sqlite EmbeddingDebtCount: %w", err)
 	}
@@ -156,3 +155,7 @@ func (a *Adapter) ClearEmbeddings(ctx context.Context) error {
 	}
 	return nil
 }
+
+// EmbeddingsVersionKey is the sense_meta key that changes when a process is done
+// writing embeddings, which tells the others to read them again.
+const EmbeddingsVersionKey = "embeddings_version"

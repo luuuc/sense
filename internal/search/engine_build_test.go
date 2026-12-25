@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/luuuc/sense/internal/embed"
+	"github.com/luuuc/sense/internal/embed/embedtest"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/search"
 	"github.com/luuuc/sense/internal/sqlite"
@@ -322,5 +323,28 @@ func TestSearchAfterCloseGoesByKeyword(t *testing.T) {
 	}
 	if mode := searchMode(t, engine); mode != search.ModeKeyword {
 		t.Errorf("mode = %q, want keyword after Close", mode)
+	}
+}
+
+// Whoever borrows the engine's model may close it as any other, and the engine
+// goes on with it.
+func TestTheEngineLendsItsModel(t *testing.T) {
+	a, _ := openEngineTestDB(t)
+	engine := search.NewEngine(a, nil, embedtest.NewFakeEmbedder(embed.Dimensions))
+	for range 2 {
+		model := engine.Embedder()
+		vecs, err := model.Embed(context.Background(), []embed.EmbedInput{{Snippet: "x"}})
+		if err != nil || len(vecs) != 1 {
+			t.Fatalf("%d vectors, %v", len(vecs), err)
+		}
+		if err := model.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Embedder().Embed(context.Background(), nil); err == nil {
+		t.Error("expected an error from an engine without a model")
 	}
 }

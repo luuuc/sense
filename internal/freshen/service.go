@@ -52,7 +52,6 @@ type Service struct {
 
 	adapter  *sqlite.Adapter
 	matcher  *ignore.Matcher
-	parsers  *scan.ParserCache
 	embedCtl *embedController
 	watcher  *Watcher
 	lock     *writerLock
@@ -165,8 +164,6 @@ func (s *Service) Start(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 
-	s.parsers = scan.NewParserCache()
-
 	s.embedCtl = &embedController{
 		enabled:    s.embeddingsEnabled,
 		ctx:        runCtx,
@@ -191,7 +188,6 @@ func (s *Service) Start(ctx context.Context) error {
 		root:           s.root,
 		matcher:        s.matcher,
 		maxFileSizeKB:  s.maxFileSizeKB,
-		parsers:        s.parsers,
 		idx:            s.adapter,
 		log:            s.log,
 		runIncremental: scan.RunIncremental,
@@ -275,7 +271,6 @@ func (s *Service) RepairFiles(ctx context.Context, rels []string) error {
 		Output:        io.Discard,
 		Warnings:      io.Discard,
 		Changed:       rels,
-		Parsers:       s.parsers,
 	})
 	return err
 }
@@ -360,9 +355,6 @@ func (s *Service) Stop() {
 	}
 	if s.watcher != nil {
 		_ = s.watcher.Close()
-	}
-	if s.parsers != nil {
-		s.parsers.Close()
 	}
 	if s.lock != nil {
 		s.lock.release()

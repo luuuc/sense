@@ -95,7 +95,7 @@ func TestScanClearsStaleCopiedIndexInFreshCheckout(t *testing.T) {
 	}
 }
 
-// The incremental path (session-start catch-up, watcher) skips an
+// A live update skips an
 // unchanged file the same way, and must also clear its drift.
 func TestRunIncrementalClearsStaleUnchangedFile(t *testing.T) {
 	ctx := context.Background()

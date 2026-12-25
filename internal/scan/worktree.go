@@ -53,7 +53,7 @@ func mainWorktreeRoot(ctx context.Context, root string) string {
 }
 
 // copyIndex snapshots src into dst with VACUUM INTO, which reads src in one
-// consistent transaction even while its own watcher writes. It writes a
+// consistent transaction even while a session updates it. It writes a
 // temporary file and renames it into place, so a failure never leaves a
 // partial index.db behind.
 func copyIndex(ctx context.Context, src, dst string) error {

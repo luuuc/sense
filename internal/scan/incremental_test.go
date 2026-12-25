@@ -229,7 +229,7 @@ func TestRunIncremental_ChangedFileDeletedFromDisk(t *testing.T) {
 	}
 
 	// Delete b.go from disk but report it as changed (simulating a race
-	// where the watcher saw a modify event but the file was then deleted).
+	// where a file seen as modified was then deleted).
 	if err := os.Remove(filepath.Join(root, "b.go")); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
@@ -265,48 +265,6 @@ func TestRunIncremental_ChangedFileDeletedFromDisk(t *testing.T) {
 	}
 	if res.Changed != 0 {
 		t.Errorf("Changed = %d, want 0 (file was unreadable)", res.Changed)
-	}
-}
-
-func TestRunIncremental_NilParsersCreatesTemporary(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Hello() {}\n")
-
-	ctx := context.Background()
-	if _, err := scan.Run(ctx, quietOpts(root)); err != nil {
-		t.Fatalf("initial scan: %v", err)
-	}
-
-	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Hello() {}\nfunc World() {}\n")
-
-	dbPath := filepath.Join(root, ".sense", "index.db")
-	adapter, err := sqlite.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatalf("open adapter: %v", err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	matcher, err := ignore.Build(root, nil)
-	if err != nil {
-		t.Fatalf("build matcher: %v", err)
-	}
-
-	// Parsers: nil — should create a temporary ParserCache internally.
-	res, err := scan.RunIncremental(ctx, scan.IncrementalOptions{
-		Root:          root,
-		Idx:           adapter,
-		Matcher:       matcher,
-		MaxFileSizeKB: 512,
-		Output:        io.Discard,
-		Warnings:      io.Discard,
-		Parsers:       nil,
-		Changed:       []string{"a.go"},
-	})
-	if err != nil {
-		t.Fatalf("RunIncremental: %v", err)
-	}
-	if res.Changed != 1 {
-		t.Errorf("Changed = %d, want 1", res.Changed)
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 
 	"github.com/luuuc/sense/internal/embed"
 	"github.com/luuuc/sense/internal/embed/embedtest"
-	"github.com/luuuc/sense/internal/ignore"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
 )
@@ -58,43 +57,24 @@ func TestNamelessSymbolsAreNotSearched(t *testing.T) {
 	}
 }
 
+func parsed(h *harness, dir, rel string) *fileResult {
+	return parseFileStandalone(h.ctx, dir+"/"+rel, rel, nil, 0, h.collector, h.progress)
+}
+
 // relinkedBy scans before, writes after over it, and returns the untouched
-// files the update chose to write again.
+// files whose links the update looked at again.
 func relinkedBy(t *testing.T, before, after map[string]string) []string {
 	t.Helper()
-	dir := t.TempDir()
-	for rel, text := range before {
-		writeSource(t, dir, rel, text)
-	}
-	if _, err := Run(context.Background(), Options{Root: dir, Output: io.Discard, Warnings: io.Discard}); err != nil {
-		t.Fatal(err)
-	}
-	adapter := openIndex(t, dir)
-	t.Cleanup(func() { _ = adapter.Close() })
-	h := newWalkHarness(adapter)
-	h.root = dir
-	t.Cleanup(h.closeParsers)
-	matcher, err := ignore.Build(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.matcher = matcher
-	var changed []*fileResult
-	for rel, text := range after {
-		writeSource(t, dir, rel, text)
-		changed = append(changed, h.parseFile(dir+"/"+rel, rel))
-	}
-	known, err := h.preloadHashes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	relinked, err := h.beginUpdate(changed, nil, known)
+	dir, idx := scanned(t, before)
+	h, err := updated(t, dir, idx, after)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []string
-	for _, fr := range relinked {
-		out = append(out, fr.Rel)
+	for rel := range h.touched {
+		if _, written := after[rel]; !written {
+			out = append(out, rel)
+		}
 	}
 	slices.Sort(out)
 	return out
@@ -130,6 +110,10 @@ func TestOnlyFilesAChangeCanAffectAreRelinked(t *testing.T) {
 		{"the body of a class with a framework base",
 			map[string]string{"a.rb": "class A < Framework::Base\nend\n", "b.rb": "A.new\n", "c.rb": "class Base\nend\n"},
 			map[string]string{"a.rb": "class A < Framework::Base\n\nend\n"}, nil},
+		// Ruby finds the module the class is in, and the index has no such link.
+		{"the body of a class with a mixin that never binds",
+			map[string]string{"a.rb": "module Box\n  module Engine\n    class A\n      include Engine\n    end\n  end\nend\n", "b.rb": "Box::Engine::A.new.go\n"},
+			map[string]string{"a.rb": "module Box\n  module Engine\n    class A\n      include Engine\n\n    end\n  end\nend\n"}, nil},
 		// The repo has a Duration too, but this file imports another one.
 		{"a field of a type from outside the repo", goFiles, map[string]string{"job/job.go": goFiles["job/job.go"] + "\n// edited\n"}, nil},
 		{"a field of a type of the repo", goFiles,
@@ -201,13 +185,6 @@ func (f *faultLinkingStore) TypeLinks(ctx context.Context, ids []int64) (map[int
 	return f.Adapter.TypeLinks(ctx, ids)
 }
 
-func (f *faultLinkingStore) QualifiedNames(ctx context.Context, names []string) (map[string][]string, error) {
-	if err := f.err("QualifiedNames"); err != nil {
-		return nil, err
-	}
-	return f.Adapter.QualifiedNames(ctx, names)
-}
-
 func (f *faultLinkingStore) FilesLinkedTo(ctx context.Context, name, one, other string) ([]int64, error) {
 	if err := f.err("FilesLinkedTo"); err != nil {
 		return nil, err
@@ -253,12 +230,12 @@ func (f *faultLinkingStore) SetFileHashes(ctx context.Context, hashes map[int64]
 // An update that cannot work out or mark what it is about to touch must stop
 // before it writes, and one that cannot finish must say so.
 func TestUpdateStopsWhenItCannotTrackItsFiles(t *testing.T) {
-	for _, call := range []string{"FileHashMap", "DeclaredSymbols", "TypeLinks", "QualifiedNames", "FilesLinkedTo",
+	for _, call := range []string{"FileHashMap", "DeclaredSymbols", "TypeLinks", "FilesLinkedTo",
 		"SymbolRefs", "EdgesOfKind", "MarkUnlinked", "WriteFile", "SetFileHashes"} {
 		t.Run(call, func(t *testing.T) {
 			dir := t.TempDir()
 			writeSource(t, dir, "base.rb", "class Base\nend\n")
-			writeSource(t, dir, "sub.rb", "class Sub\nend\n")
+			writeSource(t, dir, "sub.rb", "class Sub < Base\nend\n")
 			writeSource(t, dir, "user.rb", "Sub.new\n")
 			writeSource(t, dir, "moving.rb", "class Moving\nend\n")
 			if _, err := Run(context.Background(), Options{Root: dir, Output: io.Discard, Warnings: io.Discard}); err != nil {
@@ -268,8 +245,7 @@ func TestUpdateStopsWhenItCannotTrackItsFiles(t *testing.T) {
 			t.Cleanup(func() { _ = adapter.Close() })
 			h := newWalkHarness(&faultLinkingStore{adapter, call})
 			h.root = dir
-			t.Cleanup(h.closeParsers)
-			writeSource(t, dir, "sub.rb", "class Sub < Base\nend\n")
+			writeSource(t, dir, "sub.rb", "class Sub\nend\n")
 			writeSource(t, dir, "new.rb", "class New\nend\nclass Moving\nend\n")
 			err := h.processFiles(dir, []string{"new.rb", "sub.rb"}, []string{"moving.rb"})
 			if err == nil {
@@ -310,7 +286,6 @@ func TestUpdateStopsWhenItCannotFindTheSubclassesOfANewBase(t *testing.T) {
 	t.Cleanup(func() { _ = adapter.Close() })
 	h := newWalkHarness(&failsLaterStore{Adapter: adapter})
 	h.root = dir
-	t.Cleanup(h.closeParsers)
 	writeSource(t, dir, "base.rb", "class Base\n  def ship\n  end\nend\n")
 	if err := h.processFiles(dir, []string{"base.rb"}, nil); !errors.Is(err, errLinking) {
 		t.Errorf("err = %v, want the injected one", err)
@@ -348,19 +323,18 @@ func TestMovingAClassRelinksOnlyTheFilesLinkedToIt(t *testing.T) {
 	} {
 		h := newWalkHarness(adapter)
 		h.root = dir
-		t.Cleanup(h.closeParsers)
 		writeSource(t, dir, tc.to, "class Post < Base\n  def title\n  end\nend\n")
 		known, err := h.preloadHashes()
 		if err != nil {
 			t.Fatal(err)
 		}
 		touched := map[string]bool{tc.to: true, "m/post.rb": true}
-		relinked, err := h.filesToRelink([]*fileResult{h.parseFile(dir+"/"+tc.to, tc.to)}, []string{"m/post.rb"}, touched, known)
+		relinked, err := h.filesToRelink([]*fileResult{parsed(h, dir, tc.to)}, []string{"m/post.rb"}, touched, known)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var got []string
-		for _, fr := range relinked {
+		for _, fr := range relinked.files() {
 			got = append(got, fr.Rel)
 		}
 		if !slices.Equal(got, tc.want) {
@@ -444,7 +418,10 @@ func TestOutdatedEmbeddingsAreNeverKeptSilently(t *testing.T) {
 			h := newWalkHarness(&faultLinkingStore{adapter, call})
 			h.root = t.TempDir()
 			h.changedFileIDs = []int64{file}
-			h.newEmbedder = func(int) (embed.Embedder, error) { return embedtest.NewFakeEmbedder(embed.Dimensions), nil }
+			h.senseDir = t.TempDir()
+			h.newPool = func(n int) (*embedPool, error) {
+				return newEmbedPool(func(int) (embed.Embedder, error) { return embedtest.NewFakeEmbedder(embed.Dimensions), nil }, n)
+			}
 			if err := step(h); !errors.Is(err, errLinking) {
 				t.Errorf("error = %v, want %v", err, errLinking)
 			}

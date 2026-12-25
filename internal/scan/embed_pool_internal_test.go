@@ -166,7 +166,7 @@ func TestNewEmbedPoolBuildsWorkers(t *testing.T) {
 	pool, err := newEmbedPool(func(t int) (embed.Embedder, error) {
 		threads = append(threads, t)
 		return &trackingEmbedder{}, nil
-	})
+	}, 1000)
 	if err != nil {
 		t.Fatalf("newEmbedPool: %v", err)
 	}
@@ -188,6 +188,22 @@ func TestNewEmbedPoolBuildsWorkers(t *testing.T) {
 	}
 }
 
+// Each model takes hundreds of megabytes, so an edit must not open them all.
+func TestAFewSymbolsOpenOneModel(t *testing.T) {
+	opened := 0
+	pool, err := newEmbedPool(func(int) (embed.Embedder, error) {
+		opened++
+		return &trackingEmbedder{}, nil
+	}, embed.BatchSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pool.Close()
+	if opened != 1 {
+		t.Errorf("%d models opened, want 1", opened)
+	}
+}
+
 func TestNewEmbedPoolFactoryErrorClosesCreated(t *testing.T) {
 	want := errors.New("factory boom")
 	var created []*trackingEmbedder
@@ -200,7 +216,7 @@ func TestNewEmbedPoolFactoryErrorClosesCreated(t *testing.T) {
 		e := &trackingEmbedder{}
 		created = append(created, e)
 		return e, nil
-	})
+	}, 1000)
 	if pool != nil {
 		t.Errorf("pool = %v, want nil on factory error", pool)
 	}

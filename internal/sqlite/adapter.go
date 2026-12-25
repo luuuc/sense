@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
@@ -102,24 +103,7 @@ func Open(ctx context.Context, path string) (*Adapter, error) {
 	// synchronous=NORMAL is durable under WAL for crash recovery; it can
 	// lose the last few seconds under a power cut. That's the right
 	// trade-off for a derived index — `sense scan` rebuilds from source.
-	mmapSize := "0"
-	if strconv.IntSize == 64 {
-		mmapSize = "134217728" // 128MB on 64-bit platforms
-	}
-	dsn := "file:" + path + "?_pragma=foreign_keys(1)" +
-		"&_pragma=journal_mode(wal)" +
-		"&_pragma=synchronous(normal)" +
-		"&_pragma=temp_store(memory)" +
-		"&_pragma=cache_size(-8000)" +
-		// busy_timeout makes a writer wait-and-retry rather than fail
-		// instantly with SQLITE_BUSY. With the embedded watcher, brief
-		// write overlap is possible across processes during single-writer
-		// lock handoff (stale-lock reclaim) and against a one-shot
-		// `sense scan`; this turns those rare races into a short wait.
-		"&_pragma=busy_timeout(5000)" +
-		"&_pragma=mmap_size(" + mmapSize + ")"
-
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", dsn(path, busyTimeout))
 	if err != nil {
 		return nil, fmt.Errorf("sqlite open: %w", err)
 	}
@@ -415,4 +399,35 @@ func resetSenseTables(ctx context.Context, db *sql.DB, preserve map[string]bool)
 		return err
 	}
 	return nil
+}
+
+const busyTimeout = 5 * time.Second
+
+// dsn names the database at path, with the settings of every connection to it.
+func dsn(path string, busy time.Duration) string {
+	mmapSize := "0"
+	if strconv.IntSize == 64 {
+		mmapSize = "134217728" // 128MB on 64-bit platforms
+	}
+	return "file:" + path + "?_pragma=foreign_keys(1)" +
+		"&_pragma=journal_mode(wal)" +
+		"&_pragma=synchronous(normal)" +
+		"&_pragma=temp_store(memory)" +
+		"&_pragma=cache_size(-8000)" +
+		// busy_timeout makes a writer wait-and-retry rather than fail
+		// instantly with SQLITE_BUSY: the embeddings and the usage counters
+		// are written while another process may update the index.
+		"&_pragma=busy_timeout(" + strconv.FormatInt(busy.Milliseconds(), 10) + ")" +
+		"&_pragma=mmap_size(" + mmapSize + ")"
+}
+
+// OpenImpatient opens the database at path for a caller that would rather fail
+// than wait for another writer. It leaves the schema as it is.
+func OpenImpatient(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", dsn(path, 0))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite open: %w", err)
+	}
+	db.SetMaxOpenConns(maxOpenConns)
+	return db, nil
 }

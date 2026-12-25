@@ -4,19 +4,16 @@ import (
 	"context"
 	"errors"
 	"io"
-	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
-	sitter "github.com/tree-sitter/go-tree-sitter"
-
-	"github.com/luuuc/sense/internal/extract"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
 // newWalkHarness builds a harness with the per-file walk machinery wired up
-// (parser cache, warning sinks, seen-path set) around the given store.
+// (warning sinks, seen-path set) around the given store.
 func newWalkHarness(idx indexStore) *harness {
 	return &harness{
 		ctx:       context.Background(),
@@ -25,39 +22,13 @@ func newWalkHarness(idx indexStore) *harness {
 		warn:      io.Discard,
 		collector: newWarningCollector(),
 		progress:  &progress{},
-		parsers:   map[string]*sitter.Parser{},
 		seenPaths: map[string]bool{},
 	}
 }
 
-// TestParserForCachesByLanguage covers parserFor's cache-hit return: a second
-// request for the same language must hand back the same parser, not build a
-// fresh one. The incremental path relies on this to avoid re-binding a grammar
-// per file.
-func TestParserForCachesByLanguage(t *testing.T) {
-	h := &harness{parsers: map[string]*sitter.Parser{}}
-	t.Cleanup(h.closeParsers)
-
-	ex := extract.ForExtension(".rb")
-	if ex == nil {
-		t.Fatal("no extractor for .rb")
-	}
-	first, err := h.parserFor(ex)
-	if err != nil {
-		t.Fatalf("first parserFor: %v", err)
-	}
-	second, err := h.parserFor(ex)
-	if err != nil {
-		t.Fatalf("second parserFor: %v", err)
-	}
-	if first != second {
-		t.Error("parserFor should reuse the cached parser for the same language")
-	}
-}
-
-// TestProcessFileWriteErrorWarns covers processFile's write-failure branch: the
-// file parses, but the per-file write fails, so processFile records a warning
-// and indexes nothing rather than crashing the incremental scan.
+// TestProcessFileWriteErrorWarns covers processFiles' write-failure branch: the
+// file parses, but its write fails, so processFiles records a warning and the
+// file, and indexes nothing rather than crashing the live update.
 func TestProcessFileWriteErrorWarns(t *testing.T) {
 	dir := t.TempDir()
 	writeSource(t, dir, "a.rb", "class A\nend\n")
@@ -68,7 +39,6 @@ func TestProcessFileWriteErrorWarns(t *testing.T) {
 	if err := h.processFiles(dir, []string{"a.rb"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(h.closeParsers)
 
 	if h.indexed != 0 {
 		t.Errorf("indexed = %d, want 0 (the write failed)", h.indexed)
@@ -76,24 +46,8 @@ func TestProcessFileWriteErrorWarns(t *testing.T) {
 	if got := h.collector.count(); got != 1 {
 		t.Errorf("warnings = %d, want 1 (the failed write)", got)
 	}
-}
-
-// TestParseFileMetaErrorWarnsButStillParses covers parseFile's FileMeta error
-// path: the incremental hash lookup fails, so the file cannot be skipped — the
-// scan logs a warning and parses it anyway rather than dropping it silently.
-func TestParseFileMetaErrorWarnsButStillParses(t *testing.T) {
-	dir := t.TempDir()
-	writeSource(t, dir, "a.rb", "class A\nend\n")
-
-	h := newWalkHarness(newClosedAdapter(t)) // closed ⇒ FileMeta fails
-	t.Cleanup(h.closeParsers)
-
-	fr := h.parseFile(filepath.Join(dir, "a.rb"), "a.rb")
-	if fr == nil {
-		t.Fatal("parseFile should still return a result when the hash lookup fails")
-	}
-	if got := h.collector.count(); got != 1 {
-		t.Errorf("warnings = %d, want 1 (the FileMeta error)", got)
+	if !slices.Equal(h.failed, []string{"a.rb"}) {
+		t.Errorf("failed = %v, want a.rb", h.failed)
 	}
 }
 

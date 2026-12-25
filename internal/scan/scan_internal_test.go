@@ -15,18 +15,6 @@ import (
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
-// TestCloseParsersClosesEach exercises the loop body of closeParsers
-// (scan.go:540-542), which other tests never hit because RunIncremental
-// is the only call site that populates h.parsers and the standard scan
-// path through walkTree uses parseFileStandalone instead.
-func TestCloseParsersClosesEach(_ *testing.T) {
-	h := &harness{parsers: map[string]*sitter.Parser{}}
-	for i := 0; i < 3; i++ {
-		h.parsers[string(rune('a'+i))] = sitter.NewParser()
-	}
-	h.closeParsers()
-}
-
 // TestParseFileCoreReadError covers the os.ReadFile error path
 // (scan.go:805-808) without depending on filesystem permission tricks.
 func TestParseFileCoreReadError(t *testing.T) {
@@ -179,7 +167,7 @@ func TestEmbedSymbolsEmptyChangedFiles(t *testing.T) {
 	}
 	defer func() { _ = adapter.Close() }()
 
-	h := &harness{ctx: ctx, idx: adapter, out: io.Discard, warn: io.Discard}
+	h := &harness{ctx: ctx, idx: adapter, senseDir: t.TempDir(), out: io.Discard, warn: io.Discard}
 	if err := h.embedSymbols(); err != nil {
 		t.Fatalf("embedSymbols with no changed files: %v", err)
 	}
@@ -196,6 +184,9 @@ func TestEmbedPendingNoSymbols(t *testing.T) {
 	}
 	defer func() { _ = adapter.Close() }()
 
+	if err := os.Mkdir(filepath.Join(tmp, ".sense"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	n, err := EmbedPending(ctx, adapter, tmp)
 	if err != nil {
 		t.Fatalf("EmbedPending: %v", err)

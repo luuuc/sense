@@ -61,8 +61,6 @@ func TestIntegrationWatchModeReindex(t *testing.T) {
 	batches := Loop(ctx, w, 100)
 
 	// Parser cache for incremental scans.
-	parsers := scan.NewParserCache()
-	defer parsers.Close()
 
 	// Modify the file to add a new function.
 	updatedContent := "package main\n\nfunc Hello() {}\n\nfunc Goodbye() {}\n"
@@ -81,7 +79,6 @@ func TestIntegrationWatchModeReindex(t *testing.T) {
 			root:           root,
 			matcher:        matcher,
 			maxFileSizeKB:  512,
-			parsers:        parsers,
 			idx:            adapter,
 			log:            func(_ string, _ ...any) {},
 			runIncremental: scan.RunIncremental,

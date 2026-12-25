@@ -64,10 +64,6 @@ func TestDeclarationsOfAFile(t *testing.T) {
 			t.Errorf("FilesLinkedTo from %s = %v, %v, want %v", path, files, err, want)
 		}
 	}
-	names, err := a.QualifiedNames(ctx, []string{"Order", "Invoice"})
-	if err != nil || !reflect.DeepEqual(names, map[string][]string{"Order": {"Shop::Order"}}) {
-		t.Errorf("QualifiedNames = %v, %v, want only Order", names, err)
-	}
 }
 
 func TestLinkingErrorsOnClosedDB(t *testing.T) {
@@ -79,7 +75,6 @@ func TestLinkingErrorsOnClosedDB(t *testing.T) {
 		"DeclaredSymbols": func() error { _, err := a.DeclaredSymbols(ctx, []int64{1}); return err },
 		"TypeLinks":       func() error { _, err := a.TypeLinks(ctx, []int64{1}); return err },
 		"FilesLinkedTo":   func() error { _, err := a.FilesLinkedTo(ctx, "A", "a", "b"); return err },
-		"QualifiedNames":  func() error { _, err := a.QualifiedNames(ctx, []string{"A"}); return err },
 	}
 	for name, call := range calls {
 		if call() == nil {
@@ -127,10 +122,6 @@ func TestLinkingReadsReportDamagedRows(t *testing.T) {
 	}{
 		"DeclaredSymbols": {"sense_symbols", "1 AS file_id, NULL AS name, 'A' AS qualified, 'class' AS kind", func(a *sqlite.Adapter) error {
 			_, err := a.DeclaredSymbols(ctx, []int64{1})
-			return err
-		}},
-		"QualifiedNames": {"sense_symbols", "'A' AS name, NULL AS qualified", func(a *sqlite.Adapter) error {
-			_, err := a.QualifiedNames(ctx, []string{"A"})
 			return err
 		}},
 		"TypeLinks": {"sense_symbols", "1 AS id, 1 AS file_id, NULL AS qualified", func(a *sqlite.Adapter) error {

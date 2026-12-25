@@ -4,17 +4,22 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/luuuc/sense/internal/embed"
+	"github.com/luuuc/sense/internal/flock"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -29,6 +34,7 @@ const embedChunkSize = 512
 type embedPool struct {
 	embedders []embed.Embedder
 	workers   int
+	borrowed  bool // someone else closes the embedders
 }
 
 // embedderFactory constructs one embedder configured for threads intra-op
@@ -66,8 +72,11 @@ func embedPoolSizing(ncpu int) (workers, threadsPerWorker int) {
 	return workers, threadsPerWorker
 }
 
-func newEmbedPool(newEmbedder embedderFactory) (*embedPool, error) {
+// newEmbedPool opens the embedders for n symbols: a few need only one, and each
+// takes hundreds of megabytes.
+func newEmbedPool(newEmbedder embedderFactory, n int) (*embedPool, error) {
 	workers, threadsPerWorker := embedPoolSizing(runtime.NumCPU())
+	workers = min(workers, max(1, (n+embed.BatchSize-1)/embed.BatchSize))
 
 	embedders := make([]embed.Embedder, workers)
 	for i := range embedders {
@@ -142,6 +151,9 @@ func (p *embedPool) embed(ctx context.Context, inputs []embed.EmbedInput) ([][]f
 }
 
 func (p *embedPool) Close() error {
+	if p.borrowed {
+		return nil
+	}
 	var first error
 	for _, emb := range p.embedders {
 		if err := emb.Close(); err != nil && first == nil {
@@ -179,7 +191,34 @@ func (h *harness) migrateEmbeddingModel() (bool, error) {
 // Returns the number of symbols embedded. The caller rebuilds the in-memory
 // vector index from the embeddings table afterward.
 func EmbedPending(ctx context.Context, idx *sqlite.Adapter, root string) (int, error) {
-	h := &harness{ctx: ctx, idx: idx, root: root, out: io.Discard, warn: io.Discard, progress: newProgress(io.Discard, true), newEmbedder: defaultEmbedderFactory}
+	return embedPending(ctx, idx, root, func(n int) (*embedPool, error) { return newEmbedPool(defaultEmbedderFactory, n) })
+}
+
+// maxInlineEmbeds is how many symbols a search embeds before it answers.
+const maxInlineEmbeds = 100
+
+// EmbedBeforeSearch embeds the pending symbols when they are few, so that a
+// function written just now is found by meaning. It reports whether more are
+// left than a search should wait for.
+func EmbedBeforeSearch(ctx context.Context, idx *sqlite.Adapter, root string, model embed.Embedder) (left bool, err error) {
+	n, err := idx.EmbeddingDebtCount(ctx)
+	if err != nil || n == 0 || n > maxInlineEmbeds {
+		return n > maxInlineEmbeds, err
+	}
+	_, err = EmbedPendingWith(ctx, idx, root, model)
+	return false, err
+}
+
+// EmbedPendingWith is EmbedPending for a few symbols, with a model that is open
+// already. It leaves the model open.
+func EmbedPendingWith(ctx context.Context, idx *sqlite.Adapter, root string, model embed.Embedder) (int, error) {
+	return embedPending(ctx, idx, root, func(int) (*embedPool, error) {
+		return &embedPool{embedders: []embed.Embedder{model}, workers: 1, borrowed: true}, nil
+	})
+}
+
+func embedPending(ctx context.Context, idx *sqlite.Adapter, root string, newPool func(n int) (*embedPool, error)) (int, error) {
+	h := &harness{ctx: ctx, idx: idx, root: root, senseDir: filepath.Join(root, ".sense"), out: io.Discard, warn: io.Discard, progress: newProgress(io.Discard, true), newPool: newPool}
 	if err := h.embedSymbols(); err != nil || h.embedded == 0 {
 		return h.embedded, err
 	}
@@ -217,9 +256,16 @@ func embeddedTextHash(in embed.EmbedInput) string {
 }
 
 // writeEmbeddingChunk persists one chunk of vectors in a single transaction,
-// each with a record of the text it was made from. outside is OutsideLinks'.
+// each with a record of the text it was made from. outside is OutsideLinks'. A
+// symbol that an update changed or removed since its text was read is left out,
+// and stays pending. h.embedded counts the ones written.
 func (h *harness) writeEmbeddingChunk(syms []sqlite.EmbedSymbol, inputs []embed.EmbedInput, vecs [][]float32, outside map[int64]int64) error {
-	return h.idx.InTx(h.ctx, func() error {
+	written := 0
+	err := h.idx.InTx(h.ctx, func() error {
+		current, err := h.currentTexts(syms)
+		if err != nil {
+			return err
+		}
 		vector, err := h.idx.PrepareEmbeddingStmt(h.ctx)
 		if err != nil {
 			return err
@@ -231,16 +277,42 @@ func (h *harness) writeEmbeddingChunk(syms []sqlite.EmbedSymbol, inputs []embed.
 		}
 		defer func() { _ = text.Close() }()
 		for j, vec := range vecs {
-			id := syms[j].ID
+			id, hash := syms[j].ID, embeddedTextHash(inputs[j])
+			if current[id] != hash {
+				continue
+			}
 			if _, err := vector.ExecContext(h.ctx, id, vectorToBlob(vec)); err != nil {
 				return fmt.Errorf("write embedding symbol=%d: %w", id, err)
 			}
-			if _, err := text.ExecContext(h.ctx, id, embeddedTextHash(inputs[j]), outside[id]); err != nil {
+			if _, err := text.ExecContext(h.ctx, id, hash, outside[id]); err != nil {
 				return fmt.Errorf("record embedded text symbol=%d: %w", id, err)
 			}
+			written++
 		}
 		return nil
 	})
+	if err == nil {
+		h.embedded += written
+	}
+	return err
+}
+
+// currentTexts returns the hash of the text that each symbol has now.
+func (h *harness) currentTexts(syms []sqlite.EmbedSymbol) (map[int64]string, error) {
+	wanted := make(map[int64]bool, len(syms))
+	for _, s := range syms {
+		wanted[s.ID] = true
+	}
+	now, err := h.idx.SymbolsForFiles(h.ctx, uniqueFileIDs(syms))
+	if err != nil {
+		return nil, err
+	}
+	now = slices.DeleteFunc(now, func(s sqlite.EmbedSymbol) bool { return !wanted[s.ID] })
+	hashes := make(map[int64]string, len(now))
+	for i, in := range h.embedInputs(now) {
+		hashes[now[i].ID] = embeddedTextHash(in)
+	}
+	return hashes, nil
 }
 
 // dropOutdatedEmbeddings deletes the embeddings whose text this update changed,
@@ -252,11 +324,9 @@ func (h *harness) dropOutdatedEmbeddings() error {
 	if err != nil {
 		return err
 	}
-	written := make(map[int64]bool, len(h.changedFileIDs))
-	for _, id := range h.changedFileIDs {
-		written[id] = true
-	}
-	files = append(slices.DeleteFunc(files, func(id int64) bool { return written[id] }), h.changedFileIDs...)
+	atHand := h.filesAtHand()
+	files = slices.DeleteFunc(files, func(id int64) bool { return atHand[id] })
+	files = slices.AppendSeq(files, maps.Keys(atHand))
 	recorded, err := h.idx.EmbeddedTexts(h.ctx, files)
 	if err != nil || len(recorded) == 0 {
 		return err
@@ -268,7 +338,7 @@ func (h *harness) dropOutdatedEmbeddings() error {
 	var outdated []int64
 	syms = slices.DeleteFunc(syms, func(s sqlite.EmbedSymbol) bool {
 		hash, embedded := recorded[s.ID]
-		if embedded && hash == "" && written[s.FileID] && !h.relinkedIDs[s.FileID] {
+		if embedded && hash == "" && atHand[s.FileID] && !h.relinkedIDs[s.FileID] {
 			outdated = append(outdated, s.ID)
 		}
 		return hash == ""
@@ -284,8 +354,13 @@ func (h *harness) dropOutdatedEmbeddings() error {
 
 // embedSymbols is pass 3: generate embeddings for the symbols that have none.
 // writeLinks has dropped the outdated ones, and FK CASCADE those of deleted
-// symbols.
-func (h *harness) embedSymbols() error {
+// symbols. One process embeds at a time.
+func (h *harness) embedSymbols() (err error) {
+	unlock, err := flock.Exclusive(h.ctx, EmbedLock(h.senseDir))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	syms, err := h.idx.SymbolsWithoutEmbeddings(h.ctx)
 	if err != nil {
 		return fmt.Errorf("query pending symbols: %w", err)
@@ -299,13 +374,18 @@ func (h *harness) embedSymbols() error {
 		return err
 	}
 
-	pool, err := newEmbedPool(h.newEmbedder)
+	pool, err := h.newPool(len(syms))
 	if err != nil {
 		return fmt.Errorf("create embed pool: %w", err)
 	}
 	defer func() { _ = pool.Close() }()
 
 	h.progress.setPhase("Embedding...", int64(len(inputs)))
+	defer func() {
+		if h.embedded > 0 { // also when cut short: what is written counts
+			err = errors.Join(err, h.idx.WriteMeta(context.WithoutCancel(h.ctx), sqlite.EmbeddingsVersionKey, strconv.FormatInt(time.Now().UnixNano(), 10)))
+		}
+	}()
 
 	for i := 0; i < len(inputs); i += embedChunkSize {
 		end := min(i+embedChunkSize, len(inputs))
@@ -316,7 +396,6 @@ func (h *harness) embedSymbols() error {
 		if err := h.writeEmbeddingChunk(syms[i:end], inputs[i:end], vecs, outside); err != nil {
 			return fmt.Errorf("write embeddings: %w", err)
 		}
-		h.embedded += len(vecs)
 		h.progress.current.Add(int64(len(vecs)))
 	}
 

@@ -205,8 +205,8 @@ func TestFlushBatchRollbackDropsPendingParents(t *testing.T) {
 }
 
 // faultSymbolStore fails WriteSymbol once for a named qualified — the
-// failure point AFTER a pendingParent append, driving writeFileResult's
-// rollback snapshot (the incremental per-file path).
+// failure point AFTER a pendingParent append, driving flushBatch's rollback
+// snapshot.
 type faultSymbolStore struct {
 	*sqlite.Adapter
 	failQualified string
@@ -221,10 +221,10 @@ func (f *faultSymbolStore) WriteSymbol(ctx context.Context, s *model.Symbol) (in
 	return f.Adapter.WriteSymbol(ctx, s)
 }
 
-// TestWriteFileResultRollbackDropsPendingParents pins the incremental
-// twin of the flushBatch snapshot: the method's pendingParent is appended
-// before a later symbol's write fails, and the rollback must drop it.
-func TestWriteFileResultRollbackDropsPendingParents(t *testing.T) {
+// TestFlushBatchDropsParentsOfAFailedSymbol pins the snapshot when the failure
+// comes later in the same file: the method's pendingParent is appended before
+// another symbol's write fails, and the rollback must drop it.
+func TestFlushBatchDropsParentsOfAFailedSymbol(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
@@ -247,20 +247,20 @@ func TestWriteFileResultRollbackDropsPendingParents(t *testing.T) {
 		ParentQualified: "mvcc.Store", LineStart: 5, LineEnd: 5,
 	})
 
-	if err := h.writeFileResult(fr); err == nil {
-		t.Fatal("writeFileResult should surface the injected symbol failure")
+	if err := h.flushBatch([]*fileResult{fr}); err != nil {
+		t.Fatalf("flushBatch: %v", err)
 	}
 	if !store.fired {
 		t.Fatal("fault was never triggered")
 	}
 	if got := len(h.pendingParents); got != 0 {
-		t.Errorf("pendingParents = %d entries after rolled-back writeFileResult, want 0", got)
+		t.Errorf("pendingParents = %d entries after a rolled-back batch, want 0", got)
 	}
 	if got := len(h.pendingEdges); got != 0 {
-		t.Errorf("pendingEdges = %d entries after rolled-back writeFileResult, want 0", got)
+		t.Errorf("pendingEdges = %d entries after a rolled-back batch, want 0", got)
 	}
 	if got := len(h.indexedFiles); got != 0 {
-		t.Errorf("indexedFiles = %d entries after rolled-back writeFileResult, want 0", got)
+		t.Errorf("indexedFiles = %d entries after a rolled-back batch, want 0", got)
 	}
 }
 
@@ -314,22 +314,6 @@ func TestFlushBatchBeginErrorPropagates(t *testing.T) {
 	}
 }
 
-// TestWriteFileResultInnerWriteFailsRollsBack covers writeFileResult's inner
-// error path: the transaction begins, then the file write fails inside it, so
-// writeFileInner's error surfaces and nothing is committed.
-func TestWriteFileResultInnerWriteFailsRollsBack(t *testing.T) {
-	dir := t.TempDir()
-	adapter := openIndex(t, dir)
-	t.Cleanup(func() { _ = adapter.Close() })
-	store := &faultWriteStore{Adapter: adapter, failPath: "a.rb"}
-	h := &harness{ctx: context.Background(), idx: store, out: io.Discard, warn: io.Discard}
-
-	if err := h.writeFileResult(classFile("a.rb", "A")); err == nil {
-		t.Fatal("expected error when the file write fails inside the transaction")
-	}
-	assertQualified(t, adapter, map[string]bool{"A": false})
-}
-
 // assertQualified checks which qualified names the index holds, reading the
 // committed database rather than any in-memory state.
 func assertQualified(t *testing.T, adapter *sqlite.Adapter, want map[string]bool) {
@@ -346,16 +330,6 @@ func assertQualified(t *testing.T, adapter *sqlite.Adapter, want map[string]bool
 		if got[name] != present {
 			t.Errorf("symbol %q present=%v, want %v (index has %v)", name, got[name], present, got)
 		}
-	}
-}
-
-// TestWriteFileResultErrorReturnsToCaller covers writeFileResult's error
-// return: when the per-file transaction cannot even begin (closed index), the
-// error propagates so processFile can warn rather than silently dropping work.
-func TestWriteFileResultErrorReturnsToCaller(t *testing.T) {
-	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), warn: io.Discard}
-	if err := h.writeFileResult(classFile("a.rb", "A")); err == nil {
-		t.Fatal("expected error from writeFileResult on a closed index")
 	}
 }
 

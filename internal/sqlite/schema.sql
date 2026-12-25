@@ -89,6 +89,8 @@ CREATE TABLE IF NOT EXISTS sense_embeddings (
     symbol_id   INTEGER PRIMARY KEY REFERENCES sense_symbols(id) ON DELETE CASCADE,
     vector      BLOB    NOT NULL
 );
+-- Counts the rows without reading past the vectors; see EmbeddingDebtCount.
+CREATE INDEX IF NOT EXISTS idx_sense_embeddings_symbol_id ON sense_embeddings(symbol_id);
 
 -- sense_embedding_texts records what each embedding was made from, so that an
 -- update embeds again only the symbols whose text changed. An embedding written
@@ -99,4 +101,22 @@ CREATE TABLE IF NOT EXISTS sense_embedding_texts (
     symbol_id   INTEGER PRIMARY KEY REFERENCES sense_symbols(id) ON DELETE CASCADE,
     hash        TEXT    NOT NULL,
     outside     INTEGER NOT NULL
+);
+
+-- sense_file_refs holds the references written in each file, as extracted, for an
+-- update to link the file again without parsing it (scan/stored_refs.go). hash is
+-- that of the file they were read from; one indexed by an older version has no
+-- row until an update reads it.
+CREATE TABLE IF NOT EXISTS sense_file_refs (
+    file_id     INTEGER PRIMARY KEY REFERENCES sense_files(id) ON DELETE CASCADE,
+    hash        TEXT    NOT NULL,
+    data        BLOB    NOT NULL
+);
+
+-- sense_tree_state holds one row: what the working tree looked like when the
+-- index last caught up with it. See tree_state.go.
+CREATE TABLE IF NOT EXISTS sense_tree_state (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    version     INTEGER NOT NULL,
+    state       BLOB    NOT NULL
 );

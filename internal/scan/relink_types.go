@@ -8,10 +8,11 @@ import (
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
-// relink_types.go catches what the text of an update cannot tell: a base, mixin
-// or field that keeps its last word but is another type now, as when
-// `< Shop::Order` becomes `< Store::Order`, or only a using line changes. The
-// resolver alone knows, so the links are compared once it has written them.
+// relink_types.go catches what the text of an update cannot tell: a new base,
+// mixin or field that binds, or one that keeps its last word but is another
+// type now, as when `< Shop::Order` becomes `< Store::Order`, or only a using
+// line changes. The resolver alone knows, so the links are compared once it has
+// written them.
 
 // resolveLinks resolves the links of the update, and once more with the files
 // that use a type whose bases turn out to be others.
@@ -28,40 +29,43 @@ func (h *harness) resolveLinks() error {
 	return h.resolvePhase()
 }
 
-// relinkRebound writes the untouched files that use a rebound type, and reports
-// whether there are any.
+// relinkRebound takes the untouched files that use a rebound type into the update,
+// and reports whether there are any.
 func (h *harness) relinkRebound() (bool, error) {
 	c, err := h.reboundTypes()
-	if err != nil || len(c.types) == 0 {
+	if err != nil || len(c.types) == 0 && len(c.names.exact) == 0 {
 		return false, err
 	}
 	if err := h.addTypeNames(c); err != nil {
 		return false, err
 	}
 	files, err := h.filesMentioning(c.names, nil, h.touched, h.known)
-	if err != nil || len(files) == 0 {
+	if err != nil || len(files.stored)+len(files.parsed) == 0 {
 		return false, err
 	}
-	ids := make([]int64, len(files))
-	relinked := make(map[int64]bool, len(files))
-	for i, fr := range files {
-		ids[i] = h.known[fr.Rel].ID
-		relinked[ids[i]] = true
+	marked := h.check(files.stored)
+	relinked := make(map[int64]bool, len(files.parsed))
+	for _, fr := range files.parsed {
+		id := h.known[fr.Rel].ID
+		marked = append(marked, id)
+		relinked[id] = true
 		h.touched[fr.Rel] = true
 	}
 	maps.Copy(h.relinkedIDs, relinked)
-	if err := h.markUpdate(ids, nil, nil); err != nil {
+	if err := h.markUpdate(marked, nil, nil); err != nil {
 		return false, fmt.Errorf("mark files to link again: %w", err)
 	}
 	// Writing a file lists it.
 	listed := func(f indexedFile) bool { return relinked[f.ID] }
 	h.indexedFiles = slices.DeleteFunc(h.indexedFiles, listed)
 	h.unwritten = slices.DeleteFunc(h.unwritten, listed)
-	return true, h.writeBatches(files)
+	return true, h.writeBatches(files.parsed)
 }
 
 // reboundTypes returns the types of the edited files that have a base, mixin or
-// field bound to another type than before, with the names of those fields.
+// field bound to another type than before, with the names of those fields. The
+// files that name a type in relinkedTypes are done, but not those that only name
+// a field of it.
 func (h *harness) reboundTypes() (*changedSet, error) {
 	c := newChangedSet()
 	if h.typeLinksBefore == nil {
@@ -79,11 +83,17 @@ func (h *harness) reboundTypes() (*changedSet, error) {
 		unfinished[f.ID] = f.Hash == ""
 	}
 	now := typeLinkSet(links)
-	for _, pair := range [][2]map[sqlite.TypeLink]bool{{now, h.typeLinksBefore}, {h.typeLinksBefore, now}} {
-		for l := range pair[0] {
-			if !pair[1][l] && !h.relinkedTypes[l.Source] {
-				c.types[l.Source] = true
-			}
+	gains, loses := map[sqlite.TypeLink]bool{}, map[string]bool{}
+	for l := range now {
+		if !h.typeLinksBefore[l] {
+			c.types[l.Source] = true
+			gains[byLastWord(l)] = true
+		}
+	}
+	for l := range h.typeLinksBefore {
+		if !now[l] {
+			c.types[l.Source] = true
+			loses[l.Source] = true
 		}
 	}
 	for i := range h.pendingEdges {
@@ -91,14 +101,22 @@ func (h *harness) reboundTypes() (*changedSet, error) {
 		if !isTypeLink(pe.Kind) {
 			continue
 		}
-		if unfinished[pe.FileID] && !h.relinkedIDs[pe.FileID] && !h.relinkedTypes[pe.SourceQualified] {
+		again := unfinished[pe.FileID] && !h.relinkedIDs[pe.FileID]
+		if again {
 			c.types[pe.SourceQualified] = true
 		}
-		if c.types[pe.SourceQualified] {
+		if again || loses[pe.SourceQualified] || gains[byLastWord(sqlite.TypeLink{Source: pe.SourceQualified, Kind: pe.Kind, Target: pe.TargetName})] {
 			c.names.add(pe.Field)
 		}
 	}
+	maps.DeleteFunc(c.types, func(t string, _ bool) bool { return h.relinkedTypes[t] })
 	return c, nil
+}
+
+// byLastWord is l with its target as short as code can write it.
+func byLastWord(l sqlite.TypeLink) sqlite.TypeLink {
+	l.Target = lastWord(l.Target)
+	return l
 }
 
 func typeLinkSet(byFile map[int64][]sqlite.TypeLink) map[sqlite.TypeLink]bool {

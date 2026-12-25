@@ -5,18 +5,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/luuuc/sense/internal/extract"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
 // parseOpts controls how parseFileCore reports warnings and obtains a
-// tree-sitter parser. The two callers (parallel walkTree, sequential
-// RunIncremental) supply different implementations.
+// tree-sitter parser.
 type parseOpts struct {
 	ctx           context.Context
 	maxFileSizeKB int
@@ -163,8 +164,26 @@ func skipForSize(po parseOpts, path, rel string) bool {
 	return false
 }
 
-// parseFileStandalone is the goroutine-safe parse function used by the
-// parallel walkTree. It creates a fresh parser per call (no shared state).
+// standaloneOpts are the parse options of a goroutine-safe parse: every call
+// gets a parser of its own, so nothing is shared.
+func standaloneOpts(ctx context.Context, rel string, maxFileSizeKB int, warnf func(warningKind, string, ...any)) parseOpts {
+	return parseOpts{
+		ctx:           ctx,
+		maxFileSizeKB: maxFileSizeKB,
+		warnf:         warnf,
+		parserFor: func(ex extract.Extractor) (*sitter.Parser, bool) {
+			p := sitter.NewParser()
+			if err := p.SetLanguage(ex.Grammar()); err != nil {
+				p.Close()
+				warnf(warnParseFailed, "%s (%v)", rel, err)
+				return nil, false
+			}
+			return p, true // caller owns — parseFileCore will defer Close
+		},
+	}
+}
+
+// parseFileStandalone parses one file of a full scan.
 func parseFileStandalone(
 	ctx context.Context,
 	path, rel string,
@@ -173,83 +192,49 @@ func parseFileStandalone(
 	wc *warningCollector,
 	prog *progress,
 ) *fileResult {
-	wf := func(kind warningKind, format string, args ...any) {
+	po := standaloneOpts(ctx, rel, maxFileSizeKB, func(kind warningKind, format string, args ...any) {
 		wc.add(kind, fmt.Sprintf(format, args...))
 		prog.incWarnings()
-	}
-	po := parseOpts{
-		ctx:           ctx,
-		maxFileSizeKB: maxFileSizeKB,
-		warnf:         wf,
-		parserFor: func(ex extract.Extractor) (*sitter.Parser, bool) {
-			p := sitter.NewParser()
-			if err := p.SetLanguage(ex.Grammar()); err != nil {
-				p.Close()
-				wf(warnParseFailed, "%s (%v)", rel, err)
-				return nil, false
-			}
-			return p, true // caller owns — parseFileCore will defer Close
-		},
-	}
+	})
 	return parseFileCore(po, path, rel, func(hash string) bool {
 		cached, ok := hashMap[rel]
 		return ok && cached.Hash == hash
 	})
 }
 
-// parseFile is the sequential parse function used by RunIncremental.
-// It uses the harness's cached parsers and per-file DB lookups.
-func (h *harness) parseFile(path, rel string) *fileResult {
-	po := parseOpts{
-		ctx:           h.ctx,
-		maxFileSizeKB: h.maxFileSizeKB,
-		warnf:         h.addWarning,
-		parserFor: func(ex extract.Extractor) (*sitter.Parser, bool) {
-			p, err := h.parserFor(ex)
-			if err != nil {
-				h.addWarning(warnParseFailed, "%s (%v)", rel, err)
-				return nil, false
-			}
-			return p, false // harness owns — do not close
-		},
-	}
-
-	ext := strings.ToLower(filepath.Ext(path))
-	ex := extract.ForExtension(ext)
-
-	return parseFileCore(po, path, rel, func(hash string) bool {
-		fileID, oldHash, metaErr := h.idx.FileMeta(h.ctx, rel)
-		if metaErr != nil {
-			h.addWarning(warnMetaError, "%s (%v)", rel, metaErr)
-			return false
-		}
-		if oldHash != hash {
-			return false
-		}
-		h.skipped++
-		h.indexed++
-		if fileID > 0 && ex != nil {
-			h.indexedFiles = append(h.indexedFiles, indexedFile{ID: fileID, Path: rel, Language: ex.Language()})
-			h.unchangedIDs = append(h.unchangedIDs, fileID)
-		}
-		return true
-	})
+// updateResult is what a live update read of one file. file is nil when there
+// is nothing to write.
+type updateResult struct {
+	rel  string
+	file *fileResult
+	// unchanged says that the index holds this version already, unread that the
+	// file could not be read.
+	unchanged, unread bool
 }
 
-// parserFor returns a cached parser for the extractor's language. The
-// parser keeps its SetLanguage binding across calls — subsequent files
-// in the same language reuse it without re-binding.
-func (h *harness) parserFor(ex extract.Extractor) (*sitter.Parser, error) {
-	if p, ok := h.parsers[ex.Language()]; ok {
-		return p, nil
+// parseUpdate parses the files of a live update in parallel, in the order given.
+func (h *harness) parseUpdate(root string, rels []string, known map[string]sqlite.CachedFile) ([]updateResult, error) {
+	results := make([]updateResult, len(rels))
+	var g errgroup.Group
+	g.SetLimit(runtime.NumCPU())
+	for i, rel := range rels {
+		g.Go(func() error {
+			r := &results[i]
+			r.rel = rel
+			po := standaloneOpts(h.ctx, rel, h.maxFileSizeKB, func(kind warningKind, format string, args ...any) {
+				h.addWarning(kind, format, args...)
+				r.unread = r.unread || kind == warnMetaError
+			})
+			r.file = parseFileCore(po, filepath.Join(root, rel), rel, func(hash string) bool {
+				cached, ok := known[rel]
+				r.unchanged = ok && cached.Hash == hash
+				return r.unchanged
+			})
+			return nil
+		})
 	}
-	p := sitter.NewParser()
-	if err := p.SetLanguage(ex.Grammar()); err != nil {
-		p.Close()
-		return nil, err
-	}
-	h.parsers[ex.Language()] = p
-	return p, nil
+	_ = g.Wait() // a file's own failure is a warning
+	return results, h.ctx.Err()
 }
 
 // safeExtract wraps ex.Extract in a recover() so a bad extractor
