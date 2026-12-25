@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
 	"github.com/luuuc/sense/internal/sqlite"
 	"github.com/luuuc/sense/internal/summary"
 )
@@ -75,92 +77,6 @@ func TestHandleSessionStartLangQueryError(t *testing.T) {
 	result, err := handleSessionStart(ctx, nil, adapter, dir)
 	if err == nil {
 		t.Errorf("expected error when sense_files table missing, got result: %v", result)
-	}
-}
-
-func TestCheckFreshnessCurrent(t *testing.T) {
-	dir := indexedDir(t)
-	dbPath := filepath.Join(dir, ".sense", "index.db")
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	result := checkFreshness(ctx, adapter.DB(), dir)
-	if result != "Index is current." {
-		t.Errorf("expected fresh index, got %q", result)
-	}
-}
-
-func TestCheckFreshnessStale(t *testing.T) {
-	dir := indexedDir(t)
-	dbPath := filepath.Join(dir, ".sense", "index.db")
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	// Touch the source file to make it newer than the scan.
-	goFile := filepath.Join(dir, "main.go")
-	future := time.Now().Add(time.Hour)
-	if err := os.Chtimes(goFile, future, future); err != nil {
-		t.Fatal(err)
-	}
-
-	result := checkFreshness(ctx, adapter.DB(), dir)
-	if !strings.Contains(result, "stale") {
-		t.Errorf("expected stale result, got %q", result)
-	}
-	if !strings.Contains(result, "1 modified") {
-		t.Errorf("expected 1 modified file, got %q", result)
-	}
-}
-
-func TestCheckFreshnessDeletedFile(t *testing.T) {
-	dir := indexedDir(t)
-	dbPath := filepath.Join(dir, ".sense", "index.db")
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	if err := os.Remove(filepath.Join(dir, "main.go")); err != nil {
-		t.Fatal(err)
-	}
-
-	result := checkFreshness(ctx, adapter.DB(), dir)
-	if !strings.Contains(result, "stale") {
-		t.Errorf("expected stale result for deleted file, got %q", result)
-	}
-	if !strings.Contains(result, "removed") {
-		t.Errorf("expected 'removed' in result, got %q", result)
-	}
-}
-
-func TestCheckFreshnessMissingIndex(t *testing.T) {
-	dir := indexedDir(t)
-	dbPath := filepath.Join(dir, ".sense", "index.db")
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	// Drop sense_files to simulate missing table.
-	if _, err := adapter.DB().ExecContext(ctx, `DROP TABLE sense_files`); err != nil {
-		t.Fatal(err)
-	}
-
-	result := checkFreshness(ctx, adapter.DB(), dir)
-	if result != "" {
-		t.Errorf("expected empty string on error, got %q", result)
 	}
 }
 
@@ -363,90 +279,32 @@ func TestSessionStartWithEmptySummary(t *testing.T) {
 	}
 }
 
-// TestSessionStartReconcilesDrift verifies the session-start hook catches
-// up on drift that happened while no watcher was running: an out-of-band
-// edit before the first query is reflected after the hook runs.
-func TestSessionStartReconcilesDrift(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.go"),
-		[]byte("package main\n\nfunc Hello() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := scan.Run(ctx, scan.Options{Root: dir, Output: io.Discard, Warnings: io.Discard}); err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-
-	// Edit out of band, as if the editor were closed during the change.
-	if err := os.WriteFile(filepath.Join(dir, "main.go"),
-		[]byte("package main\n\nfunc Hello() {}\n\nfunc Goodbye() {}\n"), 0o644); err != nil {
+// What changed while no session ran is in the index before the first query.
+func TestSessionStartCatchesUpWithTheFiles(t *testing.T) {
+	repo := scantest.NewRepo(t, map[string]string{
+		"main.go": "package main\n\nfunc Hello() {}\n",
+		"gone.go": "package main\n\nfunc Gone() {}\n",
+	})
+	repo.Scan(scan.Options{})
+	repo.Write("main.go", "package main\n\nfunc Goodbye() {}\n")
+	repo.Write("new/new.go", "package added\n\nfunc Added() {}\n")
+	if err := os.Remove(filepath.Join(repo.Root, "gone.go")); err != nil {
 		t.Fatal(err)
 	}
 
-	adapter, err := sqlite.Open(ctx, filepath.Join(dir, ".sense", "index.db"))
+	Run("session-start", repo.Root, strings.NewReader("{}"), io.Discard)
+
+	adapter, err := sqlite.Open(context.Background(), filepath.Join(repo.Root, ".sense", "index.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = adapter.Close() }()
-
-	var before int
-	_ = adapter.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM sense_symbols WHERE name = 'Goodbye'`).Scan(&before)
-	if before != 0 {
-		t.Fatal("Goodbye should be absent before the hook runs")
-	}
-
-	if _, err := handleSessionStart(ctx, nil, adapter, dir); err != nil {
-		t.Fatalf("handleSessionStart: %v", err)
-	}
-
-	var after int
-	if err := adapter.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM sense_symbols WHERE name = 'Goodbye'`).Scan(&after); err != nil {
+	var names string
+	if err := adapter.DB().QueryRow(`SELECT group_concat(name, ' ') FROM (SELECT name FROM sense_symbols ORDER BY name)`).Scan(&names); err != nil {
 		t.Fatal(err)
 	}
-	if after == 0 {
-		t.Error("session-start reconcile should have indexed the out-of-band edit")
-	}
-}
-
-// TestSessionStartSkipsReconcileWhenLockHeld verifies the hook defers to a
-// running server: when the writer lock is held, the hook does not reconcile.
-func TestSessionStartSkipsReconcileWhenLockHeld(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.go"),
-		[]byte("package main\n\nfunc Hello() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := scan.Run(ctx, scan.Options{Root: dir, Output: io.Discard, Warnings: io.Discard}); err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-
-	// Simulate a running server holding the writer lock.
-	release, ok := freshen.AcquireWriterLock(dir)
-	if !ok {
-		t.Fatal("test setup: should acquire lock")
-	}
-	defer release()
-
-	if err := os.WriteFile(filepath.Join(dir, "main.go"),
-		[]byte("package main\n\nfunc Hello() {}\n\nfunc Goodbye() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	adapter, err := sqlite.Open(ctx, filepath.Join(dir, ".sense", "index.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	if _, err := handleSessionStart(ctx, nil, adapter, dir); err != nil {
-		t.Fatalf("handleSessionStart: %v", err)
-	}
-
-	var after int
-	_ = adapter.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM sense_symbols WHERE name = 'Goodbye'`).Scan(&after)
-	if after != 0 {
-		t.Error("hook should not reconcile while another process holds the writer lock")
+	if names != "Added Goodbye" {
+		t.Errorf("symbols = %q, want \"Added Goodbye\"", names)
 	}
 }
 
@@ -491,7 +349,7 @@ func TestSessionStartSaysIndexIsBeingBuilt(t *testing.T) {
 }
 
 // An edit leaves summary.md alone. The next session start builds it, even while
-// a running server holds the writer lock.
+// a server is running.
 func TestSessionStartBuildsAnOutdatedSummary(t *testing.T) {
 	for name, locked := range map[string]bool{"no server": false, "server running": true} {
 		t.Run(name, func(t *testing.T) {
@@ -518,9 +376,9 @@ func TestSessionStartBuildsAnOutdatedSummary(t *testing.T) {
 				t.Fatalf("the edit rebuilt the summary: %q", text)
 			}
 			if locked {
-				release, ok := freshen.AcquireWriterLock(dir)
-				if !ok {
-					t.Fatal("test setup: should acquire lock")
+				release, err := freshen.HoldSession(dir)
+				if err != nil {
+					t.Fatal(err)
 				}
 				defer release()
 			}
@@ -562,5 +420,36 @@ func TestSessionStartShowsTheOldSummaryWhenANewOneFails(t *testing.T) {
 	Run("session-start", dir, strings.NewReader("{}"), &buf)
 	if out := buf.String(); !strings.Contains(out, "Sense index:") || !strings.Contains(out, "old summary") {
 		t.Errorf("session start = %q, want the message with the old summary", out)
+	}
+}
+
+func TestSessionStartSaysWhenTheIndexIsBehind(t *testing.T) {
+	late := context.DeadlineExceeded
+	for _, tc := range []struct {
+		err    error
+		behind int
+		want   string
+	}{
+		{nil, 0, "Index is current."},
+		{late, 57, "up to 57 file(s) behind"},
+		{late, -1, "may be behind"},
+	} {
+		if got := freshnessText(tc.err, tc.behind); !strings.Contains(got, tc.want) {
+			t.Errorf("freshnessText(%v, %d) = %q, want %q in it", tc.err, tc.behind, got, tc.want)
+		}
+	}
+
+	// More files changed than the hook takes on.
+	dir := indexedDir(t)
+	Run("session-start", dir, strings.NewReader("{}"), io.Discard)
+	for i := range maxCatchUpFiles + 1 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("new%d.go", i)), []byte("package main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	Run("session-start", dir, strings.NewReader("{}"), &out)
+	if !strings.Contains(out.String(), fmt.Sprintf("up to %d file(s) behind", maxCatchUpFiles+1)) || !strings.Contains(out.String(), " 1 languages (go)") {
+		t.Errorf("message = %s, want that the index is behind", out.String())
 	}
 }

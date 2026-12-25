@@ -3,7 +3,6 @@ package hook
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,11 @@ import (
 // so that neither can blow the hook's overall timeout.
 const reconcileTimeout = 4 * time.Second
 
+// maxCatchUpFiles is how many changed files the hook indexes, few enough to end
+// within reconcileTimeout on a repo of 15,000 files. The first Sense call does
+// more, and takes the time it needs.
+const maxCatchUpFiles = 20
+
 func formatScanAge(lastScan string, now time.Time) string {
 	t, err := time.Parse(time.RFC3339Nano, lastScan)
 	if err != nil {
@@ -35,46 +39,17 @@ func formatScanAge(lastScan string, now time.Time) string {
 	return fmt.Sprintf("%s ago", age)
 }
 
-func checkFreshness(ctx context.Context, db *sql.DB, dir string) string {
-	rows, err := db.QueryContext(ctx, `SELECT path, indexed_at FROM sense_files`)
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = rows.Close() }()
-
-	var stale, deleted int
-	for rows.Next() {
-		var path, indexedAtStr string
-		if err := rows.Scan(&path, &indexedAtStr); err != nil {
-			continue
-		}
-		indexedAt, err := time.Parse(time.RFC3339Nano, indexedAtStr)
-		if err != nil {
-			continue
-		}
-		info, err := os.Stat(filepath.Join(dir, path))
-		if err != nil {
-			deleted++
-			continue
-		}
-		if info.ModTime().After(indexedAt) {
-			stale++
-		}
-	}
-	if rows.Err() != nil {
-		return ""
-	}
-	if stale == 0 && deleted == 0 {
+// freshnessText says what a check left of the index: err is what cut it short,
+// behind how many files the index may lack, -1 when unknown.
+func freshnessText(err error, behind int) string {
+	switch {
+	case err == nil:
 		return "Index is current."
+	case behind > 0:
+		return fmt.Sprintf("Index is up to %d file(s) behind; the first Sense call catches up.", behind)
+	default:
+		return "Index may be behind the files; the first Sense call catches up."
 	}
-	var parts []string
-	if stale > 0 {
-		parts = append(parts, fmt.Sprintf("%d modified", stale))
-	}
-	if deleted > 0 {
-		parts = append(parts, fmt.Sprintf("%d removed", deleted))
-	}
-	return fmt.Sprintf("Index is stale (%s since last scan).", strings.Join(parts, ", "))
 }
 
 // indexBuildingMessage tells an agent that started before the first scan
@@ -100,8 +75,15 @@ func handleSessionStart(ctx context.Context, _ json.RawMessage, adapter *sqlite.
 	if !adapter.ScanComplete(ctx) {
 		return &messageResponse{Message: indexBuildingMessage}, nil
 	}
-	db := adapter.DB()
+	// Catch up with what changed since the last session, so that the summary and
+	// the first query are current. A large change is left to that query.
+	rctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
+	checker := freshen.NewChecker(dir, adapter)
+	checker.MaxFiles = maxCatchUpFiles
+	_, checkErr := checker.Check(rctx)
 
+	db := adapter.DB()
 	var symbolCount, edgeCount int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sense_symbols`).Scan(&symbolCount); err != nil {
 		return nil, err
@@ -114,19 +96,8 @@ func handleSessionStart(ctx context.Context, _ json.RawMessage, adapter *sqlite.
 		return nil, nil
 	}
 
-	// Catch up on drift that accumulated while no watcher was running (the
-	// editor was closed, edits or a pull happened in between), so the first
-	// query sees a current index. Respect the single-writer lock: if a
-	// `sense mcp` server is already watching this repo, it owns indexing and
-	// we skip — its watcher and read-repair keep the index fresh.
-	rctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
-	defer cancel()
-	if release, ok := freshen.AcquireWriterLock(dir); ok {
-		_, _, _ = freshen.ReconcileDrift(rctx, adapter, dir)
-		release()
-	}
-	// Updates only mark the summary as outdated. It is built here, whoever holds
-	// the lock, in what is left of the time. If that fails, the old one is shown.
+	// Updates only mark the summary as outdated. It is built here, in what is
+	// left of the time. If that fails, the old one is shown.
 	senseDir := filepath.Join(dir, ".sense")
 	_ = summary.Refresh(rctx, adapter, senseDir, dir)
 
@@ -154,20 +125,14 @@ func handleSessionStart(ctx context.Context, _ json.RawMessage, adapter *sqlite.
 		lastScanStr = ""
 	}
 
-	now := time.Now()
 	scanAge := "unknown"
-	freshness := ""
 	if lastScanStr != "" {
-		scanAge = formatScanAge(lastScanStr, now)
-		freshness = checkFreshness(ctx, db, dir)
+		scanAge = formatScanAge(lastScanStr, time.Now())
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Sense index: %d symbols, %d edges, %d languages (%s). Last scan: %s.", symbolCount, edgeCount, len(langs), strings.Join(langs, ", "), scanAge)
-	if freshness != "" {
-		fmt.Fprintf(&sb, " %s", freshness)
-	}
-	sb.WriteByte('\n')
+	fmt.Fprintf(&sb, "Sense index: %d symbols, %d edges, %d languages (%s). Last scan: %s. %s\n",
+		symbolCount, edgeCount, len(langs), strings.Join(langs, ", "), scanAge, freshnessText(checkErr, checker.Behind()))
 	// A light, task-layer hint — NOT an imperative gate. The Sense tools are
 	// pre-loaded (alwaysLoad in .mcp.json), so there is no ToolSearch hop to
 	// require and nothing to "load first". We just point at the resolved code
