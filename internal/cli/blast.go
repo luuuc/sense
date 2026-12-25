@@ -106,11 +106,11 @@ func runBlastDiff(cio IO, opts blastOptions) int {
 		return ExitGeneralError
 	}
 
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	symbolIDs, err := SymbolsInChangedLines(ctx, adapter.DB(), hunks)
 	if err != nil {
@@ -190,11 +190,11 @@ func runBlastSymbol(cio IO, opts blastOptions) int {
 	// RunGraph for the cancellation-deferred-to-01-05 rationale.
 	ctx := context.Background()
 
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	// --file constrains resolution inside the tier cascade (the MCP path):
 	// a lower-tier match in the pinned file beats a higher-tier match

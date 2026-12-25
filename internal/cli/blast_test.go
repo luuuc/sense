@@ -110,9 +110,6 @@ func degradeIndexColumn(t *testing.T, dir, table, column string) {
 	if _, err := db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column)); err != nil {
 		t.Fatalf("drop %s.%s: %v", table, column, err)
 	}
-	if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", sqlite.SchemaVersion)); err != nil {
-		t.Fatalf("stamp user_version: %v", err)
-	}
 }
 
 // TestCollectBlastFileIDsIncludesEdgeKindGroups guards the empty-path

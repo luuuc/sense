@@ -54,11 +54,11 @@ func RunConventions(args []string, cio IO) int {
 	}
 
 	ctx := context.Background()
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	results, symbolCount, err := conventions.Detect(ctx, adapter.DB(), conventions.Options{
 		Domain:      opts.Domain,

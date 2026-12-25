@@ -93,11 +93,11 @@ func RunGraph(args []string, cio IO) int {
 	// context.Background() is intentional: cancellation lands with
 	// the MCP server in 01-05, not the first-release CLI.
 	ctx := context.Background()
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	// --file constrains resolution inside the tier cascade (the MCP path):
 	// a lower-tier match in the pinned file beats a higher-tier match

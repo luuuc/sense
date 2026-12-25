@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/profile"
 	"github.com/luuuc/sense/internal/search"
@@ -426,19 +426,17 @@ func TestDefaultIO(t *testing.T) {
 	}
 }
 
-// holdIndexLock writes a live lock file for dir, the shape freshen.IsWriterLocked
-// reads: the current pid, freshly stamped. It stands in for a running
-// `sense mcp` server without starting one.
-func holdIndexLock(t *testing.T, dir string) {
+// holdSession makes dir look like a project that `sense mcp` is running on.
+func holdSession(t *testing.T, dir string) {
 	t.Helper()
-	senseDir := filepath.Join(dir, ".sense")
-	if err := os.MkdirAll(senseDir, 0o755); err != nil {
-		t.Fatalf("mkdir .sense: %v", err)
+	if err := os.MkdirAll(filepath.Join(dir, ".sense"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	pid := strconv.Itoa(os.Getpid()) + "\n"
-	if err := os.WriteFile(filepath.Join(senseDir, "index.lock"), []byte(pid), 0o644); err != nil {
-		t.Fatalf("write lock: %v", err)
+	release, err := freshen.HoldSession(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(release)
 }
 
 func TestRunSetupUndo(t *testing.T) {
@@ -461,16 +459,16 @@ func TestRunSetupUndo(t *testing.T) {
 	}
 }
 
-func TestRunSetupUndoRefusesWhileIndexing(t *testing.T) {
+func TestRunSetupUndoRefusesDuringASession(t *testing.T) {
 	cio, _, stderr := newTestIO()
 	cio.Dir = t.TempDir()
-	holdIndexLock(t, cio.Dir)
+	holdSession(t, cio.Dir)
 
 	if code := RunSetup([]string{"--undo"}, cio); code != ExitGeneralError {
 		t.Fatalf("exit code = %d, want %d", code, ExitGeneralError)
 	}
 	got := stderr.String()
-	for _, want := range []string{"an indexer is running", "Stop it first"} {
+	for _, want := range []string{"Sense is running", "Stop it first"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("stderr missing %q, got: %q", want, got)
 		}
@@ -480,11 +478,11 @@ func TestRunSetupUndoRefusesWhileIndexing(t *testing.T) {
 	}
 }
 
-// A narrowed undo never touches the index, so a held lock does not block it.
-func TestRunSetupUndoWithToolsIgnoresLock(t *testing.T) {
+// A narrowed undo never touches the index, so a session does not block it.
+func TestRunSetupUndoWithToolsIgnoresASession(t *testing.T) {
 	cio, _, _ := newTestIO()
 	cio.Dir = t.TempDir()
-	holdIndexLock(t, cio.Dir)
+	holdSession(t, cio.Dir)
 
 	if code := RunSetup([]string{"--undo", "--tools", "cursor"}, cio); code != ExitSuccess {
 		t.Fatalf("exit code = %d, want %d", code, ExitSuccess)

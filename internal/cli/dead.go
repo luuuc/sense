@@ -54,11 +54,11 @@ func RunDead(args []string, cio IO) int {
 
 	ctx := context.Background()
 
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	result, err := dead.FindDead(ctx, adapter.DB(), dead.Options{
 		Language: opts.Language,

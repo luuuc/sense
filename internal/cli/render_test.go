@@ -148,7 +148,6 @@ func TestRenderStatusHuman(t *testing.T) {
 	lastScan := "2025-01-15T10:30:00Z"
 	ageSecs := int64(3600)
 	staleFiles := 2
-	watching := true
 
 	resp := mcpio.StatusResponse{
 		Index: mcpio.StatusIndex{
@@ -174,7 +173,6 @@ func TestRenderStatusHuman(t *testing.T) {
 			LastScan:        &lastScan,
 			IndexAgeSeconds: &ageSecs,
 			StaleFilesSeen:  &staleFiles,
-			Watching:        &watching,
 		},
 		Version: &mcpio.StatusVersion{
 			Binary:                "v0.5.0",
@@ -208,7 +206,6 @@ func TestRenderStatusHuman(t *testing.T) {
 		"Freshness:",
 		"1 hours ago",
 		"Stale files: 2",
-		"Watching:    yes",
 		"Schema: v10 (current)",
 		"Embedding model: text-embedding-3-small (current)",
 		"Lifetime: 42 queries, ~150K tokens saved",
@@ -237,9 +234,6 @@ func TestRenderStatusHumanMinimal(t *testing.T) {
 
 	if !strings.Contains(out, "Last scan:   unknown") {
 		t.Errorf("expected 'unknown' for nil LastScan, got:\n%s", out)
-	}
-	if strings.Contains(out, "Watching:") {
-		t.Errorf("nil Watching should be suppressed, got:\n%s", out)
 	}
 	// Should NOT contain Languages section since map is empty
 	if strings.Contains(out, "Languages:") {
