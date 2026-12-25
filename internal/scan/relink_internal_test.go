@@ -35,6 +35,7 @@ func TestNamesAreFoundHoweverTheyAreWritten(t *testing.T) {
 		{"unknown extension", "Order", "a.xyz", "orders", false},
 		{"not at all", "Order", "a.rb", "class Invoice; end", false},
 		{"only defined", "total", "a.rb", "def total\nend\ndef self.total\nend", false},
+		{"defined over the one it calls", "Base#total", "a.rb", "def total\n  super\nend", true},
 		{"accented", "Été", "a.py", "Été()", true},
 		{"next to a lone underscore", "Order", "a.rb", "_, a = Order.pair", true},
 		{"only an underscore", "Order", "a.rb", "_ = 1", false},

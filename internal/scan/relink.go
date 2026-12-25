@@ -216,7 +216,7 @@ func newChangedSet() *changedSet {
 
 func (c *changedSet) addSymbol(s sqlite.DeclaredSymbol) {
 	c.names.add(s.Qualified)
-	c.names.addRoutes(s.Qualified)
+	c.names.addImplied(s.Qualified)
 	if isType(s.Kind) {
 		c.types[s.Qualified] = true
 	}

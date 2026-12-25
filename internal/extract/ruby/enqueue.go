@@ -9,14 +9,14 @@ import (
 	"github.com/luuuc/sense/internal/model"
 )
 
-// enqueueMethods are the Sidekiq / ActiveJob enqueue entrypoints. A call to
+// EnqueueMethods are the Sidekiq / ActiveJob enqueue entrypoints. A call to
 // one of these on a worker/job class ultimately runs that class's #perform —
 // an edge that does not exist in the greppable text, because the call names
 // the enqueue method, not #perform. Matching on the framework's enqueue API
 // (not on a `*Worker` name convention) is the structural signal that the
 // receiver is a worker: only a Sidekiq worker responds to perform_async /
 // push_bulk, only an ActiveJob job to perform_later.
-var enqueueMethods = map[string]bool{
+var EnqueueMethods = map[string]bool{
 	// Sidekiq
 	"perform_async": true,
 	"perform_in":    true,
@@ -34,7 +34,7 @@ var enqueueMethods = map[string]bool{
 // (variable, self, or receiverless) cannot be tied to a worker class
 // statically, so no edge is emitted rather than a guessed one.
 func enqueueTarget(n *sitter.Node, methodName string, source []byte) string {
-	if !enqueueMethods[methodName] {
+	if !EnqueueMethods[methodName] {
 		return ""
 	}
 	recv := n.ChildByFieldName("receiver")
@@ -45,7 +45,7 @@ func enqueueTarget(n *sitter.Node, methodName string, source []byte) string {
 	case "constant", "scope_resolution":
 		// A constant/scope_resolution node always carries source text, so the
 		// trimmed receiver is non-empty by construction. Every method in
-		// enqueueMethods runs the worker's `#perform`; if a future entry runs a
+		// EnqueueMethods runs the worker's `#perform`; if a future entry runs a
 		// differently-named method, this target must become table-driven.
 		return strings.TrimSpace(extract.Text(recv, source)) + "#perform"
 	}
