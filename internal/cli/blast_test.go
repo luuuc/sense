@@ -607,6 +607,20 @@ func TestRunBlastSymbolLookupQueryError(t *testing.T) {
 	}
 }
 
+// A symbol whose namesakes cannot be read is still answered for, with a warning.
+func TestBlastGoesOnWithoutSiblings(t *testing.T) {
+	adapter, err := OpenIndex(context.Background(), seedBlastProject(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = adapter.Close()
+	var stderr bytes.Buffer
+	ids := withSiblings(context.Background(), adapter.DB(), 7, &stderr)
+	if len(ids) != 1 || ids[0] != 7 || !strings.Contains(stderr.String(), "warn: sibling resolution failed") {
+		t.Errorf("ids = %v, stderr = %q, want the symbol alone and a warning", ids, stderr.String())
+	}
+}
+
 // TestRunBlastSymbolComputeError drives the blast.Compute failure
 // path: lookup and sibling resolution read only sense_symbols/files
 // (left intact), but the BFS reads sense_edges.confidence — dropped

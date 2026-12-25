@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -176,6 +177,17 @@ func CollectDiffFileIDs(results []blast.Result) []int64 {
 	return ids
 }
 
+// withSiblings returns the symbol and those that share its name and kind, or the
+// symbol alone, with a warning, when they cannot be read.
+func withSiblings(ctx context.Context, db *sql.DB, id int64, stderr io.Writer) []int64 {
+	ids, err := blast.SiblingSymbolIDs(ctx, db, id)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "warn: sibling resolution failed: %v\n", err)
+		return []int64{id}
+	}
+	return ids
+}
+
 // runBlastSymbol executes the symbol form: open index → lookup →
 // blast.Compute → build response → render/marshal. Split from
 // RunBlast so card 7's --diff path stays readable alongside.
@@ -210,13 +222,7 @@ func runBlastSymbol(cio IO, opts blastOptions) int {
 		return ExitSymbolIssue
 	}
 
-	siblingIDs, err := blast.SiblingSymbolIDs(ctx, adapter.DB(), matches[0].ID)
-	if err != nil {
-		_, _ = fmt.Fprintf(cio.Stderr, "warn: sibling resolution failed: %v\n", err)
-		siblingIDs = []int64{matches[0].ID}
-	}
-
-	result, err := blast.Compute(ctx, adapter.DB(), siblingIDs, blast.Options{
+	result, err := blast.Compute(ctx, adapter.DB(), withSiblings(ctx, adapter.DB(), matches[0].ID, cio.Stderr), blast.Options{
 		MaxHops:       opts.MaxHops,
 		MinConfidence: opts.MinConfidence,
 		IncludeTests:  opts.IncludeTests,
