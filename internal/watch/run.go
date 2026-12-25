@@ -1,140 +1,135 @@
-// Package watch is the headless CLI entry point for `sense scan --watch`:
-// it runs an initial full scan, then hands ongoing freshening to a
-// freshen.Service (the same engine the `sense mcp` server hosts). It owns
-// process lifecycle — signal handling and, optionally, a co-hosted MCP
-// server — while the Service owns watching, re-index, and embedding.
+// Package watch is `sense scan --watch`: a scan, then a check of the files every
+// few seconds until it is stopped.
 package watch
 
 import (
 	"context"
 	"fmt"
-	"os"
+	"io"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/luuuc/sense/internal/freshen"
-	"github.com/luuuc/sense/internal/mcpio"
-	"github.com/luuuc/sense/internal/mcpserver"
 	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/sqlite"
 )
 
-// RunOptions configures the watch mode.
-type RunOptions struct {
-	Root              string
-	EmbeddingsEnabled bool
-	MCP               bool // co-host an MCP server alongside the watcher
-}
+const (
+	// pause is the time between two checks.
+	pause = 2 * time.Second
+	// restFactor is how many times longer than a check the pause after it lasts,
+	// up to longestPause, so that a large repo does not keep a core busy.
+	restFactor   = 20
+	longestPause = 10 * time.Second
+)
 
-// serviceRunner is the part of *freshen.Service that Run drives: start the
-// background freshening, stop it on shutdown. It exists only so a test can
-// substitute a fake and exercise process lifecycle (the co-host goroutine,
-// the start-error return, clean shutdown) without a live index or watcher.
-// Unexported: Run's public signature is unchanged and no test-only seam
-// leaks into the package API.
-type serviceRunner interface {
-	Start(context.Context) error
-	Stop()
-}
-
-// deps are Run's three live collaborators, injected so the lifecycle logic
-// is reachable without spinning up the real subsystems. Production wires the
-// real functions via defaultDeps; a test substitutes fakes. The struct is
-// unexported and defaulted inside Run, so the public Run(ctx, RunOptions)
-// signature carries no seam.
-type deps struct {
-	scan       func(context.Context, scan.Options) (*scan.Result, error)
-	newService func(freshen.Config) (serviceRunner, error)
-	runServer  func(mcpserver.RunOptions) error
-}
-
-// defaultDeps wires Run's collaborators to the real implementations.
-func defaultDeps() deps {
-	return deps{
-		scan: scan.Run,
-		newService: func(cfg freshen.Config) (serviceRunner, error) {
-			// NewService returns a nil *Service only alongside a non-nil
-			// error, and run checks the error first, so this never hands back
-			// a non-nil interface wrapping a typed-nil pointer.
-			return freshen.NewService(cfg)
-		},
-		runServer: mcpserver.RunWithOptions,
-	}
-}
-
-// Run performs an initial full scan, then starts a freshen.Service to keep
-// the index current. When MCP is set it also co-hosts an MCP server,
-// sharing the watch state so the server reports watching status and skips
-// starting its own watcher. Blocks until SIGINT/SIGTERM or ctx cancel.
-func Run(ctx context.Context, opts RunOptions) error {
-	return run(ctx, opts, defaultDeps())
-}
-
-// run is Run's testable core: identical lifecycle, but every live
-// collaborator arrives through d so a test can drive the co-host goroutine,
-// the initial-scan-error return, and signal-driven shutdown with fakes.
-func run(ctx context.Context, opts RunOptions, d deps) error {
-	root := opts.Root
-	if root == "" {
-		root = "."
-	}
-	root, _ = filepath.Abs(root)
-
+// Run scans the project at root, then keeps its index up to date until ctx ends
+// or the process is told to stop. It reports to out.
+func Run(ctx context.Context, root string, embeddings bool, out io.Writer) error {
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	log := func(format string, args ...any) {
-		fmt.Fprintf(os.Stderr, time.Now().UTC().Format("15:04:05")+" "+format+"\n", args...)
+		_, _ = fmt.Fprintf(out, time.Now().UTC().Format("15:04:05")+" sense: "+format+"\n", args...)
 	}
 
-	log("sense: watch mode starting (root=%s)", root)
-
-	log("sense: initial scan...")
-	initialRes, err := d.scan(ctx, scan.Options{
-		Root:              root,
-		Output:            os.Stderr,
-		Warnings:          os.Stderr,
-		EmbeddingsEnabled: opts.EmbeddingsEnabled,
-	})
-	if err != nil {
+	if _, err := scan.Run(ctx, scan.Options{Root: root, Output: out, Warnings: out, EmbeddingsEnabled: embeddings}); err != nil {
 		return fmt.Errorf("initial scan: %w", err)
 	}
-	log("sense: initial scan complete (%d files, %d symbols in %s)", initialRes.Files, initialRes.Symbols, initialRes.Duration)
-
-	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
-
-	// Shared watch state — reported by a co-hosted MCP server and the
-	// signal the server uses to defer watching to this process.
-	ws := &mcpio.WatchState{}
-
-	svc, err := d.newService(freshen.Config{
-		Root:              root,
-		EmbeddingsEnabled: opts.EmbeddingsEnabled,
-		WatchState:        ws,
-		Log:               log,
-	})
+	idx, vectors, end, err := begin(ctx, root)
 	if err != nil {
 		return err
 	}
-	if err := svc.Start(ctx); err != nil {
-		return err
-	}
-	defer svc.Stop()
+	defer end()
 
-	// Co-host the MCP server if requested. It receives the shared watch
-	// state, so its WatchState != nil guard makes it skip its own watcher.
-	if opts.MCP {
+	changes := make(chan struct{}, 1)
+	if embeddings {
+		done := make(chan struct{})
 		go func() {
-			if err := d.runServer(mcpserver.RunOptions{
-				Dir:        root,
-				WatchState: ws,
-			}); err != nil {
-				log("sense: mcp server error: %v", err)
-				cancel()
-			}
+			defer close(done)
+			embedAfter(ctx, changes, func() (int, error) { return scan.EmbedPending(ctx, vectors, root) }, log)
 		}()
+		defer func() { <-done }()
 	}
 
-	<-ctx.Done()
-	log("sense: shutting down")
-	return nil
+	log("watching for changes")
+	checkRepeatedly(ctx, freshen.NewChecker(root, idx).Check, changes, log)
+	log("shutting down")
+	return nil // ctx has ended, and with it the embedding
+}
+
+// begin marks the index as in use and opens it twice, for the updates and for
+// the embeddings, which run at the same time. end undoes both.
+func begin(ctx context.Context, root string) (idx, vectors *sqlite.Adapter, end func(), err error) {
+	release, err := freshen.HoldSession(root)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	path := filepath.Join(root, ".sense", "index.db")
+	idx, err = sqlite.Open(ctx, path)
+	if err == nil {
+		vectors, err = sqlite.Open(ctx, path)
+	}
+	end = func() {
+		for _, a := range []*sqlite.Adapter{vectors, idx} {
+			if a != nil {
+				_ = a.Close()
+			}
+		}
+		release()
+	}
+	if err != nil {
+		end()
+		return nil, nil, nil, fmt.Errorf("open the index: %w", err)
+	}
+	return idx, vectors, end, nil
+}
+
+// checkRepeatedly runs check until ctx ends, and tells changes when the index
+// may have changed. A check that fails is tried again after the pause.
+func checkRepeatedly(ctx context.Context, check func(context.Context) (bool, error), changes chan<- struct{}, log func(string, ...any)) {
+	for ctx.Err() == nil {
+		start := time.Now()
+		changed, err := check(ctx)
+		took := time.Since(start)
+		rest := pause
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			log("index check failed: %v", err)
+		case changed:
+			log("index updated in %s", took.Round(time.Millisecond))
+			select {
+			case changes <- struct{}{}:
+			default: // told already
+			}
+		default:
+			rest = min(max(pause, restFactor*took), longestPause)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(rest):
+		}
+	}
+}
+
+// embedAfter embeds what the scan left, then what each change leaves, until ctx
+// ends.
+func embedAfter(ctx context.Context, changes <-chan struct{}, embed func() (int, error), log func(string, ...any)) {
+	for {
+		n, err := embed()
+		if err != nil && ctx.Err() == nil {
+			log("embedding failed: %v", err)
+		}
+		if n > 0 {
+			log("%d symbols embedded", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changes:
+		}
+	}
 }

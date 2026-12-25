@@ -3,247 +3,194 @@ package watch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"runtime"
+	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/luuuc/sense/internal/embed"
 	"github.com/luuuc/sense/internal/freshen"
-	"github.com/luuuc/sense/internal/mcpserver"
-	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
+	"github.com/luuuc/sense/internal/sqlite"
 )
 
-func TestRunOptionsDefaults(t *testing.T) {
-	var opts RunOptions
-	if opts.Root != "" {
-		t.Error("RunOptions.Root zero value should be empty")
-	}
-	if opts.EmbeddingsEnabled {
-		t.Error("RunOptions.EmbeddingsEnabled zero value should be false")
-	}
-	if opts.MCP {
-		t.Error("RunOptions.MCP zero value should be false")
-	}
+// lines keeps what is written, for a test that reads it meanwhile.
+type lines struct {
+	mu   sync.Mutex
+	text strings.Builder
 }
 
-// TestRunInitializesAndExits verifies that the real Run wiring performs its
-// initialization (initial scan, service start) end to end and then exits
-// cleanly when the context is cancelled. This drives defaultDeps so the
-// production scan + freshen.Service path stays exercised alongside the
-// fake-driven lifecycle tests below.
-func TestRunInitializesAndExits(t *testing.T) {
-	dir := t.TempDir()
-
-	// Create a minimal project structure.
-	if err := os.MkdirAll(filepath.Join(dir, ".sense"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	// Run should initialize and then exit when the context times out.
-	err := Run(ctx, RunOptions{Root: dir})
-	if err != nil {
-		t.Fatalf("Run error: %v", err)
-	}
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
 }
 
-// fakeService stands in for *freshen.Service so the lifecycle tests drive
-// Run's orchestration without a real index, watcher, or write adapter.
-type fakeService struct {
-	startErr error
-	started  bool
-	stopped  bool
+func (l *lines) has(s string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Contains(l.text.String(), s)
 }
 
-func (f *fakeService) Start(context.Context) error { f.started = true; return f.startErr }
-func (f *fakeService) Stop()                       { f.stopped = true }
-
-// okScan is a no-op initial scan that reports success.
-func okScan(context.Context, scan.Options) (*scan.Result, error) {
-	return &scan.Result{}, nil
-}
-
-// TestRunInitialScanError returns the wrapped scan error and never reaches
-// service creation.
-func TestRunInitialScanError(t *testing.T) {
-	wantErr := errors.New("boom")
-	newServiceCalled := false
-	d := deps{
-		scan: func(context.Context, scan.Options) (*scan.Result, error) {
-			return nil, wantErr
-		},
-		newService: func(freshen.Config) (serviceRunner, error) {
-			newServiceCalled = true
-			return &fakeService{}, nil
-		},
-		runServer: func(mcpserver.RunOptions) error { return nil },
-	}
-
-	// Empty Root also exercises the default-to-"." branch; the scan fails
-	// before any filesystem work, so no real index is needed.
-	err := run(context.Background(), RunOptions{Root: ""}, d)
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("run error = %v, want wrapped %v", err, wantErr)
-	}
-	if newServiceCalled {
-		t.Error("newService must not be called after an initial-scan failure")
-	}
-}
-
-// TestRunNewServiceError surfaces a service-construction failure.
-func TestRunNewServiceError(t *testing.T) {
-	wantErr := errors.New("no index")
-	d := deps{
-		scan: okScan,
-		newService: func(freshen.Config) (serviceRunner, error) {
-			return nil, wantErr
-		},
-		runServer: func(mcpserver.RunOptions) error { return nil },
-	}
-
-	err := run(context.Background(), RunOptions{Root: t.TempDir()}, d)
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("run error = %v, want %v", err, wantErr)
-	}
-}
-
-// TestRunServiceStartError surfaces a Start failure and does not leave the
-// service stopped (Start failed before the defer was armed).
-func TestRunServiceStartError(t *testing.T) {
-	wantErr := errors.New("start failed")
-	fake := &fakeService{startErr: wantErr}
-	d := deps{
-		scan:       okScan,
-		newService: func(freshen.Config) (serviceRunner, error) { return fake, nil },
-		runServer:  func(mcpserver.RunOptions) error { return nil },
-	}
-
-	err := run(context.Background(), RunOptions{Root: t.TempDir()}, d)
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("run error = %v, want %v", err, wantErr)
-	}
-	if fake.stopped {
-		t.Error("Stop must not run when Start failed")
-	}
-}
-
-// TestRunCoHostsAndShutsDownCleanly drives the co-host goroutine and a
-// context-cancel shutdown with fakes, and asserts a zero goroutine-leak: the
-// MCP co-host goroutine the orchestrator spawned has fully unwound after Run
-// returns. The fake runServer blocks on the test context exactly as
-// ServeStdio blocks on stdin, so cancellation unwinds deterministically.
-func TestRunCoHostsAndShutsDownCleanly(t *testing.T) {
-	base := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	started := make(chan struct{})
-	serverReturned := make(chan struct{})
-	fake := &fakeService{}
-	d := deps{
-		scan:       okScan,
-		newService: func(freshen.Config) (serviceRunner, error) { return fake, nil },
-		runServer: func(mcpserver.RunOptions) error {
-			close(started)
-			<-ctx.Done() // mirror ServeStdio blocking until shutdown
-			close(serverReturned)
-			return nil
-		},
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, RunOptions{Root: t.TempDir(), MCP: true}, d) }()
-
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("co-host server was never started")
-	}
-	cancel()
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("run returned error on clean shutdown: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("run did not shut down after cancel")
-	}
-
-	select {
-	case <-serverReturned:
-	case <-time.After(2 * time.Second):
-		t.Fatal("co-host goroutine did not exit")
-	}
-
-	if !fake.started {
-		t.Error("service Start was not called")
-	}
-	if !fake.stopped {
-		t.Error("service Stop was not called on shutdown")
-	}
-	assertNoLeak(t, base)
-}
-
-// TestRunCoHostServerErrorTriggersShutdown covers the co-host goroutine's
-// error branch: when the MCP server returns an error, the goroutine cancels
-// the run context, so Run unwinds and stops the service.
-func TestRunCoHostServerErrorTriggersShutdown(t *testing.T) {
-	base := runtime.NumGoroutine()
-
-	fake := &fakeService{}
-	d := deps{
-		scan:       okScan,
-		newService: func(freshen.Config) (serviceRunner, error) { return fake, nil },
-		runServer: func(mcpserver.RunOptions) error {
-			return errors.New("mcp server crashed")
-		},
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		done <- run(context.Background(), RunOptions{Root: t.TempDir(), MCP: true}, d)
-	}()
-
-	select {
-	case err := <-done:
-		// The goroutine's cancel() drives a clean shutdown, so Run returns nil.
-		if err != nil {
-			t.Fatalf("run returned error, want nil after co-host self-cancel: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("co-host server error did not trigger shutdown")
-	}
-
-	if !fake.stopped {
-		t.Error("service Stop was not called after co-host error")
-	}
-	assertNoLeak(t, base)
-}
-
-// assertNoLeak polls until the live goroutine count returns to base, failing
-// if the orchestrator leaked the goroutines it was meant to manage. Polling
-// (rather than a single read) absorbs scheduler settle without asserting on
-// timing.
-func assertNoLeak(t *testing.T, base int) {
+func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.After(2 * time.Second)
-	for {
-		if runtime.NumGoroutine() <= base {
-			return
+	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("timed out waiting for: %s", what)
 		}
-		select {
-		case <-deadline:
-			t.Errorf("goroutine leak: have %d, want <= %d", runtime.NumGoroutine(), base)
-			return
-		case <-time.After(10 * time.Millisecond):
+	}
+}
+
+func TestRunFollowsEditsUntilStopped(t *testing.T) {
+	repo := scantest.NewRepo(t, map[string]string{"main.go": "package main\n\nfunc Hello() {}\n"})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	out, done := &lines{}, make(chan error, 1)
+	go func() { done <- Run(ctx, repo.Root, false, out) }()
+
+	eventually(t, "the first scan", func() bool { return out.has("watching for changes") })
+	if !freshen.InSession(repo.Root) {
+		t.Error("the index should be in session")
+	}
+	repo.Write("added/new.go", "package added\n\nfunc Added() {}\n")
+	eventually(t, "the update", func() bool { return out.has("index updated") })
+	if n := count(t, repo.Root, "SELECT COUNT(*) FROM sense_symbols WHERE name = 'Added'"); n != 1 {
+		t.Errorf("Added is in the index %d times, want 1", n)
+	}
+
+	stop()
+	if err := <-done; err != nil {
+		t.Errorf("Run = %v, want nil once stopped", err)
+	}
+	if freshen.InSession(repo.Root) {
+		t.Error("the index should be out of session once stopped")
+	}
+}
+
+func count(t *testing.T, root, query string) (n int) {
+	t.Helper()
+	idx, err := sqlite.Open(context.Background(), filepath.Join(root, ".sense", "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+	if err := idx.DB().QueryRow(query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestRunFailsWithoutAnIndex(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), file, false, io.Discard); err == nil || !strings.Contains(err.Error(), "initial scan") {
+		t.Errorf("Run = %v, want that the scan failed", err)
+	}
+}
+
+func TestBeginLeavesNothingOpenWhenItFails(t *testing.T) {
+	root := t.TempDir()
+	if _, _, _, err := begin(context.Background(), root); err == nil {
+		t.Error("without a .sense folder it should fail")
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".sense", "index.db"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := begin(context.Background(), root); err == nil || !strings.Contains(err.Error(), "open the index") {
+		t.Errorf("err = %v, want that the index does not open", err)
+	}
+	if freshen.InSession(root) {
+		t.Error("the session should have ended")
+	}
+}
+
+func TestRunEmbedsWhatChanges(t *testing.T) {
+	probe, err := embed.NewBundledEmbedder(0)
+	if err != nil {
+		t.Skipf("no embedding model: %v", err)
+	}
+	_ = probe.Close()
+	repo := scantest.NewRepo(t, map[string]string{"main.go": "package main\n\nfunc Hello() {}\n"})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	out, done := &lines{}, make(chan error, 1)
+	go func() { done <- Run(ctx, repo.Root, true, out) }()
+
+	eventually(t, "the embedding of the scan", func() bool { return out.has("1 symbols embedded") })
+	repo.Write("new.go", "package main\n\nfunc Added() {}\n\nfunc AddedToo() {}\n")
+	eventually(t, "the embedding of the change", func() bool { return out.has("2 symbols embedded") })
+	stop()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
+// After a failure or an update it checks again soon. When nothing changes, the
+// pause grows with the time a check takes.
+func TestChecksPauseLongerOnLargeRepos(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(context.Background())
+		begin, out := time.Now(), &lines{}
+		var at []time.Duration
+		check := func(context.Context) (bool, error) {
+			at = append(at, time.Since(begin))
+			switch len(at) {
+			case 1:
+				return false, errors.New("disk on fire")
+			case 2, 3:
+				return true, nil
+			case 4:
+				return false, nil
+			case 5:
+				time.Sleep(200 * time.Millisecond)
+				return false, nil
+			case 6:
+				time.Sleep(5 * time.Second)
+				return false, nil
+			}
+			stop()
+			return false, ctx.Err()
 		}
+		changes := make(chan struct{}, 1)
+		checkRepeatedly(ctx, check, changes, func(f string, a ...any) { _, _ = fmt.Fprintf(out, f, a...) })
+
+		want := []time.Duration{0, 2 * time.Second, 4 * time.Second, 6 * time.Second, 8 * time.Second, 12200 * time.Millisecond, 27200 * time.Millisecond}
+		if fmt.Sprint(at) != fmt.Sprint(want) {
+			t.Errorf("checks at %v, want %v", at, want)
+		}
+		if len(changes) != 1 {
+			t.Error("the changes should have been told")
+		}
+		if !out.has("disk on fire") {
+			t.Error("the failure should have been logged")
+		}
+	})
+}
+
+func TestEmbedsAfterTheScanAndAfterEachChange(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	changes, out, runs := make(chan struct{}, 1), &lines{}, 0
+	embedAfter(ctx, changes, func() (int, error) {
+		runs++
+		switch runs {
+		case 1:
+			changes <- struct{}{}
+			return 7, nil
+		case 2:
+			changes <- struct{}{}
+			return 0, errors.New("no model")
+		}
+		stop()
+		return 0, ctx.Err()
+	}, func(f string, a ...any) { _, _ = fmt.Fprintf(out, f+"\n", a...) })
+	if runs != 3 || !out.has("7 symbols embedded") || !out.has("embedding failed: no model") || out.has("canceled") {
+		t.Errorf("%d runs, log:\n%s", runs, out.text.String())
 	}
 }

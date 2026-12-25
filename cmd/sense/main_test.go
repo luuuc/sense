@@ -189,8 +189,8 @@ func TestRunScanCPUProfileAlreadyActive(t *testing.T) {
 }
 
 func TestRunScanWatchInitialScanError(t *testing.T) {
-	// --dir points at a regular file, so the watcher's initial scan can't create
-	// <file>/.sense and watch.Run returns an error fast (no blocking watcher).
+	// --dir points at a regular file, so the first scan cannot create .sense and
+	// watch.Run fails at once.
 	f := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
