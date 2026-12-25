@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luuuc/sense/internal/flock"
 	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/index"
 	"github.com/luuuc/sense/internal/scan"
@@ -408,5 +409,47 @@ func TestCheckLeavesALargeChangeToALaterOne(t *testing.T) {
 	p.MaxFiles = 0
 	if changed, err := p.Check(t.Context()); !changed || err != nil || p.Behind() != 0 {
 		t.Errorf("changed = %v, err = %v, behind = %d, want the update", changed, err, p.Behind())
+	}
+}
+
+// A file that the index refused is tried again though nothing on disk changed
+// since. It must be old enough for its dates to be trusted, or it would be read
+// again anyway.
+func TestAFileTheIndexRefusedIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	p := newCheckedProject(t, map[string]string{"a.rb": "class A\nend\n", "b.rb": "class B\nend\n"})
+	p.wantCheck(p.Checker, false, "A", "B")
+	p.write("a.rb", "class A2\nend\n")
+	time.Sleep(2100 * time.Millisecond)
+	for _, sql := range []string{
+		`CREATE TRIGGER refuse BEFORE INSERT ON sense_file_refs BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+		`DROP TRIGGER refuse`,
+	} {
+		if _, err := p.idx.DB().Exec(sql); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Check(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.wantCheck(p.Checker, false, "A2", "B")
+}
+
+// Every file looks new to the first check, which says nothing of how many the
+// index is behind.
+func TestAFirstCheckCutShortDoesNotKnowHowFarBehindItIs(t *testing.T) {
+	p := newCheckedProject(t, map[string]string{"a.rb": "class A\nend\n", "b.rb": "class B\nend\n"})
+	release, err := flock.Exclusive(context.Background(), scan.UpdateLock(filepath.Join(p.root, ".sense")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := p.Check(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the deadline", err)
+	}
+	if got := p.Behind(); got != -1 {
+		t.Errorf("behind = %d, want unknown", got)
 	}
 }

@@ -128,6 +128,10 @@ func TestLinkingReadsReportDamagedRows(t *testing.T) {
 			_, err := a.TypeLinks(ctx, []int64{1})
 			return err
 		}},
+		"SymbolIDs": {"sense_symbols", "1 AS file_id, NULL AS qualified, 1 AS id", func(a *sqlite.Adapter) error {
+			_, err := a.SymbolIDs(ctx, []int64{1})
+			return err
+		}},
 		"OutsideLinks": {"sense_symbols", "1 AS id, NULL AS name", func(a *sqlite.Adapter) error {
 			_, err := a.OutsideLinks(ctx)
 			return err

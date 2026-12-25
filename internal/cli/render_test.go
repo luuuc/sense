@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1094,5 +1095,27 @@ func TestRenderStatusHumanProfileNoLanguage(t *testing.T) {
 	// Should not contain "(primary:" when PrimaryLanguage is empty
 	if strings.Contains(out, "(primary:") {
 		t.Errorf("should not show primary when empty, got:\n%s", out)
+	}
+}
+
+// An index that cannot be read must not pass for a repo without dead code.
+func TestRunDeadQueryError(t *testing.T) {
+	dir := seedGraphProject(t)
+	degradeIndexColumn(t, dir, "sense_symbols", "line_start")
+	var stdout, stderr bytes.Buffer
+	code := RunDead(nil, IO{Stdout: &stdout, Stderr: &stderr, Dir: dir})
+	if code != ExitGeneralError || !strings.Contains(stderr.String(), "sense dead:") || stdout.Len() != 0 {
+		t.Errorf("exit = %d, stdout = %q, stderr = %q, want only the error", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestAnAnswerThatCannotBeEncodedIsAnError(t *testing.T) {
+	cio, stdout, stderr := newTestIO()
+	refuse := func(int) ([]byte, error) { return nil, errors.New("no such number") }
+	if code := printJSON(cio, "sense blast", refuse, 1); code != ExitGeneralError || stdout.Len() != 0 {
+		t.Errorf("exit = %d, stdout = %q, want exit %d and no output", code, stdout.String(), ExitGeneralError)
+	}
+	if got := stderr.String(); got != "sense blast: no such number\n" {
+		t.Errorf("stderr = %q", got)
 	}
 }

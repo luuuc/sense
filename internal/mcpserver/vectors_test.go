@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,5 +116,29 @@ func TestASearchDoesWithoutVectorsItCannotWrite(t *testing.T) {
 	s.d.embedBeforeSearch = works
 	if got := s.mode(); got != search.ModeHybrid {
 		t.Errorf("mode = %q, want hybrid once the model works", got)
+	}
+}
+
+// Through the server: a search finds by meaning what was written just before
+// it. The background embeds nothing here, so only the search can have done it.
+func TestASearchFindsByMeaningWhatWasJustWritten(t *testing.T) {
+	p := newLiveProject(t)
+	t.Setenv("SENSE_EMBEDDINGS", "true")
+	d := defaultDeps()
+	d.embedPending = func(context.Context, *sqlite.Adapter, string) (int, error) { return 0, nil }
+	s, h, cleanup, err := buildMCPServerWithDeps(RunOptions{Dir: p.Root}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	h.search = search.NewEngine(h.adapter, nil, embedtest.NewFakeEmbedder(embed.Dimensions))
+	h.current.vectors.engine = h.search
+	c := connect(t, s)
+	for _, name := range []string{"base", "fresh", "fresher"} { // the first search does what the scan left
+		p.Write(name+".rb", "class "+strings.ToUpper(name)+"\n  def go\n  end\nend\n")
+		wantAnswer(t, call(t, c, "sense_search", map[string]any{"query": "run the base"}), `"search_mode":"hybrid`)
+		if debt, err := h.adapter.EmbeddingDebtCount(context.Background()); debt != 0 || err != nil {
+			t.Errorf("after %s.rb: %d symbols the search could not find by meaning, %v", name, debt, err)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -346,5 +347,19 @@ func TestTheEngineLendsItsModel(t *testing.T) {
 	}
 	if _, err := engine.Embedder().Embed(context.Background(), nil); err == nil {
 		t.Error("expected an error from an engine without a model")
+	}
+}
+
+// A model that cannot be opened is an error for the borrower, not a panic, and
+// it is tried again the next time.
+func TestALentModelThatCannotBeOpenedIsAnError(t *testing.T) {
+	t.Setenv("SENSE_EMBEDDINGS", "true")
+	brokenModelCache(t)
+	a, dir := openEngineTestDB(t)
+	engine := search.BuildEngine(a, dir)
+	for range 2 {
+		if _, err := engine.Embedder().Embed(context.Background(), []embed.EmbedInput{{Snippet: "x"}}); err == nil || !strings.Contains(err.Error(), "open embedding model") {
+			t.Errorf("err = %v, want that the model does not open", err)
+		}
 	}
 }

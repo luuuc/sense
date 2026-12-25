@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -31,5 +32,38 @@ func TestAnImpatientConnectionDoesNotWaitForAWriter(t *testing.T) {
 	}
 	if waited := time.Since(start); waited > time.Second {
 		t.Errorf("waited %v", waited)
+	}
+}
+
+// A session of the older version may write while a new one starts. The upgrade
+// that it turns away must leave the index for the next try, version included.
+func TestAnUpgradeTurnedAwayByAWriterIsTriedAgain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the 5 s busy timeout")
+	}
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "index.db")
+	old, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = old.Close() }()
+	if _, err := old.DB().Exec(fmt.Sprintf("PRAGMA user_version = %d; BEGIN IMMEDIATE", sqlite.SchemaVersion-1)); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := sqlite.Open(ctx, path); !sqlite.IsBusy(err) {
+		t.Fatalf("opened %v, err = %v, want busy", a, err)
+	}
+	if _, err := old.DB().Exec("ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	if !a.Rebuilt {
+		t.Error("the older index passed for a current one")
 	}
 }

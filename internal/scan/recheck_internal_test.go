@@ -290,3 +290,47 @@ func TestAFileWhoseReferencesCannotBeStoredIsLeftForTheNextUpdate(t *testing.T) 
 		t.Errorf("failed = %v, %v, want nobody.rb", h.failed, err)
 	}
 }
+
+// An untouched file that mixes in a module gets its link when the module
+// appears, and loses it when the module goes, though nobody edited the file.
+func TestAnUntouchedFileFollowsTheModuleItMixesIn(t *testing.T) {
+	dir, idx := scanned(t, map[string]string{
+		"order.rb": "class Order\n  include Payable\nend\n",
+		"other.rb": "class Other\nend\n",
+	})
+	mixed := func() (n int) {
+		t.Helper()
+		if err := idx.DB().QueryRow(`SELECT count(*) FROM sense_edges e JOIN sense_symbols s ON s.id = e.source_id
+			JOIN sense_symbols t ON t.id = e.target_id
+			WHERE s.qualified = 'Order' AND t.qualified = 'Payable' AND e.kind = 'includes'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		name, text string
+		want       int
+	}{
+		{"the module appears", "module Payable\n  def pay\n  end\nend\n", 1},
+		{"the module goes", "module Refundable\nend\n", 0},
+	} {
+		h, err := updated(t, dir, idx, map[string]string{"payable.rb": tc.text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := mixed(); got != tc.want {
+			t.Errorf("%s: %d links from Order to Payable, want %d (rewrote %v)", tc.name, got, tc.want, h.rewritten())
+		}
+	}
+}
+
+func TestAnUpdateThatCannotLinkAMixinSaysSo(t *testing.T) {
+	dir, idx := scanned(t, map[string]string{"order.rb": "class Order\n  include Payable\nend\n", "other.rb": "class Other\nend\n"})
+	refuse(t, idx, "INSERT ON sense_edges WHEN NEW.kind = 'includes'")
+	if _, err := updated(t, dir, idx, map[string]string{"payable.rb": "module Payable\nend\n"}); err == nil {
+		t.Error("the update passed for complete without the link")
+	}
+	if owed, err := idx.HasUnfinishedFiles(context.Background()); !owed || err != nil {
+		t.Errorf("unfinished = %v, %v, want order.rb left for the next update", owed, err)
+	}
+}

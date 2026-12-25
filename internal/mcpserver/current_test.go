@@ -14,6 +14,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/luuuc/sense/internal/flock"
+	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/scan"
 	"github.com/luuuc/sense/internal/scan/scantest"
 	"github.com/luuuc/sense/internal/sqlite"
@@ -341,5 +342,61 @@ func TestServerNeedsTheConnectionsItWritesThrough(t *testing.T) {
 		if _, _, err := buildHandlers(RunOptions{Dir: p.Root}, d); err == nil || !strings.Contains(err.Error(), "no more connections") {
 			t.Errorf("open number %d fails: err = %v", fail, err)
 		}
+	}
+}
+
+// A folder nobody can write in, or whose lock cannot be taken, still gets
+// answers.
+func TestAServerThatCannotMarkItsSessionStillAnswers(t *testing.T) {
+	p := newLiveProject(t)
+	if err := os.Mkdir(filepath.Join(p.Root, ".sense", "session.lock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, _, stop := p.session()
+	p.Write("new.rb", "class Fresh\nend\n")
+	wantAnswer(t, call(t, c, "sense_graph", map[string]any{"symbol": "Fresh"}), "Fresh")
+	stop()
+}
+
+// No update may start under a query, or the query reads half of it and says
+// nothing.
+func TestNoUpdateStartsWhileAToolAnswers(t *testing.T) {
+	p := newLiveProject(t)
+	_, h, _ := p.session()
+	once, cancel := context.WithCancel(context.Background())
+	cancel()
+	locked := func() bool {
+		release, err := flock.Exclusive(once, scan.UpdateLock(filepath.Join(p.Root, ".sense")))
+		if err != nil {
+			return true
+		}
+		release()
+		return false
+	}
+	res, err := h.answer(context.Background(), toolReq(nil), func(*handlers, context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if !locked() {
+			t.Error("an update could start while the tool answers")
+		}
+		return mcp.NewToolResultText("done"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAnswer(t, res, "done")
+	if locked() {
+		t.Error("the answered query still keeps updates away")
+	}
+}
+
+// `sense setup --undo` deletes the index unless a session uses it.
+func TestAServerHoldsTheIndexUntilItStops(t *testing.T) {
+	p := newLiveProject(t)
+	_, _, stop := p.session()
+	if !freshen.InSession(p.Root) {
+		t.Error("the index looks unused while a server runs")
+	}
+	stop()
+	if freshen.InSession(p.Root) {
+		t.Error("the index looks used after the server stopped")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -131,4 +132,37 @@ func TestTwoSessionsNeverEmbedTheSameSymbol(t *testing.T) {
 	if int(embedded.Load()) != debt {
 		t.Errorf("%d symbols embedded, want each of the %d once", embedded.Load(), debt)
 	}
+}
+
+// Another process can write without the update lock, as when it embeds. A
+// rebuild that it turns away must leave the index as it was, and no lock.
+func TestARebuildThatIsTurnedAwayKeepsTheIndex(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for SQLite's 5 s busy timeout")
+	}
+	t.Parallel()
+	repo := scantest.NewRepo(t, map[string]string{"a.rb": "class A\nend\n"})
+	_, other := repo.Scan(scan.Options{})
+	defer func() { _ = other.Close() }()
+	if _, err := other.DB().Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	opts := quietOpts(repo.Root)
+	opts.Rebuild = true
+	if _, err := scan.Run(context.Background(), opts); !sqlite.IsBusy(err) || !strings.Contains(err.Error(), "rebuild index") {
+		t.Errorf("err = %v, want that the index is busy", err)
+	}
+	if _, err := other.DB().Exec("ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	if got := symbolCount(t, repo.Root); got != 1 {
+		t.Errorf("%d symbols left, want 1", got)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel() // try once
+	release, err := flock.Exclusive(cancelled, scan.UpdateLock(filepath.Join(repo.Root, ".sense")))
+	if err != nil {
+		t.Fatalf("the lock is still held: %v", err)
+	}
+	release()
 }

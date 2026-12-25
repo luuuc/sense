@@ -3,6 +3,7 @@ package tree
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -99,4 +100,31 @@ func TestAReadFailureStopsTheCheck(t *testing.T) {
 	}
 	_, err := os.Stat(p.dir)
 	p.must(err)
+}
+
+// A link that leads to itself cannot be followed, which is not the same as a
+// missing file: the rules it holds are unknown, so nothing is taken for new.
+func TestAnIgnoreFileThatCannotBeReadStopsTheCheck(t *testing.T) {
+	for _, rel := range []string{".senseignore", ".gitignore", "m/.gitignore"} {
+		t.Run(rel, func(t *testing.T) {
+			p := newProject(t, "a.rb", "m/b.rb")
+			opts := p.options()
+			rules, err := opts.Matcher(true)
+			p.must(err)
+			opts.Matcher = func(bool) (Matcher, error) { return rules, nil } // read before the disk failed
+			p.must(os.Symlink(filepath.Base(rel), p.path(rel)))
+			if diff, err := Check(p.dir, nil, opts); !errors.Is(err, syscall.ELOOP) {
+				t.Errorf("got %+v, %v, want the failure", diff, err)
+			}
+		})
+	}
+}
+
+// A folder that changed and cannot be listed again has not lost its files.
+func TestAChangedFolderThatCannotBeListedStopsTheCheck(t *testing.T) {
+	c := &check{dir: strings.Repeat("x", 2000)}
+	p := &partial{check: c, listed: map[string]map[string]bool{}, alive: map[string]bool{}}
+	if err := p.keepDir(entry{root, 2}, status{sig: 3, kind: folder}); !errors.Is(err, syscall.ENAMETOOLONG) {
+		t.Errorf("error = %v, want the failure", err)
+	}
 }

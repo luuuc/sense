@@ -274,3 +274,47 @@ func TestAnOpenPagerDoesNotHoldUpUpdates(t *testing.T) {
 		t.Error("nothing printed")
 	}
 }
+
+func TestSearchGoesOnWithoutAModelToEmbedWith(t *testing.T) {
+	p := newCurrentProject(t)
+	p.write(".sense/config.yml", "embeddings:\n  enabled: true\n")
+	p.write("bank.rb", "class Bank\nend\n")
+	cache := filepath.Join(t.TempDir(), "a file, not a folder")
+	if err := os.WriteFile(cache, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SENSE_CACHE_DIR", cache)
+	code, stdout, stderr := p.run(RunSearch, "Bank")
+	if code != ExitSuccess || !strings.Contains(stdout, "bank.rb") {
+		t.Errorf("exit %d: %s, want Bank found by keyword", code, stdout)
+	}
+	if !strings.Contains(stderr, "embed new symbols") {
+		t.Errorf("stderr = %q, want why the search went without meaning", stderr)
+	}
+}
+
+// No update may start under a command, or it reads half of it and says nothing.
+func TestNoUpdateStartsWhileACommandReads(t *testing.T) {
+	p := newCurrentProject(t)
+	once, cancel := context.WithCancel(context.Background())
+	cancel()
+	locked := func() bool {
+		release, err := flock.Exclusive(once, scan.UpdateLock(filepath.Join(p.dir, ".sense")))
+		if err != nil {
+			return true
+		}
+		release()
+		return false
+	}
+	_, done, err := openCurrentIndex(context.Background(), &IO{Stdout: io.Discard, Stderr: io.Discard, Dir: p.dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !locked() {
+		t.Error("an update could start while the command reads")
+	}
+	done()
+	if locked() {
+		t.Error("the command still keeps updates away")
+	}
+}

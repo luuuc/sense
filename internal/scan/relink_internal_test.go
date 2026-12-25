@@ -390,15 +390,20 @@ func (f *faultLinkingStore) PrepareEmbeddingTextStmt(ctx context.Context) (*sql.
 // Likewise no embedding is stored without a record of its text.
 func TestOutdatedEmbeddingsAreNeverKeptSilently(t *testing.T) {
 	ctx := context.Background()
-	for call, step := range map[string]func(*harness) error{
-		"FilesWithNewOutsideLinks": (*harness).dropOutdatedEmbeddings,
-		"EmbeddedTexts":            (*harness).dropOutdatedEmbeddings,
-		"SymbolsForFiles":          (*harness).dropOutdatedEmbeddings,
-		"DeleteEmbeddings":         (*harness).dropOutdatedEmbeddings,
-		"OutsideLinks":             (*harness).embedSymbols,
-		"PrepareEmbeddingTextStmt": (*harness).embedSymbols,
+	drop, embedAll := (*harness).dropOutdatedEmbeddings, (*harness).embedSymbols
+	for _, tc := range []struct {
+		name, call string
+		step       func(*harness) error
+	}{
+		{"finding the files", "FilesWithNewOutsideLinks", drop},
+		{"finding the texts", "EmbeddedTexts", drop},
+		{"finding the symbols", "SymbolsForFiles", drop},
+		{"dropping", "DeleteEmbeddings", drop},
+		{"counting links", "OutsideLinks", embedAll},
+		{"reading the texts again before writing", "SymbolsForFiles", embedAll},
+		{"recording the texts", "PrepareEmbeddingTextStmt", embedAll},
 	} {
-		t.Run(call, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			adapter := newOpenAdapter(t)
 			file, err := adapter.WriteFile(ctx, &model.File{Path: "a.rb", Language: "ruby"})
 			if err != nil {
@@ -415,16 +420,73 @@ func TestOutdatedEmbeddingsAreNeverKeptSilently(t *testing.T) {
 					}
 				}
 			}
-			h := newWalkHarness(&faultLinkingStore{adapter, call})
+			h := newWalkHarness(&faultLinkingStore{adapter, tc.call})
 			h.root = t.TempDir()
 			h.changedFileIDs = []int64{file}
 			h.senseDir = t.TempDir()
 			h.newPool = func(n int) (*embedPool, error) {
 				return newEmbedPool(func(int) (embed.Embedder, error) { return embedtest.NewFakeEmbedder(embed.Dimensions), nil }, n)
 			}
-			if err := step(h); !errors.Is(err, errLinking) {
+			if err := tc.step(h); !errors.Is(err, errLinking) {
 				t.Errorf("error = %v, want %v", err, errLinking)
 			}
 		})
+	}
+}
+
+// Only the resolver can tell that a class has another base when its last word is
+// the same. The files that use the class follow, also in an index from a version
+// that kept no references, where they are parsed again.
+func TestUsersOfAClassFollowItsNewBase(t *testing.T) {
+	before := map[string]string{
+		"shop.rb":  "module Shop\n  class Order\n    def ship\n    end\n  end\nend\n",
+		"store.rb": "module Store\n  class Order\n    def ship\n    end\n  end\nend\n",
+		"rush.rb":  "class Rush < Shop::Order\nend\n",
+		"user.rb":  "class User\n  def go\n    Rush.new.ship\n  end\nend\n",
+	}
+	for name, prepare := range map[string]string{
+		"references kept": ``,
+		"none kept":       `DELETE FROM sense_file_refs`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, idx := scanned(t, before)
+			if _, err := idx.DB().Exec(prepare); err != nil {
+				t.Fatal(err)
+			}
+			h, err := updated(t, dir, idx, map[string]string{"rush.rb": "class Rush < Store::Order\nend\n"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var target string
+			if err := idx.DB().QueryRow(`SELECT group_concat(t.qualified) FROM sense_edges e JOIN sense_symbols s ON s.id = e.source_id
+				JOIN sense_symbols t ON t.id = e.target_id WHERE s.qualified = 'User#go' AND t.name = 'ship'`).Scan(&target); err != nil {
+				t.Fatal(err)
+			}
+			if target != "Store::Order#ship" {
+				t.Errorf("User#go calls %q, want Store::Order#ship (rewrote %v)", target, h.rewritten())
+			}
+		})
+	}
+}
+
+// A user of the class whose links cannot be written stays marked, or the next
+// update finds its text unchanged and never links it again.
+func TestAUserThatCannotFollowANewBaseIsLeftForTheNextUpdate(t *testing.T) {
+	dir, idx := scanned(t, map[string]string{
+		"shop.rb":  "module Shop\n  class Order\n    def ship\n    end\n  end\nend\n",
+		"store.rb": "module Store\n  class Order\n    def ship\n    end\n  end\nend\n",
+		"rush.rb":  "class Rush < Shop::Order\nend\n",
+		"user.rb":  "class User\n  def go\n    Rush.new.ship\n  end\nend\n",
+	})
+	if _, err := idx.DB().Exec(`DELETE FROM sense_file_refs`); err != nil {
+		t.Fatal(err)
+	}
+	refuse(t, idx, "INSERT ON sense_file_refs WHEN NEW.file_id = (SELECT id FROM sense_files WHERE path = 'user.rb')")
+	h, err := updated(t, dir, idx, map[string]string{"rush.rb": "class Rush < Store::Order\nend\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owed, err := idx.HasUnfinishedFiles(context.Background()); !owed || err != nil {
+		t.Errorf("failed = %v, unfinished = %v, %v, want user.rb left", h.failed, owed, err)
 	}
 }
