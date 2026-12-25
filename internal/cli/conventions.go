@@ -89,16 +89,9 @@ func RunConventions(args []string, cio IO) int {
 			}
 		}
 		mcpio.BuildConventionsSummary(&resp)
-		out, err := mcpio.MarshalConventions(resp)
-		if err != nil {
-			_, _ = fmt.Fprintf(cio.Stderr, "sense conventions: %v\n", err)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-	} else {
-		RenderConventionsHuman(cio.Stdout, results)
+		return printJSON(cio, "sense conventions", mcpio.MarshalConventions, resp)
 	}
-
+	RenderConventionsHuman(cio.Stdout, results)
 	return ExitSuccess
 }
 

@@ -43,10 +43,7 @@ func take(ctx context.Context, path string, how int) (release func(), err error)
 func wait(ctx context.Context, f *os.File, how int) error {
 	for retry := firstRetry; ; retry = min(2*retry, lastRetry) {
 		err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			return err
 		}
 		select {

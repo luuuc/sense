@@ -142,13 +142,7 @@ func RunGraph(args []string, cio IO) int {
 	resp := mcpio.BuildFullGraphResponse(ctx, gr, lookup, buildReq)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalGraph(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense graph:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense graph", mcpio.MarshalGraph, resp)
 	}
 	RenderGraphHuman(cio.Stdout, resp)
 	return ExitSuccess

@@ -102,11 +102,7 @@ func RunSearch(args []string, cio IO) int {
 
 	resp := buildSearchResponse(results, pathByID, meta)
 
-	counters, err := sqlite.OpenImpatient(filepath.Join(cio.Dir, ".sense", "index.db"))
-	if err != nil {
-		_, _ = fmt.Fprintln(cio.Stderr, "sense search:", err)
-		return ExitGeneralError
-	}
+	counters := sqlite.OpenImpatient(filepath.Join(cio.Dir, ".sense", "index.db"))
 	defer func() { _ = counters.Close() }()
 	tracker := metrics.NewTracker(counters)
 	defer tracker.Close()
@@ -131,13 +127,7 @@ func RunSearch(args []string, cio IO) int {
 		resp.SenseMetrics.TextFallbackFired)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalSearch(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense search:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense search", mcpio.MarshalSearch, resp)
 	}
 	RenderSearchHuman(cio.Stdout, resp)
 	return ExitSuccess

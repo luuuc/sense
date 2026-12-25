@@ -135,11 +135,7 @@ func buildHandlers(opts RunOptions, d deps) (*handlers, func(), error) {
 	warnModelMismatch(ctx, adapter, diag)
 
 	engine := search.BuildEngine(adapter, dir)
-	counters, err := sqlite.OpenImpatient(filepath.Join(dir, ".sense", "index.db"))
-	if err != nil {
-		_ = adapter.Close()
-		return nil, nil, fmt.Errorf("sense mcp: %w", err)
-	}
+	counters := sqlite.OpenImpatient(filepath.Join(dir, ".sense", "index.db"))
 	cur, err := newCurrent(ctx, dir, engine, d)
 	if err != nil {
 		_ = counters.Close()

@@ -16,10 +16,7 @@ func TestAnImpatientConnectionDoesNotWaitForAWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = writer.Close() }()
-	db, err := sqlite.OpenImpatient(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := sqlite.OpenImpatient(path)
 	defer func() { _ = db.Close() }()
 	const count = `INSERT INTO sense_metrics (key, value) VALUES ('queries', 1) ON CONFLICT(key) DO UPDATE SET value = value + 1`
 	if _, err := db.Exec(count); err != nil {

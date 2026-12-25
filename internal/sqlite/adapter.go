@@ -422,12 +422,10 @@ func dsn(path string, busy time.Duration) string {
 }
 
 // OpenImpatient opens the database at path for a caller that would rather fail
-// than wait for another writer. It leaves the schema as it is.
-func OpenImpatient(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", dsn(path, 0))
-	if err != nil {
-		return nil, fmt.Errorf("sqlite open: %w", err)
-	}
+// than wait for another writer. It leaves the schema as it is. What is wrong with
+// the database shows when it is used.
+func OpenImpatient(path string) *sql.DB {
+	db, _ := sql.Open("sqlite", dsn(path, 0)) // fails only for an unregistered driver
 	db.SetMaxOpenConns(maxOpenConns)
-	return db, nil
+	return db
 }

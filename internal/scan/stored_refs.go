@@ -45,11 +45,7 @@ type storedFile struct {
 
 // storeRefs keeps the references of a file just written.
 func (h *harness) storeRefs(fileID int64, fr *fileResult) error {
-	data, err := encodeRefs(fr)
-	if err != nil {
-		return fmt.Errorf("encode references: %w", err)
-	}
-	if err := h.idx.SetFileRefs(h.ctx, fileID, fr.Hash, data); err != nil {
+	if err := h.idx.SetFileRefs(h.ctx, fileID, fr.Hash, encodeRefs(fr)); err != nil {
 		return fmt.Errorf("store references: %w", err)
 	}
 	return nil
@@ -57,9 +53,9 @@ func (h *harness) storeRefs(fileID int64, fr *fileResult) error {
 
 // encodeRefs returns nothing for a file that is not UTF-8, whose names JSON would
 // alter. An update parses that one again.
-func encodeRefs(fr *fileResult) ([]byte, error) {
+func encodeRefs(fr *fileResult) []byte {
 	if !utf8.Valid(fr.Source) {
-		return []byte{}, nil
+		return []byte{}
 	}
 	refs := storedRefs{Symbols: make([]storedSymbol, len(fr.Symbols)), Edges: make([]extract.EmittedEdge, len(fr.Edges))}
 	for i, s := range fr.Symbols {
@@ -69,16 +65,13 @@ func encodeRefs(fr *fileResult) ([]byte, error) {
 		refs.Usings, e.Usings = e.Usings, nil
 		refs.Edges[i] = e
 	}
+	// Neither memory nor these types can fail. What cannot be decoded is parsed
+	// again anyway; see loadStored.
 	var out bytes.Buffer
-	w, err := flate.NewWriter(&out, flate.DefaultCompression)
-	if err != nil {
-		return nil, err
-	}
-	if err := json.NewEncoder(w).Encode(refs); err != nil {
-		return nil, err
-	}
-	err = w.Close()
-	return out.Bytes(), err
+	w, _ := flate.NewWriter(&out, flate.DefaultCompression)
+	_ = json.NewEncoder(w).Encode(refs)
+	_ = w.Close()
+	return out.Bytes()
 }
 
 func decodeRefs(data []byte) (*fileResult, error) {

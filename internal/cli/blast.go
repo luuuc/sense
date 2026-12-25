@@ -146,13 +146,7 @@ func runBlastDiff(cio IO, opts blastOptions) int {
 	resp := mcpio.BuildDiffBlastResponse(ctx, opts.Diff, results, lookup, nil)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalBlast(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense blast:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense blast", mcpio.MarshalBlast, resp)
 	}
 	RenderBlastHuman(cio.Stdout, resp)
 	return ExitSuccess
@@ -246,13 +240,7 @@ func runBlastSymbol(cio IO, opts blastOptions) int {
 	resp := mcpio.BuildBlastResponse(ctx, result, lookup, nil)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalBlast(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense blast:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense blast", mcpio.MarshalBlast, resp)
 	}
 	RenderBlastHuman(cio.Stdout, resp)
 	return ExitSuccess

@@ -87,9 +87,6 @@ func (c *current) close() {
 // answer runs a tool on an up-to-date index, or adds to its result why the
 // index may not be.
 func (h *handlers) answer(ctx context.Context, req mcp.CallToolRequest, handle func(*handlers, context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error)) (*mcp.CallToolResult, error) {
-	if h.current == nil {
-		return handle(h, ctx, req)
-	}
 	release, err := h.current.catchUp(ctx, req.Params.Name == "sense_search")
 	defer release()
 	res, herr := handle(h, ctx, req)

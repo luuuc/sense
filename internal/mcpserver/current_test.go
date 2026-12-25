@@ -306,10 +306,7 @@ func TestACheckTurnedAwayByAWriterIsTriedAgain(t *testing.T) {
 	if _, err := other.DB().Exec("BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
-	impatient, err := sqlite.OpenImpatient(filepath.Join(p.Root, ".sense", "index.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	impatient := sqlite.OpenImpatient(filepath.Join(p.Root, ".sense", "index.db"))
 	_, busy := impatient.Exec("BEGIN IMMEDIATE")
 	_, _ = other.DB().Exec("ROLLBACK")
 	_ = impatient.Close()

@@ -41,10 +41,10 @@ type Checker struct {
 	mu    sync.Mutex // one check at a time
 	state *tree.State
 	// version is that of state in the index, 0 before the first one.
-	version       int64
-	started       bool
-	matcher       *ignore.Matcher
-	maxFileSizeKB int
+	version int64
+	started bool
+	matcher *ignore.Matcher
+	config  *config.Config // that of the last comparison
 
 	behind atomic.Int64 // see Behind
 }
@@ -140,12 +140,12 @@ func (c *Checker) load(ctx context.Context) error {
 }
 
 func (c *Checker) compare() (*tree.Diff, error) {
-	cfg, err := config.Load(c.root)
-	if err != nil {
+	var err error
+	if c.config, err = config.Load(c.root); err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 	diff, err := tree.Check(c.root, c.state, tree.Options{
-		Key:     treeKey(cfg.Scan.MaxFileSizeKB),
+		Key:     treeKey(c.config.Scan.MaxFileSizeKB),
 		Source:  func(rel string) bool { return extract.ForExtension(filepath.Ext(rel)) != nil },
 		Matcher: c.loadMatcher,
 	})
@@ -178,15 +178,11 @@ func (c *Checker) loadMatcher(changed bool) (tree.Matcher, error) {
 }
 
 func (c *Checker) readRules() error {
-	cfg, err := config.Load(c.root)
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
-	m, err := ignore.Build(c.root, cfg.Ignore)
+	m, err := ignore.Build(c.root, c.config.Ignore)
 	if err != nil {
 		return fmt.Errorf("build ignore matcher: %w", err)
 	}
-	c.matcher, c.maxFileSizeKB = m, cfg.Scan.MaxFileSizeKB
+	c.matcher = m
 	return nil
 }
 
@@ -210,7 +206,7 @@ func (c *Checker) update(ctx context.Context, diff *tree.Diff) (changed bool, er
 		Root:          c.root,
 		Idx:           c.idx,
 		Matcher:       c.matcher,
-		MaxFileSizeKB: c.maxFileSizeKB,
+		MaxFileSizeKB: c.config.Scan.MaxFileSizeKB,
 		Output:        io.Discard,
 		Warnings:      io.Discard,
 		Changed:       diff.Changed,

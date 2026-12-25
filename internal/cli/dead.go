@@ -73,13 +73,7 @@ func RunDead(args []string, cio IO) int {
 	resp := mcpio.BuildUnreferencedResponse(result.Findings, result.TotalSymbols, opts.Limit)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalUnreferenced(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense dead:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense dead", mcpio.MarshalUnreferenced, resp)
 	}
 
 	RenderUnreferencedHuman(cio.Stdout, resp)

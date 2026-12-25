@@ -94,6 +94,17 @@ func openCurrentIndex(ctx context.Context, cio *IO) (adapter *sqlite.Adapter, do
 	}, nil
 }
 
+// printJSON prints the --json answer of a command, and returns its exit code.
+func printJSON[T any](cio IO, command string, marshal func(T) ([]byte, error), answer T) int {
+	out, err := marshal(answer)
+	if err != nil {
+		_, _ = fmt.Fprintf(cio.Stderr, "%s: %v\n", command, err)
+		return ExitGeneralError
+	}
+	_, _ = fmt.Fprintln(cio.Stdout, string(out))
+	return ExitSuccess
+}
+
 // catchUp updates the index if files changed, and keeps other updates away until
 // release.
 func catchUp(ctx context.Context, adapter *sqlite.Adapter, cio IO) (release func()) {
