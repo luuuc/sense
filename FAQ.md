@@ -66,31 +66,27 @@ Yes. Run `sense setup` again after a Sense upgrade to refresh the integration fi
 
 ### After setup, what do I have to do?
 
-Nothing. This is the whole point. The MCP server your editor already launches watches your working tree with a debounced filesystem watcher and re-indexes changed files in the background, off the request path. This happens whether the edit came from your AI, your own editor, a `git pull`, or a branch switch.
+Nothing. This is the whole point. Before each answer, the MCP server your editor already launches checks which files changed and re-indexes them. This happens whether the edit came from your AI, your own editor, a `git pull`, or a branch switch.
 
 ### Do I need to run `sense scan` again or keep a `--watch` running?
 
-No. There is no second process to start and no `--watch` to remember. The MCP server handles incremental indexing for the life of the editor session. `sense scan --watch` exists for terminal-only / no-MCP workflows, but you do not need it alongside an editor.
+No. There is no second process to start and no `--watch` to remember. The MCP server and the terminal commands bring the index up to date before they answer. `sense scan --watch` only does that work ahead of the questions, by checking the files every 2 seconds, less often on large repos.
 
 ### What if I query a file I just edited a moment ago?
 
-The server repairs just that file inline before answering, so an edit is never missed even if the background watcher has not caught up yet.
+The edit is in the answer. The server checks the files when you ask, not before.
 
 ### What happens when I switch git branches?
 
-The server re-indexes once from a `git diff` rather than reacting to every changed file individually.
+The next question re-indexes the files that differ, which usually takes a second or two. After a switch across hundreds of commits on a large repo it can take longer. An answer waits up to 10 seconds, then Sense answers from the index it has and says that it may be out of date. The update goes on, so ask again a moment later.
 
 ### Can I run two editor windows or an editor plus a terminal `sense scan --watch`?
 
-Yes. A single-writer lock means only one process indexes at a time. The others serve reads without double-indexing.
+Yes, as many as you want. Each one can update the index. They take turns, and none does the work of another again.
 
-### How do I turn the background watcher off?
+### What do `watch: false` and `SENSE_WATCH=false` do?
 
-Set `watch: false` in `.sense/config.yml`, or `SENSE_WATCH=false` in the environment of `sense mcp`. The index then stops following your edits, so run `sense scan` to refresh it.
-
-### Why does Sense hold so many files open on macOS?
-
-The watcher holds every file in the folders it watches open. With a large repository, or many worktrees open at once, that can exhaust the system's limits. Turn the watcher off, as described above.
+Nothing any more. They turned off a file watcher that Sense no longer has. You can leave them in place or remove them. `watch_debounce_ms` has no effect either.
 
 ### Should I commit `.sense/` to git?
 
