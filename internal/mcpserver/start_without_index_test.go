@@ -147,8 +147,8 @@ func TestServerReportsBuildFailureAfterScan(t *testing.T) {
 			t.Errorf("call %d after a failed build: %q", i+1, resultText(t, res))
 		}
 	}
-	if opens != 5 {
-		t.Errorf("index opened %d times, want 5 (startup, probe, failed build, retry probe, retry build; the last call reuses)", opens)
+	if opens != 6 {
+		t.Errorf("index opened %d times, want 6 (startup, probe, failed build, retry probe, retry build with its writer; the last call reuses)", opens)
 	}
 }
 

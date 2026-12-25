@@ -16,7 +16,7 @@ import (
 
 // An agent started in a fresh git worktree, with no index there yet, gets
 // the main checkout's index at once instead of "being built", and the
-// background scan leaves no file reading as stale.
+// first query leaves no file reading as stale.
 func TestServerInFreshWorktreeServesMainIndexAtOnce(t *testing.T) {
 	hermeticEnv(t)
 	repo := scantest.NewRepo(t, nil)
@@ -46,13 +46,8 @@ func TestServerInFreshWorktreeServesMainIndexAtOnce(t *testing.T) {
 	}
 	defer cleanup()
 
-	// The background scan clears the copy's stale mark on main.go.
-	deadline := time.Now().Add(10 * time.Second)
-	for stale(t, wt, "main.go") {
-		if time.Now().After(deadline) {
-			t.Fatal("main.go still stale 10s after start: the background scan never restamped it")
-		}
-		time.Sleep(20 * time.Millisecond)
+	if stale(t, wt, "main.go") {
+		t.Error("main.go still reads as stale after the first query")
 	}
 }
 

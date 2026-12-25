@@ -47,10 +47,6 @@ func (h *handlers) handleGraph(ctx context.Context, req mcp.CallToolRequest) (*m
 		return errResult, nil
 	}
 
-	// Read-repair: refresh any stale touched files before resolving, so a
-	// just-edited symbol is visible even before the debounced watcher fires.
-	snap := h.repairAndSnapshot(ctx)
-
 	match, err := h.resolveSymbol(ctx, "sense_graph", params.symbol, params.fileHint)
 	if err != nil {
 		if re, ok := err.(*resolveError); ok {
@@ -64,7 +60,7 @@ func (h *handlers) handleGraph(ctx context.Context, req mcp.CallToolRequest) (*m
 		return nil, err
 	}
 
-	h.shapeGraphResponse(ctx, &resp, gr, params, snap)
+	h.shapeGraphResponse(ctx, &resp, gr, params)
 
 	out, err := mcpio.MarshalGraphCompactDirectional(resp, params.direction)
 	if err != nil {
@@ -176,7 +172,7 @@ func (h *handlers) buildGraphResponse(ctx context.Context, match cli.Match, p gr
 // shapeGraphResponse applies the presentation steps that run after the query:
 // edge compaction, seen-symbol tracking, metrics, the coverage note, the
 // freshness footer, next-step hints, and the token budget.
-func (h *handlers) shapeGraphResponse(ctx context.Context, resp *mcpio.GraphResponse, gr *model.GraphResult, p graphParams, snap *staleSnapshot) {
+func (h *handlers) shapeGraphResponse(ctx context.Context, resp *mcpio.GraphResponse, gr *model.GraphResult, p graphParams) {
 	if len(resp.Edges.CalledBy) > compactEdgeKeepCount {
 		compactCallEdges(resp.Edges.CalledBy)
 	}
@@ -194,7 +190,7 @@ func (h *handlers) shapeGraphResponse(ctx context.Context, resp *mcpio.GraphResp
 		resp.CoverageNote = "Graph edges from indexed source files — may miss callers in examples/, scripts/, or macro-generated code"
 	}
 
-	resp.Freshness = computeFreshness(ctx, h.db, h.dir, false, h.watchState, snap)
+	resp.Freshness = computeFreshness(ctx, h.db, h.staleFiles())
 	resp.NextSteps = graphHints(*resp, p.direction)
 
 	// Collapse deeper-layer edges the session already received — runs

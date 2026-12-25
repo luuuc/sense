@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	mcp "github.com/mark3labs/mcp-go/mcp"
 
@@ -186,7 +185,7 @@ func TestComputeFreshness(t *testing.T) {
 	ts := setupTestServer(t)
 	ctx := context.Background()
 
-	f := computeFreshness(ctx, ts.handlers.db, ts.handlers.dir, false, nil, nil)
+	f := computeFreshness(ctx, ts.handlers.db, nil)
 	if f == nil {
 		t.Fatal("computeFreshness returned nil")
 	}
@@ -199,20 +198,9 @@ func TestComputeFreshnessWithMaxMtime(t *testing.T) {
 	ts := setupTestServer(t)
 	ctx := context.Background()
 
-	f := computeFreshness(ctx, ts.handlers.db, ts.handlers.dir, true, nil, nil)
+	f := computeFreshness(ctx, ts.handlers.db, nil)
 	if f == nil {
 		t.Fatal("computeFreshness returned nil")
-	}
-}
-
-func TestCountStaleFiles(t *testing.T) {
-	ts := setupTestServer(t)
-	ctx := context.Background()
-
-	count := len(scanStaleFiles(ctx, ts.handlers.db, ts.handlers.dir).staleRels)
-	// Files in test dir probably all non-existent -> should be counted
-	if count < 0 {
-		t.Errorf("scanStaleFiles returned negative: %d", count)
 	}
 }
 
@@ -577,26 +565,6 @@ func TestBuildStructureCoverage(t *testing.T) {
 	}
 }
 
-func TestCountStaleFilesWithRealDir(t *testing.T) {
-	ts := setupTestServer(t)
-	ctx := context.Background()
-
-	snap := scanStaleFiles(ctx, ts.handlers.db, ts.handlers.dir)
-	if len(snap.staleRels) > 0 && snap.maxMtime == nil {
-		t.Error("scanStaleFiles returned stale files but nil maxMtime")
-	}
-}
-
-func TestComputeFreshnessWithNoWatch(t *testing.T) {
-	ts := setupTestServer(t)
-	ctx := context.Background()
-
-	f := computeFreshness(ctx, ts.handlers.db, ts.handlers.dir, true, nil, nil)
-	if f != nil && f.Watching != nil && *f.Watching {
-		t.Error("freshness should not report watching when no WatchState is provided")
-	}
-}
-
 func TestHandleBlastMissingSymbol(t *testing.T) {
 	ts := setupTestServer(t)
 	ctx := context.Background()
@@ -787,47 +755,6 @@ func TestHandleBlastBothParams(t *testing.T) {
 	}
 }
 
-// TestComputeFreshnessWatchState verifies that computeFreshness reports
-// watching status when a WatchState is supplied.
-func TestComputeFreshnessWatchState(t *testing.T) {
-	ts := setupTestServer(t)
-	ctx := context.Background()
-
-	ws := &mcpio.WatchState{}
-	ws.Set(true, time.Now().Add(-time.Hour))
-
-	f := computeFreshness(ctx, ts.handlers.db, ts.handlers.dir, false, ws, nil)
-	if f == nil {
-		t.Fatal("computeFreshness returned nil")
-	}
-	if f.Watching == nil || !*f.Watching {
-		t.Error("expected Watching=true when WatchState reports active")
-	}
-	if f.WatchSince == nil {
-		t.Error("expected WatchSince to be set")
-	}
-}
-
-func TestComputeFreshnessSurfacesUpdateAndPending(t *testing.T) {
-	ts := setupTestServer(t)
-	ctx := context.Background()
-
-	ws := &mcpio.WatchState{}
-	ws.Set(true, time.Now().Add(-time.Hour))
-	ws.SetIndexed(time.Now(), 5)
-
-	f := computeFreshness(ctx, ts.handlers.db, ts.handlers.dir, false, ws, nil)
-	if f == nil {
-		t.Fatal("computeFreshness returned nil")
-	}
-	if f.LastUpdate == nil || f.IndexUpdateAgeSeconds == nil {
-		t.Error("expected last_update/age to be set from the watcher's last re-index")
-	}
-	if f.Pending == nil || *f.Pending != 5 {
-		t.Errorf("expected pending=5, got %v", f.Pending)
-	}
-}
-
 // TestComputeFreshnessEmptyDB verifies that computeFreshness returns nil
 // when the database contains no indexed files.
 func TestComputeFreshnessEmptyDB(t *testing.T) {
@@ -843,87 +770,9 @@ func TestComputeFreshnessEmptyDB(t *testing.T) {
 	}
 	defer func() { _ = adapter.Close() }()
 
-	f := computeFreshness(ctx, adapter.DB(), dir, false, nil, nil)
+	f := computeFreshness(ctx, adapter.DB(), nil)
 	if f != nil {
 		t.Errorf("expected nil for empty DB, got %+v", f)
-	}
-}
-
-// TestCountStaleFilesWithMtime creates real files on disk and verifies
-// that countStaleFiles detects them as stale and reports maxMtime.
-func TestCountStaleFilesWithMtime(t *testing.T) {
-	dir := t.TempDir()
-	senseDir := filepath.Join(dir, ".sense")
-	if err := os.MkdirAll(senseDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, filepath.Join(senseDir, "stale.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adapter.Close() }()
-
-	// Create a real file
-	srcDir := filepath.Join(dir, "src")
-	if err := os.MkdirAll(srcDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srcFile := filepath.Join(srcDir, "main.go")
-	if err := os.WriteFile(srcFile, []byte("package main"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Index it with an old timestamp
-	oldTime := time.Now().Add(-24 * time.Hour)
-	fid, err := adapter.WriteFile(ctx, &model.File{
-		Path:      "src/main.go",
-		Language:  "go",
-		Hash:      "abc",
-		Symbols:   1,
-		IndexedAt: oldTime,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = adapter.WriteSymbol(ctx, &model.Symbol{
-		FileID: fid, Name: "main", Qualified: "main.main",
-		Kind: "function", LineStart: 1, LineEnd: 1,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	snap := scanStaleFiles(ctx, adapter.DB(), dir)
-	if len(snap.staleRels) != 1 {
-		t.Errorf("expected 1 stale file, got %d", len(snap.staleRels))
-	}
-	if snap.maxMtime == nil {
-		t.Fatal("expected non-nil maxMtime when stale files exist")
-	}
-}
-
-func TestCountStaleFilesClosedDB(t *testing.T) {
-	dir := t.TempDir()
-	senseDir := filepath.Join(dir, ".sense")
-	if err := os.MkdirAll(senseDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	adapter, err := sqlite.Open(ctx, filepath.Join(senseDir, "closed.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Close DB before sweeping
-	_ = adapter.Close()
-
-	snap := scanStaleFiles(ctx, adapter.DB(), dir)
-	if len(snap.staleRels) != 0 {
-		t.Errorf("expected 0 stale files with closed DB, got %d", len(snap.staleRels))
-	}
-	if snap.maxMtime != nil {
-		t.Error("expected nil maxMtime with closed DB")
 	}
 }
 

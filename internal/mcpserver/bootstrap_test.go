@@ -15,14 +15,12 @@ import (
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
-// hermeticEnv disables embeddings and the background watcher so a build
-// exercises the bootstrap branches without ONNX, a writer lock, or
-// background goroutines. The rebuild path runs a real scan, which stays
+// hermeticEnv disables embeddings so a build exercises the bootstrap branches
+// without ONNX. The rebuild path runs a real scan, which stays
 // ONNX-free only while SENSE_EMBEDDINGS is off.
 func hermeticEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("SENSE_EMBEDDINGS", "false")
-	t.Setenv("SENSE_WATCH", "false")
 }
 
 // symbolCount reports how many symbols with the given name are in the index
@@ -135,73 +133,12 @@ func TestResolveDiagDefaultsToStderr(t *testing.T) {
 	}
 }
 
-// TestBuildMCPServerHostsBackgroundWatcher covers the self-hosted freshening
-// branch: with no external watcher (WatchState nil) and watching enabled, the
-// server starts its own freshen.Service so the index stays current for the
-// session. Embeddings are off, so the Service runs ONNX-free; cleanup stops
-// it deterministically.
-func TestBuildMCPServerHostsBackgroundWatcher(t *testing.T) {
-	t.Setenv("SENSE_EMBEDDINGS", "false")
-	t.Setenv("SENSE_WATCH", "true")
-
-	repo := scantest.NewRepo(t, map[string]string{
-		"main.go": "package main\n\nfunc Hello() {}\n",
-	})
-	repo.Scan(scan.Options{})
-
-	s, h, cleanup, err := buildMCPServer(RunOptions{Dir: repo.Root})
-	if err != nil {
-		t.Fatalf("buildMCPServer: %v", err)
-	}
-	defer cleanup()
-
-	if s == nil {
-		t.Fatal("expected a server")
-	}
-	if h.freshen == nil {
-		t.Error("expected the server to host its own freshen.Service when watching is enabled")
-	}
-}
-
-// TestBuildMCPServerDegradesWhenWatcherUnavailable covers the graceful
-// degrade branch: watching is enabled, but the freshen.Service cannot be
-// constructed (here, a malformed config.yml fails its config load). The
-// server warns and still builds, serving queries read-only without auto
-// refresh.
-func TestBuildMCPServerDegradesWhenWatcherUnavailable(t *testing.T) {
-	t.Setenv("SENSE_EMBEDDINGS", "false")
-	t.Setenv("SENSE_WATCH", "true")
-
-	repo := scantest.NewRepo(t, map[string]string{
-		"main.go": "package main\n\nfunc Hello() {}\n",
-	})
-	repo.Scan(scan.Options{})
-	// Malformed config.yml: cli.OpenIndex still works (it only opens sqlite),
-	// but freshen.NewService's config load fails, so the watcher is skipped.
-	repo.Write(filepath.Join(".sense", "config.yml"), "ignore: [unterminated\n")
-
-	s, h, cleanup, err := buildMCPServer(RunOptions{Dir: repo.Root})
-	if err != nil {
-		t.Fatalf("buildMCPServer should degrade, not error: %v", err)
-	}
-	defer cleanup()
-
-	if s == nil {
-		t.Fatal("expected a server even when the watcher is unavailable")
-	}
-	if h.freshen != nil {
-		t.Error("freshen.Service should be nil when it could not be constructed")
-	}
-}
-
-// TestBuildMCPServerOneShotEmbedFallback covers the one-shot background embed
-// branch: embeddings are enabled, but no freshen.Service runs (watching off)
-// and no external watcher owns the index, so the server itself closes the
-// embedding debt once and upgrades search to hybrid in place. This path needs
+// TestBuildMCPServerEmbedsWhatTheScanLeft covers the background embed: with
+// embeddings enabled, the server closes the embedding debt of the index. This path needs
 // the bundled embedder (real ONNX inference), so it skips when the model is
 // unavailable, mirroring the other embedding-path tests. It runs under the
 // coverage gate's onnx_integration build, which fetches the model.
-func TestBuildMCPServerOneShotEmbedFallback(t *testing.T) {
+func TestBuildMCPServerEmbedsWhatTheScanLeft(t *testing.T) {
 	probe, err := embed.NewBundledEmbedder(0)
 	if err != nil {
 		t.Skipf("bundled embedder unavailable: %v", err)
@@ -209,10 +146,9 @@ func TestBuildMCPServerOneShotEmbedFallback(t *testing.T) {
 	_ = probe.Close()
 
 	t.Setenv("SENSE_EMBEDDINGS", "true")
-	t.Setenv("SENSE_WATCH", "false") // no Service → the one-shot embed is the fallback
 
 	// A real repo on disk with outstanding embedding debt (scanned with
-	// embeddings off), so the fallback's EmbedPending has source to embed.
+	// embeddings off), so EmbedPending has source to embed.
 	repo := scantest.NewRepo(t, map[string]string{
 		"main.go": "package main\n\nfunc Hello() {}\n",
 	})
@@ -227,7 +163,7 @@ func TestBuildMCPServerOneShotEmbedFallback(t *testing.T) {
 		t.Fatal("expected a server")
 	}
 
-	// Let the fallback embed drain the debt before cleanup cancels its
+	// Let the embedding drain the debt before cleanup cancels its
 	// context, so the success path (load + upgrade search in place) runs
 	// rather than the cancel branch. We assert the observable outcome — debt
 	// reaches zero — not the timing of the in-place SetVectors upgrade.

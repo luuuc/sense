@@ -25,13 +25,9 @@ import (
 // the on-disk index file rather than the indexed content. They are redacted
 // before hashing so the digest depends only on derived response structure.
 var volatileKeys = map[string]bool{
-	"last_scan":                 true,
-	"index_age_seconds":         true,
-	"last_update":               true,
-	"index_update_age_seconds":  true,
-	"max_file_mtime_since_scan": true,
-	"watch_since":               true,
-	"size_bytes":                true,
+	"last_scan":         true,
+	"index_age_seconds": true,
+	"size_bytes":        true,
 }
 
 func redactVolatile(v any) {

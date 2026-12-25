@@ -22,7 +22,7 @@ import (
 )
 
 func (h *handlers) handleStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	resp, err := buildStatusResponse(ctx, h.db, h.dir, h.watchState)
+	resp, err := buildStatusResponse(ctx, h.db, h.dir, h.staleFiles())
 	if err != nil {
 		return nil, fmt.Errorf("sense_status: %w", err)
 	}
@@ -87,7 +87,7 @@ func statusHints(resp mcpio.StatusResponse) []mcpio.NextStep {
 	return hints
 }
 
-func buildStatusResponse(ctx context.Context, db *sql.DB, dir string, ws *mcpio.WatchState) (mcpio.StatusResponse, error) {
+func buildStatusResponse(ctx context.Context, db *sql.DB, dir string, stale *int) (mcpio.StatusResponse, error) {
 	var resp mcpio.StatusResponse
 
 	index, progress, err := queryIndexCounts(ctx, db, dir)
@@ -103,7 +103,7 @@ func buildStatusResponse(ctx context.Context, db *sql.DB, dir string, ws *mcpio.
 	}
 	resp.Languages = langs
 
-	if freshness := computeFreshness(ctx, db, dir, true, ws, nil); freshness != nil {
+	if freshness := computeFreshness(ctx, db, stale); freshness != nil {
 		resp.Freshness = *freshness
 	}
 

@@ -10,14 +10,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/luuuc/sense/internal/cli"
-	"github.com/luuuc/sense/internal/config"
 	"github.com/luuuc/sense/internal/embed"
-	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/metrics"
 	"github.com/luuuc/sense/internal/profile"
@@ -31,8 +30,7 @@ const serverInstructions = mcpio.ServerInstructions
 
 // RunOptions configures the MCP server.
 type RunOptions struct {
-	Dir        string
-	WatchState *mcpio.WatchState // nil when not in watch mode
+	Dir string
 
 	// diag receives the bootstrap diagnostics (schema-rebuild and
 	// embedding-model-mismatch warnings). It is an internal construction seam,
@@ -58,21 +56,22 @@ func resolveDiag(opts RunOptions) io.Writer {
 // cannot reload its vectors — are reachable in a test without a live ONNX
 // runtime or a forced on-disk corruption. Production wires the real functions
 // via defaultDeps; the public Run / RunWithOptions signatures carry no seam.
-// This mirrors the lifecycle-collaborator pattern internal/watch already uses.
 type deps struct {
-	getwd        func() (string, error)
-	openIndex    func(context.Context, string) (*sqlite.Adapter, error)
-	scanRun      func(context.Context, scan.Options) (*scan.Result, error)
-	embedPending func(context.Context, *sqlite.Adapter, string) (int, error)
+	getwd             func() (string, error)
+	openIndex         func(context.Context, string) (*sqlite.Adapter, error)
+	scanRun           func(context.Context, scan.Options) (*scan.Result, error)
+	embedPending      func(context.Context, *sqlite.Adapter, string) (int, error)
+	embedBeforeSearch func(context.Context, *sqlite.Adapter, string, embed.Embedder) (bool, error)
 }
 
 // defaultDeps wires the builder's collaborators to the real implementations.
 func defaultDeps() deps {
 	return deps{
-		getwd:        os.Getwd,
-		openIndex:    cli.OpenIndex,
-		scanRun:      scan.Run,
-		embedPending: scan.EmbedPending,
+		getwd:             os.Getwd,
+		openIndex:         cli.OpenIndex,
+		scanRun:           scan.Run,
+		embedPending:      scan.EmbedPending,
+		embedBeforeSearch: scan.EmbedBeforeSearch,
 	}
 }
 
@@ -95,7 +94,7 @@ func RunWithOptions(opts RunOptions) error {
 // transport. Returns the server, handlers, a cleanup function, and any error.
 // It reads as a sequence of named steps: resolve the directory, open the index
 // (rebuilding on a schema mismatch), warn on a model mismatch, build the search
-// engine, start the background freshener and one-shot embed, then assemble the
+// engine, start the check that keeps the index current, then assemble the
 // server.
 func buildMCPServer(opts RunOptions) (*server.MCPServer, *handlers, func(), error) {
 	return buildMCPServerWithDeps(opts, defaultDeps())
@@ -117,8 +116,8 @@ func buildMCPServerWithDeps(opts RunOptions, d deps) (*server.MCPServer, *handle
 }
 
 // buildHandlers opens the index and starts everything the tool handlers need:
-// the search engine, the background freshener and the one-shot embed. The
-// returned cleanup stops and releases all of it.
+// the search engine, the check that keeps the index current and the usage
+// counters. The returned cleanup stops and releases all of it.
 func buildHandlers(opts RunOptions, d deps) (*handlers, func(), error) {
 	diag := resolveDiag(opts)
 
@@ -136,28 +135,30 @@ func buildHandlers(opts RunOptions, d deps) (*handlers, func(), error) {
 	warnModelMismatch(ctx, adapter, diag)
 
 	engine := search.BuildEngine(adapter, dir)
-	embeddingsEnabled := cli.EmbeddingsEnabled(dir)
-
-	freshenSvc, watchState, serviceStarted := startFreshenService(ctx, dir, embeddingsEnabled, opts.WatchState, engine)
-	cancelEmbed, embedDone := startOneShotEmbed(ctx, dir, embeddingsEnabled, serviceStarted, opts.WatchState, adapter, engine, d)
-
-	tracker := metrics.NewTracker(adapter.DB())
+	counters, err := sqlite.OpenImpatient(filepath.Join(dir, ".sense", "index.db"))
+	if err != nil {
+		_ = adapter.Close()
+		return nil, nil, fmt.Errorf("sense mcp: %w", err)
+	}
+	cur, err := newCurrent(ctx, dir, engine, d)
+	if err != nil {
+		_ = counters.Close()
+		_ = adapter.Close()
+		return nil, nil, err
+	}
+	tracker := metrics.NewTracker(counters)
 
 	defaults := profile.DefaultParams()
 	textFallback := search.NewTextFallback()
 
-	h := &handlers{adapter: adapter, db: adapter.DB(), dir: dir, search: engine, textFallback: textFallback, watchState: watchState, freshen: freshenSvc, tracker: tracker, defaults: defaults, seenSymbols: make(map[int64]bool)}
+	h := &handlers{adapter: adapter, db: adapter.DB(), dir: dir, search: engine, textFallback: textFallback, current: cur, tracker: tracker, defaults: defaults, seenSymbols: make(map[int64]bool)}
 
 	cleanup := func() {
-		// Stop the watcher first so no further re-index batch starts, then
-		// drain any one-shot embed, then release the read-side resources.
-		if freshenSvc != nil {
-			freshenSvc.Stop()
-		}
-		cancelEmbed()
-		<-embedDone
+		cur.close()
 		_ = engine.Close()
+		_, _ = counters.Exec("PRAGMA busy_timeout = 2000") // no query waits any more
 		tracker.Close()
+		_ = counters.Close()
 		_ = adapter.Close()
 	}
 
@@ -195,7 +196,7 @@ func toolTable() []toolEntry {
 // bindTool binds a handler method to h.
 func bindTool(h *handlers, handle func(*handlers, context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error)) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return handle(h, ctx, req)
+		return h.answer(ctx, req, handle)
 	}
 }
 
@@ -249,85 +250,5 @@ func openIndexWithRebuild(ctx context.Context, dir string, diag io.Writer, d dep
 func warnModelMismatch(ctx context.Context, adapter *sqlite.Adapter, diag io.Writer) {
 	if storedModel, _ := adapter.ReadMeta(ctx, "embedding_model"); storedModel != "" && storedModel != embed.ModelID {
 		_, _ = fmt.Fprintf(diag, "sense mcp: embedding model changed (index: %s, binary: %s). Search results may be degraded. Run `sense scan --rebuild` to re-embed.\n", storedModel, embed.ModelID)
-	}
-}
-
-// startFreshenService starts a server-hosted freshen.Service when no external
-// watcher owns the index and watching is enabled, so the index stays current
-// for the whole session. It returns the service (nil when not started), the
-// watch state the server should report freshness against, and whether the
-// service started. The Service owns embedding when it runs; the one-shot embed
-// is the fallback for when it does not.
-func startFreshenService(ctx context.Context, dir string, embeddingsEnabled bool, externalWatch *mcpio.WatchState, engine *search.Engine) (*freshen.Service, *mcpio.WatchState, bool) {
-	if externalWatch != nil || !config.IsWatchEnabled(dir) {
-		return nil, externalWatch, false
-	}
-
-	ws := &mcpio.WatchState{}
-	svc, serr := freshen.NewService(freshen.Config{
-		Root:              dir,
-		EmbeddingsEnabled: embeddingsEnabled,
-		WatchState:        ws,
-		Log:               func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) },
-		OnEmbedded:        upgradeSearchOnEmbed(engine),
-	})
-	if serr != nil {
-		fmt.Fprintf(os.Stderr, "sense mcp: background watcher unavailable, index will not auto-refresh: %v\n", serr)
-		return nil, externalWatch, false
-	}
-	if err := svc.Start(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "sense mcp: background watcher unavailable, index will not auto-refresh: %v\n", err)
-		svc.Stop()
-		return nil, externalWatch, false
-	}
-	return svc, ws, true
-}
-
-// startOneShotEmbed closes the index's embedding debt once in the background
-// when embeddings are enabled, no freshen.Service runs them, and no external
-// watcher owns the index. On success the live engine reads the new vectors at
-// its next search, upgrading search to hybrid in place. It always returns a
-// cancel function and a done channel (closed immediately when no embed runs)
-// so cleanup can drain it uniformly.
-func startOneShotEmbed(ctx context.Context, dir string, embeddingsEnabled, serviceStarted bool, externalWatch *mcpio.WatchState, adapter *sqlite.Adapter, engine *search.Engine, d deps) (context.CancelFunc, <-chan struct{}) {
-	embedCtx, cancelEmbed := context.WithCancel(ctx)
-	embedDone := make(chan struct{})
-
-	hasDebt := false
-	if embeddingsEnabled && !serviceStarted && externalWatch == nil {
-		if debtCount, _ := adapter.EmbeddingDebtCount(ctx); debtCount > 0 {
-			hasDebt = true
-		}
-	}
-	if !hasDebt {
-		close(embedDone)
-		return cancelEmbed, embedDone
-	}
-
-	go func() {
-		defer close(embedDone)
-		n, err := d.embedPending(embedCtx, adapter, dir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "sense mcp: background embed failed: %v\n", err)
-			return
-		}
-		if n == 0 {
-			return
-		}
-		upgradeSearchOnEmbed(engine)(embedCtx, n)
-	}()
-
-	return cancelEmbed, embedDone
-}
-
-// upgradeSearchOnEmbed returns an OnEmbedded callback that makes the live
-// search engine read the freshly written embeddings at its next search,
-// upgrading search from keyword-only to hybrid in place. The engine reads them
-// through the server's own adapter, which sees the Service's committed writes
-// via WAL.
-func upgradeSearchOnEmbed(engine *search.Engine) func(context.Context, int) {
-	return func(_ context.Context, n int) {
-		engine.ReloadVectors()
-		fmt.Fprintf(os.Stderr, "sense mcp: embeddings complete (%d symbols) — search upgraded to hybrid mode\n", n)
 	}
 }
