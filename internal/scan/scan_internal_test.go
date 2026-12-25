@@ -9,23 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	sitter "github.com/tree-sitter/go-tree-sitter"
-
-	"github.com/luuuc/sense/internal/extract"
 	"github.com/luuuc/sense/internal/sqlite"
 )
-
-// TestCloseParsersClosesEach exercises the loop body of closeParsers
-// (scan.go:540-542), which other tests never hit because RunIncremental
-// is the only call site that populates h.parsers and the standard scan
-// path through walkTree uses parseFileStandalone instead.
-func TestCloseParsersClosesEach(_ *testing.T) {
-	h := &harness{parsers: map[string]*sitter.Parser{}}
-	for i := 0; i < 3; i++ {
-		h.parsers[string(rune('a'+i))] = sitter.NewParser()
-	}
-	h.closeParsers()
-}
 
 // TestParseFileCoreReadError covers the os.ReadFile error path
 // (scan.go:805-808) without depending on filesystem permission tricks.
@@ -37,7 +22,6 @@ func TestParseFileCoreReadError(t *testing.T) {
 		warnf: func(_ warningKind, format string, _ ...any) {
 			got = format
 		},
-		parserFor: func(extract.Extractor) (*sitter.Parser, bool) { return nil, false },
 	}
 	fr := parseFileCore(po, "/definitely/nonexistent/path.go", "path.go", func(string) bool { return false })
 	if fr != nil {
@@ -64,7 +48,6 @@ func TestParseFileCoreFileTooLarge(t *testing.T) {
 		warnf: func(kind warningKind, _ string, _ ...any) {
 			warnedKind = kind
 		},
-		parserFor: func(extract.Extractor) (*sitter.Parser, bool) { return nil, false },
 	}
 	fr := parseFileCore(po, path, "big.go", func(string) bool { return false })
 	if fr != nil {
@@ -85,7 +68,6 @@ func TestParseFileCoreStatError(t *testing.T) {
 		warnf: func(kind warningKind, _ string, _ ...any) {
 			warnedKind = kind
 		},
-		parserFor: func(extract.Extractor) (*sitter.Parser, bool) { return nil, false },
 	}
 	fr := parseFileCore(po, "/definitely/missing/file.go", "file.go", func(string) bool { return false })
 	if fr != nil {
@@ -110,7 +92,6 @@ func TestParseFileCoreContextCancelled(t *testing.T) {
 		ctx:           ctx,
 		maxFileSizeKB: 0,
 		warnf:         func(warningKind, string, ...any) {},
-		parserFor:     func(extract.Extractor) (*sitter.Parser, bool) { return nil, false },
 	}
 	fr := parseFileCore(po, path, "x.go", func(string) bool { return false })
 	if fr != nil {
@@ -123,33 +104,12 @@ func TestParseFileCoreContextCancelled(t *testing.T) {
 // Catches the simple ext == "" / unknown ext path without filesystem I/O.
 func TestParseFileCoreUnknownExtension(t *testing.T) {
 	po := parseOpts{
-		ctx:       context.Background(),
-		warnf:     func(warningKind, string, ...any) {},
-		parserFor: func(extract.Extractor) (*sitter.Parser, bool) { return nil, false },
+		ctx:   context.Background(),
+		warnf: func(warningKind, string, ...any) {},
 	}
 	fr := parseFileCore(po, "/tmp/notes.unknownext", "notes.unknownext", func(string) bool { return false })
 	if fr != nil {
 		t.Errorf("expected nil for unsupported extension, got %+v", fr)
-	}
-}
-
-// TestParseFileCoreParserSetupFailure covers the parserFor returning nil
-// (scan.go:824-827) — the standalone variant emits a warning and returns
-// nil when SetLanguage fails on the per-call parser.
-func TestParseFileCoreParserSetupFailure(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "x.go")
-	if err := os.WriteFile(path, []byte("package p\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	po := parseOpts{
-		ctx:       context.Background(),
-		warnf:     func(warningKind, string, ...any) {},
-		parserFor: func(extract.Extractor) (*sitter.Parser, bool) { return nil, false },
-	}
-	fr := parseFileCore(po, path, "x.go", func(string) bool { return false })
-	if fr != nil {
-		t.Errorf("expected nil when parserFor returns nil, got %+v", fr)
 	}
 }
 
@@ -179,7 +139,7 @@ func TestEmbedSymbolsEmptyChangedFiles(t *testing.T) {
 	}
 	defer func() { _ = adapter.Close() }()
 
-	h := &harness{ctx: ctx, idx: adapter, out: io.Discard, warn: io.Discard}
+	h := &harness{ctx: ctx, idx: adapter, senseDir: t.TempDir(), out: io.Discard, warn: io.Discard}
 	if err := h.embedSymbols(); err != nil {
 		t.Fatalf("embedSymbols with no changed files: %v", err)
 	}
@@ -196,6 +156,9 @@ func TestEmbedPendingNoSymbols(t *testing.T) {
 	}
 	defer func() { _ = adapter.Close() }()
 
+	if err := os.Mkdir(filepath.Join(tmp, ".sense"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	n, err := EmbedPending(ctx, adapter, tmp)
 	if err != nil {
 		t.Fatalf("EmbedPending: %v", err)
@@ -230,9 +193,8 @@ func TestParseFileCoreHashSkip(t *testing.T) {
 		t.Fatal(err)
 	}
 	po := parseOpts{
-		ctx:       context.Background(),
-		warnf:     func(warningKind, string, ...any) {},
-		parserFor: func(extract.Extractor) (*sitter.Parser, bool) { return nil, false },
+		ctx:   context.Background(),
+		warnf: func(warningKind, string, ...any) {},
 	}
 	fr := parseFileCore(po, path, "x.go", func(string) bool { return true })
 	if fr != nil {

@@ -246,3 +246,51 @@ func TestARouteFollowsTheActionsOfItsController(t *testing.T) {
 		})
 	}
 }
+
+// A file can link to a symbol without writing its name, so nothing in its text
+// tells that the symbol went away or came back.
+func TestASymbolItsUsersDoNotNameComesBack(t *testing.T) {
+	for name, tc := range map[string]struct{ file, with, without, user, caller string }{
+		"a job's perform": {
+			"app/workers/pay_worker.rb",
+			"class PayWorker\n  def perform(id)\n  end\nend\n", "class PayWorker\nend\n",
+			"app/models/order.rb", "class Order\n  def close\n    PayWorker.perform_async(1)\n  end\nend\n",
+		},
+		"a method called with super": {
+			"app/models/base.rb",
+			"class Base\n  def total\n  end\nend\n", "class Base\nend\n",
+			"app/models/order.rb", "class Order < Base\n  def total\n    super\n  end\nend\n",
+		},
+		"a listener's handle": {
+			"app/Listeners/SendMail.php",
+			"<?php\nnamespace App\\Listeners;\nclass SendMail {\n    public function handle($e) {}\n}\n",
+			"<?php\nnamespace App\\Listeners;\nclass SendMail {\n}\n",
+			"app/Providers/EventServiceProvider.php",
+			"<?php\nuse App\\Events\\Shipped;\nuse App\\Listeners\\SendMail;\nclass EventServiceProvider {\n    protected $listen = [\n        Shipped::class => [SendMail::class],\n    ];\n}\n",
+		},
+		"a queued job's handle": {
+			"app/Jobs/SendInvoice.php",
+			"<?php\nnamespace App\\Jobs;\nclass SendInvoice {\n    public function handle() {}\n}\n", "<?php\nnamespace App\\Jobs;\nclass SendInvoice {\n}\n",
+			"app/Order.php", "<?php\nnamespace App;\nuse App\\Jobs\\SendInvoice;\nclass Order {\n    public function close() { SendInvoice::dispatch(); }\n}\n",
+		},
+		"a middleware's handle": {
+			"app/Middleware/Admin.php",
+			"<?php\nnamespace App\\Middleware;\nclass Admin {\n    public function handle() {}\n}\n", "<?php\nnamespace App\\Middleware;\nclass Admin {\n}\n",
+			"app/Kernel.php", "<?php\nnamespace App;\nuse App\\Middleware\\Admin;\nclass Kernel {\n    protected $middlewareAliases = ['admin' => Admin::class];\n}\n",
+		},
+		"a controller that is one action": {
+			"app/Http/ShowHome.php",
+			"<?php\nnamespace App\\Http;\nclass ShowHome {\n    public function __invoke() {}\n}\n", "<?php\nnamespace App\\Http;\nclass ShowHome {\n}\n",
+			"routes/web.php", "<?php\nuse App\\Http\\ShowHome;\nRoute::get('/', ShowHome::class);\n",
+		},
+		"the class a test is named after": {
+			"app/models/order.rb", "class Order\nend\n", "class Other\nend\n",
+			"test/shop/paying_test.rb", "class OrderTest < ActiveSupport::TestCase\n  def test_valid\n  end\nend\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			matchesARebuild(t, map[string]string{tc.file: tc.with, tc.user: tc.caller},
+				map[string]string{tc.file: tc.without}, map[string]string{tc.file: tc.with})
+		})
+	}
+}

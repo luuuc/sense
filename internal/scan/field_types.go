@@ -59,7 +59,7 @@ func (h *harness) buildFieldTypes(refs []model.SymbolRef) (map[string]map[string
 		return nil, nil
 	}
 	t := &fieldTable{fields: map[string]map[string]string{}, conflict: map[[2]string]bool{}}
-	for _, pe := range h.pendingEdges {
+	for pe := range h.refsAtHand() {
 		if pe.Field != "" {
 			t.add(pe.SourceQualified, pe.Field, pe.TargetName)
 		}
@@ -74,8 +74,8 @@ func (h *harness) buildFieldTypes(refs []model.SymbolRef) (map[string]map[string
 }
 
 func (h *harness) hasFieldChains() bool {
-	for i := range h.pendingEdges {
-		if h.pendingEdges[i].FieldChain != "" {
+	for pe := range h.refsAtHand() {
+		if pe.FieldChain != "" {
 			return true
 		}
 	}
@@ -89,17 +89,14 @@ func (h *harness) addPersistedFields(t *fieldTable, refs []model.SymbolRef) erro
 	if err != nil {
 		return err
 	}
-	changed := make(map[int64]bool, len(h.changedFileIDs))
-	for _, id := range h.changedFileIDs {
-		changed[id] = true
-	}
+	atHand := h.filesAtHand()
 	byID := make(map[int64]model.SymbolRef, len(refs))
 	for _, r := range refs {
 		byID[r.ID] = r
 	}
 	lines := map[int64][]string{}
 	for _, e := range edges {
-		if e.SourceID == nil || e.Line == nil || changed[e.FileID] {
+		if e.SourceID == nil || e.Line == nil || atHand[e.FileID] {
 			continue
 		}
 		holder, ok := byID[*e.SourceID]

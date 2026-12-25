@@ -304,10 +304,9 @@ func fixtureStatus() StatusResponse {
 			"python": {Files: 32, Symbols: 247, Tier: "standard"},
 		},
 		Freshness: Freshness{
-			LastScan:              &lastScan,
-			IndexAgeSeconds:       int64ptr(3),
-			StaleFilesSeen:        intptr(0),
-			MaxFileMtimeSinceScan: strptr("2026-04-16T14:22:01Z"),
+			LastScan:        &lastScan,
+			IndexAgeSeconds: int64ptr(3),
+			StaleFilesSeen:  intptr(0),
 		},
 		Version: &StatusVersion{
 			Binary:                "0.0.0-dev",

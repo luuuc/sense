@@ -195,10 +195,7 @@ func runScan(args []string, stderr io.Writer) int {
 	}
 
 	if *watchFlag {
-		if err := watch.Run(ctx, watch.RunOptions{
-			Root:              *dir,
-			EmbeddingsEnabled: cli.EmbeddingsEnabled(*dir),
-		}); err != nil {
+		if err := watch.Run(ctx, *dir, cli.EmbeddingsEnabled(*dir), stderr); err != nil {
 			_, _ = fmt.Fprintln(stderr, "sense scan --watch:", err)
 			return 1
 		}

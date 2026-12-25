@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -15,9 +17,39 @@ import (
 	"github.com/luuuc/sense/internal/scan"
 )
 
+func copyGoFiles(t *testing.T, from, to string) {
+	t.Helper()
+	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != from && strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if filepath.Ext(path) != ".go" {
+			return nil
+		}
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, path)
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(to, rel)), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, rel), text, 0o600)
+	})
+	if err != nil {
+		t.Fatalf("copy the code: %v", err)
+	}
+}
+
 // TestMCPIntegration spawns `sense mcp` as a subprocess, sends
 // initialize + one tools/call per tool, and asserts valid responses.
-// The test scans the Sense repo itself into a tempdir so there is
+// The test scans a copy of the Sense repo itself in a tempdir so there is
 // real data behind the handlers.
 func TestMCPIntegration(t *testing.T) {
 	if testing.Short() {
@@ -37,13 +69,12 @@ func TestMCPIntegration(t *testing.T) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 
-	// Scan into a temp project dir.
+	// Scan a copy of the code: the server compares the index with its folder.
 	projectDir := t.TempDir()
-	senseDir := filepath.Join(projectDir, ".sense")
+	copyGoFiles(t, repoRoot, projectDir)
 	ctx := context.Background()
 	res, err := scan.Run(ctx, scan.Options{
-		Root:     repoRoot,
-		Sense:    senseDir,
+		Root:     projectDir,
 		Output:   &bytes.Buffer{},
 		Warnings: io.Discard,
 	})
@@ -323,10 +354,9 @@ func TestMCPIntegration(t *testing.T) {
 				Tier string `json:"tier"`
 			} `json:"languages"`
 			Freshness struct {
-				LastScan              *string `json:"last_scan"`
-				IndexAgeSeconds       *int64  `json:"index_age_seconds"`
-				StaleFilesSeen        *int    `json:"stale_files_seen"`
-				MaxFileMtimeSinceScan *string `json:"max_file_mtime_since_scan"`
+				LastScan        *string `json:"last_scan"`
+				IndexAgeSeconds *int64  `json:"index_age_seconds"`
+				StaleFilesSeen  *int    `json:"stale_files_seen"`
 			} `json:"freshness"`
 			NextSteps []struct {
 				Tool   string `json:"tool"`
@@ -351,11 +381,6 @@ func TestMCPIntegration(t *testing.T) {
 		if status.Freshness.LastScan == nil {
 			t.Error("freshness.last_scan missing")
 		}
-		// max_file_mtime_since_scan requires source files at dir/path;
-		// our test scans repoRoot but indexes into a separate tempdir,
-		// so stat calls fail and the field is absent. In real usage
-		// (--dir = project root) it is always populated. We verify
-		// the other freshness fields instead.
 		if status.Freshness.StaleFilesSeen == nil {
 			t.Error("freshness.stale_files_seen missing")
 		}

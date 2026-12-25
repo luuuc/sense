@@ -8,15 +8,21 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/mark3labs/mcp-go/client"
+	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/luuuc/sense/internal/config"
 	"github.com/luuuc/sense/internal/extract"
+	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/ignore"
 	"github.com/luuuc/sense/internal/scan"
 	"github.com/luuuc/sense/internal/scan/scantest"
@@ -43,8 +49,15 @@ const (
 func TestRandomChangesMatchARebuild(t *testing.T) {
 	useFakeEmbedder(t)
 	updates := map[string]func(*randomTree){
-		"scan": (*randomTree).updateByScan,
-		"live": (*randomTree).updateLive,
+		"scan":     (*randomTree).updateByScan,
+		"live":     (*randomTree).updateLive,
+		"session":  (*randomTree).updateBySession,
+		"terminal": (*randomTree).updateByNewCheck,
+	}
+	if !testing.Short() { // builds the binary
+		sense := buildSense(t)
+		updates["one server"] = func(r *randomTree) { r.updateByServers(sense, 1) }
+		updates["two servers"] = func(r *randomTree) { r.updateByServers(sense, 2) }
 	}
 	for name, update := range updates {
 		for seed := range uint64(randomSeeds) {
@@ -57,7 +70,7 @@ func TestRandomChangesMatchARebuild(t *testing.T) {
 				tree := newTree(t, seed)
 				update(tree)
 				for round := range randomRounds {
-					ops := tree.change()
+					ops := tree.changeWhileAsked()
 					update(tree)
 					if tree.broken != "" {
 						continue
@@ -95,6 +108,8 @@ type randomTree struct {
 	step   int
 	broken string            // the file holding a syntax error, if any
 	seen   map[string]string // the live update's last view: path to content
+	check  *freshen.Checker  // the session's, once it started
+	asked  []*client.Client  // the servers' sessions, once they started
 }
 
 func newRandomTree(t *testing.T, seed uint64) *randomTree {
@@ -123,6 +138,11 @@ func newRandomTree(t *testing.T, seed uint64) *randomTree {
 		"app/controllers/orders_controller.rb": "class OrdersController\n  def index\n  end\nend\n",
 		"app/serializers/order_serializer.rb":  "class OrderSerializer\nend\n",
 		"config/routes.rb":                     "Rails.application.routes.draw do\n  resources :orders\nend\n",
+
+		// Links to a method the text does not call by name.
+		"app/workers/mail_worker.rb":      "class MailWorker\n  def perform(id)\n  end\nend\n",
+		"app/services/notifier.rb":        "class Notifier\n  def call\n    MailWorker.perform_async(1)\n  end\nend\n",
+		"app/services/monthly_billing.rb": "class MonthlyBilling < Billing\n  def call\n    super\n  end\nend\n",
 
 		// Two classes called Order, a superclass written by its short name, and
 		// one class opened twice with different superclasses.
@@ -195,6 +215,8 @@ func newMoreLanguagesTree(t *testing.T, seed uint64) *randomTree {
 		"php/User.php":        "<?php\nnamespace App\\Models;\nclass User extends Model {\n  public function orders() { return $this->hasMany(Order::class); }\n}\n",
 		"php/Order.php":       "<?php\nnamespace App\\Models;\nclass Order extends Model {\n}\n",
 		"php/Signup.php":      "<?php\nnamespace App\\Services;\nuse App\\Models\\User;\nclass Signup {\n  public function run() { $u = new User(); $u->save(); return $u->orders(); }\n}\n",
+		"php/SendMail.php":    "<?php\nnamespace App\\Jobs;\nclass SendMail {\n  public function handle() { return 1; }\n}\n",
+		"php/Checkout.php":    "<?php\nnamespace App\\Services;\nuse App\\Jobs\\SendMail;\nclass Checkout {\n  public function run() { SendMail::dispatch(); }\n}\n",
 		"web/hook.ts":         "export function useThing() {\n  return 1\n}\n",
 		"web/button.tsx":      "import { useThing } from './hook'\n\nexport function Button() {\n  return useThing()\n}\n",
 		"web/old.js":          "import { useThing } from './hook'\n\nexport function legacy() {\n  return useThing()\n}\n",
@@ -208,8 +230,7 @@ func (r *randomTree) updateByScan() {
 }
 
 // updateLive hands the changed and removed files straight to the live-update
-// code, then runs the background embedder. What the watcher itself fails to
-// report is not its subject.
+// code, then runs the background embedder.
 func (r *randomTree) updateLive() {
 	if len(r.seen) == 0 {
 		r.updateByScan()
@@ -224,6 +245,101 @@ func (r *randomTree) updateLive() {
 		r.t.Fatalf("live update: %v", err)
 	}
 	r.embedPending()
+}
+
+// updateBySession lets the check of one long session find what changed. Its
+// first check meets an index that no check has seen before.
+func (r *randomTree) updateBySession() {
+	if r.check == nil {
+		r.updateByScan()
+		idx := r.open(".sense")
+		r.t.Cleanup(func() { _ = idx.Close() })
+		r.check = freshen.NewChecker(r.repo.Root, idx)
+	}
+	r.runCheck(r.check)
+}
+
+// updateByNewCheck is updateBySession with a new process every time, so what
+// the tree looked like comes from the index.
+func (r *randomTree) updateByNewCheck() {
+	if r.step == 0 {
+		r.updateByScan()
+	}
+	idx := r.open(".sense")
+	defer func() { _ = idx.Close() }()
+	r.runCheck(freshen.NewChecker(r.repo.Root, idx))
+}
+
+func (r *randomTree) runCheck(c *freshen.Checker) {
+	if _, err := c.Check(context.Background()); err != nil {
+		r.t.Fatalf("check: %v", err)
+	}
+	r.embedPending()
+}
+
+func buildSense(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "sense")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/sense")
+	build.Dir = "../.."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// updateByServers asks a question of n `sense mcp` processes at once. They have
+// nothing but the question to tell them that files changed.
+func (r *randomTree) updateByServers(bin string, n int) {
+	if len(r.asked) == 0 {
+		r.updateByScan()
+		for range n {
+			r.asked = append(r.asked, r.startServer(bin))
+		}
+	}
+	r.ask()
+	r.embedPending()
+}
+
+func (r *randomTree) startServer(bin string) *client.Client {
+	c, err := client.NewStdioMCPClient(bin, append(os.Environ(), "SENSE_EMBEDDINGS=false"), "mcp", "--dir", r.repo.Root)
+	if err != nil {
+		r.t.Fatalf("start sense mcp: %v", err)
+	}
+	r.t.Cleanup(func() { _ = c.Close() })
+	hello := mcp.InitializeRequest{}
+	hello.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	hello.Params.ClientInfo = mcp.Implementation{Name: "test", Version: "1"}
+	if _, err := c.Initialize(context.Background(), hello); err != nil {
+		r.t.Fatalf("initialize: %v", err)
+	}
+	return c
+}
+
+// ask puts the same question to every session at once.
+func (r *randomTree) ask() {
+	var wg sync.WaitGroup
+	for _, c := range r.asked {
+		wg.Go(func() {
+			req := mcp.CallToolRequest{}
+			req.Params.Name = "sense_status"
+			res, err := c.CallTool(context.Background(), req)
+			if err != nil || res.IsError || len(res.Content) != 1 {
+				r.t.Errorf("sense_status: %+v, %v, want an answer without a note", res, err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// changeWhileAsked is change, with questions coming in meanwhile when there are
+// sessions to ask.
+func (r *randomTree) changeWhileAsked() []string {
+	done := make(chan struct{})
+	go func() { defer close(done); r.ask() }()
+	ops := r.change()
+	<-done
+	return ops
 }
 
 // changesBetween lists the files that differ and the ones that are gone.
@@ -317,6 +433,7 @@ var randomOps = map[string]func(*randomTree, string){
 	"rename":   (*randomTree).rename,
 	"replace":  (*randomTree).replace,
 	"renamefn": (*randomTree).renameFunction,
+	"comeback": (*randomTree).renameUnwritten,
 	"ignore": func(r *randomTree, f string) {
 		r.repo.Write(".gitignore", r.read(".gitignore")+"/"+filepath.Dir(f)+"/\n")
 	},
@@ -335,7 +452,7 @@ func (r *randomTree) change() []string {
 	for name := range randomOps {
 		names = append(names, name)
 	}
-	names = append(names, "append")
+	names = append(names, "append", "comeback")
 	sort.Strings(names)
 
 	var done []string
@@ -465,11 +582,28 @@ func (r *randomTree) replace(file string) {
 
 var firstFunction = regexp.MustCompile(`\b(?:func(?: \([^)]*\))?|fun|fn|def|function) (\w+)`)
 
-// renameFunction renames the first function of file, and none of its callers.
+// renameFunction renames the first function of file, or gives it its name back, and
+// leaves its callers alone.
 func (r *randomTree) renameFunction(file string) {
 	text := r.read(file)
 	if m := firstFunction.FindStringSubmatchIndex(text); m != nil {
-		r.repo.Write(file, text[:m[3]]+"2"+text[m[3]:])
+		name, renamed := strings.CutSuffix(text[m[2]:m[3]], "2")
+		if !renamed {
+			name += "2"
+		}
+		r.repo.Write(file, text[:m[2]]+name+text[m[3]:])
+	}
+}
+
+var unwritten = regexp.MustCompile(`def perform|function handle|class Billing\n`)
+
+// renameUnwritten is renameFunction for a method that is called without its name.
+// Rounds apart, the same one goes away and comes back.
+func (r *randomTree) renameUnwritten(string) {
+	for _, f := range r.files() {
+		if unwritten.MatchString(r.read(f)) && r.rng.IntN(2) == 0 {
+			r.renameFunction(f)
+		}
 	}
 }
 

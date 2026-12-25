@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,13 +25,13 @@ import (
 	"strings"
 	"time"
 
-	sitter "github.com/tree-sitter/go-tree-sitter"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/luuuc/sense/internal/config"
 	"github.com/luuuc/sense/internal/embed"
 	"github.com/luuuc/sense/internal/extract"
 	_ "github.com/luuuc/sense/internal/extract/languages" // register every extractor
+	"github.com/luuuc/sense/internal/flock"
 	"github.com/luuuc/sense/internal/ignore"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/profile"
@@ -75,20 +76,21 @@ type PhaseTiming struct {
 
 // Result summarises one scan invocation.
 type Result struct {
-	Files          int // total files visited (regular files, not directories)
-	Indexed        int // files that had a registered extractor and were processed
-	Changed        int // files whose content hash changed (re-parsed)
-	Skipped        int // files skipped (unchanged hash)
-	Removed        int // files deleted from index (no longer on disk or now ignored)
-	Symbols        int // symbols written to the index
-	Edges          int // edges resolved and written to sense_edges
-	Embedded       int // symbols whose embeddings were generated/updated
-	EmbeddingDebt  int // symbols needing embeddings (deferred to background)
-	Unresolved     int // edges whose target name matched no symbol; dropped
-	External       int // edges whose import path proved the target lives outside the tree; dropped
-	Ambiguous      int // edges resolved via ambiguous (multi-match) fallback
-	Warnings       int // per-file failures logged; scan continues past them
-	DefaultIgnored int // directories skipped by default ignore patterns
+	Files          int      // total files visited (regular files, not directories)
+	Indexed        int      // files that had a registered extractor and were processed
+	Changed        int      // files whose content hash changed (re-parsed)
+	Skipped        int      // files skipped (unchanged hash)
+	Removed        int      // files deleted from index (no longer on disk or now ignored)
+	Symbols        int      // symbols written to the index
+	Edges          int      // edges resolved and written to sense_edges
+	Embedded       int      // symbols whose embeddings were generated/updated
+	EmbeddingDebt  int      // symbols needing embeddings (deferred to background)
+	Unresolved     int      // edges whose target name matched no symbol; dropped
+	External       int      // edges whose import path proved the target lives outside the tree; dropped
+	Ambiguous      int      // edges resolved via ambiguous (multi-match) fallback
+	Warnings       int      // per-file failures logged; scan continues past them
+	Failed         []string // files a live update could not read or write; it is still owed for them
+	DefaultIgnored int      // directories skipped by default ignore patterns
 	Duration       time.Duration
 	Phases         PhaseTiming
 }
@@ -105,7 +107,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	defer func() { _ = idx.Close() }()
-	defer h.closeParsers()
+	defer h.unlock()
 
 	h.progress.start()
 	defer h.progress.stop()
@@ -132,6 +134,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	phases.Temporal = time.Since(t0)
+	h.unlock() // embedding takes long, and changes no symbol or link
 
 	embeddingDebt, err := h.embedAndDefer(opts, idx, &phases)
 	if err != nil {
@@ -259,7 +262,7 @@ func setupScan(ctx context.Context, opts Options) (*harness, *sqlite.Adapter, st
 	// A linked git worktree starts from a copy of its main checkout's index
 	// (default index location only), so this scan re-parses just what the
 	// branch changed.
-	seeded := firstRun && senseDir == filepath.Join(root, ".sense") && SeedFromMainWorktree(ctx, root)
+	seeded := firstRun && senseDir == filepath.Join(root, ".sense") && startsFromCopy(ctx, root)
 
 	if err := os.MkdirAll(senseDir, 0o755); err != nil {
 		return nil, nil, "", false, fmt.Errorf("create sense dir: %w", err)
@@ -268,7 +271,7 @@ func setupScan(ctx context.Context, opts Options) (*harness, *sqlite.Adapter, st
 		_, _ = fmt.Fprintf(out, "added .sense/ to .gitignore\n")
 	}
 
-	idx, err := prepareIndex(ctx, opts, senseDir, out)
+	idx, unlock, err := prepareIndex(ctx, opts, senseDir, out)
 	if err != nil {
 		return nil, nil, "", false, err
 	}
@@ -286,25 +289,36 @@ func setupScan(ctx context.Context, opts Options) (*harness, *sqlite.Adapter, st
 		out:            out,
 		warn:           warn,
 		root:           root,
+		senseDir:       senseDir,
+		unlock:         unlock,
 		progress:       newProgress(out, opts.Quiet),
 		collector:      newWarningCollector(),
-		parsers:        map[string]*sitter.Parser{},
 		matcher:        matcher,
 		defaultMatcher: ignore.New(ignore.DefaultPatterns()...),
 		maxFileSizeKB:  cfg.Scan.MaxFileSizeKB,
 		seenPaths:      map[string]bool{},
-		newEmbedder:    defaultEmbedderFactory,
+		newPool:        func(n int) (*embedPool, error) { return newEmbedPool(defaultEmbedderFactory, n) },
 	}
 	return h, idx, senseDir, firstRun, nil
 }
 
 // prepareIndex opens (or creates) the index, reports any schema rebuild or FTS
 // migration the open triggered, and applies an explicit --rebuild. It closes the
-// index itself if --rebuild fails, so a setup error never leaks the handle.
-func prepareIndex(ctx context.Context, opts Options, senseDir string, out io.Writer) (*sqlite.Adapter, error) {
-	idx, err := sqlite.Open(ctx, filepath.Join(senseDir, "index.db"))
+// index itself if --rebuild fails, so a setup error never leaks the handle. The
+// index stays locked against other updates until unlock.
+func prepareIndex(ctx context.Context, opts Options, senseDir string, out io.Writer) (idx *sqlite.Adapter, unlock func(), err error) {
+	release, err := flock.Exclusive(ctx, UpdateLock(senseDir))
 	if err != nil {
-		return nil, fmt.Errorf("open index: %w", err)
+		return nil, nil, err
+	}
+	defer func() {
+		if err != nil {
+			release()
+		}
+	}()
+	idx, err = sqlite.Open(ctx, filepath.Join(senseDir, "index.db"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("open index: %w", err)
 	}
 
 	if idx.Rebuilt {
@@ -321,11 +335,11 @@ func prepareIndex(ctx context.Context, opts Options, senseDir string, out io.Wri
 	if opts.Rebuild && !idx.Rebuilt {
 		if err := idx.Rebuild(ctx); err != nil {
 			_ = idx.Close()
-			return nil, fmt.Errorf("rebuild index: %w", err)
+			return nil, nil, fmt.Errorf("rebuild index: %w", err)
 		}
 		_, _ = fmt.Fprintf(out, "rebuilding index from source (lifetime metrics preserved)\n")
 	}
-	return idx, nil
+	return idx, release, nil
 }
 
 // writeHarvestedMeta persists the languages whose names the walk recorded, plus
@@ -554,20 +568,20 @@ type harness struct {
 	out       io.Writer // summary-line sink
 	warn      io.Writer // infrastructure warning sink (not per-file)
 	root      string    // repository root directory
+	senseDir  string    // where the index and its locks are
+	unlock    func()    // releases the update lock, which Run holds
 	progress  *progress
 	collector *warningCollector
-	parsers   map[string]*sitter.Parser
 
 	matcher        *ignore.Matcher
 	defaultMatcher *ignore.Matcher
 	maxFileSizeKB  int
+	maxFiles       int // see IncrementalOptions.MaxFiles
 
-	// newEmbedder constructs the embedders for pass 3. Defaulted from
-	// defaultEmbedderFactory (the bundled ONNX model) so production is
-	// unchanged; a test swaps the package default via SetEmbedderFactory to
-	// drive embedding without ONNX. The field threads that choice from Run
-	// into embedSymbols without touching the exported Options.
-	newEmbedder embedderFactory
+	// newPool opens the embedders for n symbols in pass 3: a pool of defaultEmbedderFactory's
+	// (the bundled ONNX model), which a test swaps via SetEmbedderFactory, or
+	// the model of the caller.
+	newPool func(n int) (*embedPool, error)
 
 	// symbolStmt is a prepared statement for WriteSymbol, created at
 	// the start of walkTree and closed when walkTree returns.
@@ -729,6 +743,12 @@ type harness struct {
 	// unwritten are the indexed files a live update does not write. A full scan
 	// has all of them in indexedFiles.
 	unwritten []indexedFile
+	// checked are the untouched files whose links are compared with the index,
+	// and written only if they differ; see recheck.go.
+	checked []*storedFile
+
+	// failed lists the files that could not be read or written.
+	failed []string
 
 	// Tallies for Result.
 	files           int
@@ -801,12 +821,6 @@ func (pe *pendingEdge) request() resolve.Request {
 		FieldChain:            pe.FieldChain,
 		Labels:                pe.Labels,
 		Usings:                pe.Usings,
-	}
-}
-
-func (h *harness) closeParsers() {
-	for _, p := range h.parsers {
-		p.Close()
 	}
 }
 
@@ -1133,6 +1147,7 @@ func (h *harness) flushBatch(batch []*fileResult) error {
 		h.pendingParents = h.pendingParents[:snapParents]
 
 		h.addWarning(warnWriteFailed, "%s (%v)", batch[failedIdx].Rel, err)
+		h.failed = append(h.failed, batch[failedIdx].Rel)
 		retry := make([]*fileResult, 0, len(batch)-1)
 		for i, fr := range batch {
 			if i != failedIdx {
@@ -1204,34 +1219,51 @@ type fileResult struct {
 // throughput gain) without risking large rollbacks on mid-batch failure.
 const batchSize = 100
 
-// processFiles is RunIncremental's pipeline for a small change set: detect each
-// file's language, check the size cap, skip an unchanged hash, parse, record
-// the names, and only then write. A file's own failure is soft, a warning. A
-// failure to record names writes none of the files, so the next update or
-// scan still sees them as changed. removed files leave the index, and files an
-// earlier update left unfinished are done again.
+// processFiles is RunIncremental's pipeline: read the files in parallel, skip
+// those whose hash did not change, record the names, and only then write. A
+// file's own failure is soft, a warning. A failure to record names writes none
+// of the files, so the next update or scan still sees them as changed. removed
+// files leave the index, and files an earlier update left unfinished are done
+// again.
 func (h *harness) processFiles(root string, rels, removed []string) error {
 	known, err := h.preloadHashes()
 	if err != nil {
 		return err
 	}
-	rels = append(rels, unfinished(root, known, rels, removed)...)
+	removed = slices.DeleteFunc(slices.Clone(removed), func(rel string) bool {
+		_, indexed := known[rel]
+		return !indexed
+	})
+	rels = slices.Concat(rels, unfinished(root, known, rels, removed))
+	results, err := h.parseUpdate(root, rels, known)
+	if err != nil {
+		return err
+	}
 	var changed []*fileResult
-	for _, rel := range rels {
-		h.seenPaths[rel] = true
-		fr := h.parseFile(filepath.Join(root, rel), rel)
-		if fr == nil {
+	for _, r := range results {
+		switch {
+		case r.unread:
+			h.failed = append(h.failed, r.rel)
+		case r.unchanged:
+			h.skipped++
+			h.indexed++
+			h.unchangedIDs = append(h.unchangedIDs, known[r.rel].ID)
+		}
+		if r.file == nil {
 			continue
 		}
-		h.partitionHarvestedNames(fr)
-		switch {
-		case fr.Generated:
+		h.partitionHarvestedNames(r.file)
+		if r.file.Generated {
 			// Evict it: a file regenerated with the marker leaves the index.
-			delete(h.seenPaths, rel)
-			removed = append(removed, rel)
-		case !fr.Oversize:
-			changed = append(changed, fr)
+			if _, indexed := known[r.rel]; indexed {
+				removed = append(removed, r.rel)
+			}
+		} else if !r.file.Oversize {
+			changed = append(changed, r.file)
 		}
+	}
+	if n := len(changed) + len(removed); h.maxFiles > 0 && n > h.maxFiles {
+		return &TooManyFilesError{n}
 	}
 	if err := h.recordNames(); err != nil {
 		return err
@@ -1241,10 +1273,7 @@ func (h *harness) processFiles(root string, rels, removed []string) error {
 		return err
 	}
 	h.removed = len(removed)
-	for _, fr := range changed {
-		h.commitFile(fr)
-	}
-	if err := h.writeBatches(relinked); err != nil {
+	if err := h.writeBatches(append(changed, relinked...)); err != nil {
 		return err
 	}
 	h.listUnwritten(known, removed)
@@ -1267,50 +1296,6 @@ func (h *harness) listUnwritten(known map[string]sqlite.CachedFile, removed []st
 	}
 }
 
-// commitFile writes one parsed file.
-func (h *harness) commitFile(fr *fileResult) {
-	if err := h.writeFileResult(fr); err != nil {
-		h.addWarning(warnWriteFailed, "%s (%v)", fr.Rel, err)
-		return
-	}
-	h.indexed++
-	h.changed++
-}
-
-// writeFileResult wraps writeFileInner in its own transaction.
-// Used by commitFile (RunIncremental) where per-file transactions
-// are appropriate for small change sets.
-func (h *harness) writeFileResult(fr *fileResult) error {
-	// Snapshot the in-memory buffers writeFileInner appends to, mirroring
-	// flushBatch: an entry surviving a rolled-back transaction would carry
-	// symbol ids the rollback freed, and SQLite reuses top rowids — a later
-	// finalize pass would then link or edge the WRONG symbol.
-	snapEdges := len(h.pendingEdges)
-	snapParents := len(h.pendingParents)
-	snapIndexed := len(h.indexedFiles)
-	snapChanged := len(h.changedFileIDs)
-
-	var symsWritten int
-	err := h.idx.InTx(h.ctx, func() error {
-		n, err := h.writeFileInner(fr)
-		if err != nil {
-			return err
-		}
-		symsWritten = n
-		return nil
-	})
-	if err != nil {
-		h.pendingEdges = h.pendingEdges[:snapEdges]
-		h.pendingParents = h.pendingParents[:snapParents]
-		h.indexedFiles = h.indexedFiles[:snapIndexed]
-		h.changedFileIDs = h.changedFileIDs[:snapChanged]
-		return err
-	}
-	h.keepHashes(h.indexedFiles[snapIndexed:], []*fileResult{fr})
-	h.symbols += symsWritten
-	return nil
-}
-
 // writeFileInner persists one file's symbols and buffers its edges.
 // Must be called inside an active transaction. Returns the number of
 // symbols written. The file's hash stays blank until finishUpdate: its links
@@ -1327,9 +1312,8 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 	}
 
 	idByQualified := make(map[string]int64, len(fr.Symbols))
-	parentByQualified := make(map[string]string, len(fr.Symbols))
-	var symsWritten int
-	for _, s := range fr.Symbols {
+	ids := make([]int64, len(fr.Symbols))
+	for i, s := range fr.Symbols {
 		var parentID *int64
 		if s.ParentQualified != "" {
 			if pid, ok := idByQualified[s.ParentQualified]; ok {
@@ -1361,46 +1345,22 @@ func (h *harness) writeFileInner(fr *fileResult) (int, error) {
 			return 0, fmt.Errorf("write symbol %q: %w", s.Qualified, werr)
 		}
 		idByQualified[s.Qualified] = id
-		parentByQualified[s.Qualified] = s.ParentQualified
-		if s.ParentQualified != "" && parentID == nil {
-			h.pendingParents = append(h.pendingParents, pendingParent{
-				SymbolID:        id,
-				ParentQualified: s.ParentQualified,
-				FileID:          fileID,
-				Dir:             filepath.Dir(fr.Rel),
-				AnyDir:          fr.Language == "swift",
-			})
-		}
-		symsWritten++
+		ids[i] = id
 	}
 
 	if err := h.pruneRemovedSymbols(fr, fileID, idByQualified); err != nil {
 		return 0, err
 	}
 
-	for _, e := range fr.Edges {
-		sourceID := idByQualified[e.SourceQualified]
-		h.pendingEdges = append(h.pendingEdges, pendingEdge{
-			SourceID:              sourceID,
-			SourceQualified:       e.SourceQualified,
-			SourceParentQualified: parentByQualified[e.SourceQualified],
-			TargetName:            e.TargetQualified,
-			Kind:                  e.Kind,
-			FileID:                fileID,
-			Line:                  e.Line,
-			Confidence:            e.Confidence,
-			TargetImportPath:      e.TargetImportPath,
-			TargetInPackage:       e.TargetInPackage,
-			Field:                 e.Field,
-			FieldChain:            e.FieldChain,
-			Labels:                e.Labels,
-			Usings:                e.Usings,
-		})
+	if err := h.storeRefs(fileID, fr); err != nil {
+		return 0, err
 	}
-
+	refs, parents := pendingLinks(fileID, fr, ids)
+	h.pendingEdges = append(h.pendingEdges, refs...)
+	h.pendingParents = append(h.pendingParents, parents...)
 	h.indexedFiles = append(h.indexedFiles, indexedFile{ID: fileID, Path: fr.Rel, Language: fr.Language})
 	h.changedFileIDs = append(h.changedFileIDs, fileID)
-	return symsWritten, nil
+	return len(fr.Symbols), nil
 }
 
 // pruneRemovedSymbols deletes the file's symbols this parse no longer
@@ -1446,9 +1406,8 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 		paths[r.FileID] = r.Path
 	}
 	links := persisted
-	for _, edges := range [][]pendingEdge{h.pendingEdges, unread} {
-		for i := range edges {
-			pe := &edges[i]
+	for _, refs := range []iter.Seq[*pendingEdge]{h.refsAtHand(), pointers(unread)} {
+		for pe := range refs {
 			if pe.Kind != model.EdgeInherits || pe.SourceQualified == "" || pe.TargetName == "" {
 				continue
 			}
@@ -1479,17 +1438,14 @@ func (h *harness) persistedBases(refs []model.SymbolRef) ([]baseLink, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load superclasses: %w", err)
 	}
-	changed := make(map[int64]bool, len(h.changedFileIDs))
-	for _, id := range h.changedFileIDs {
-		changed[id] = true
-	}
+	atHand := h.filesAtHand()
 	byID := make(map[int64]model.SymbolRef, len(refs))
 	for _, r := range refs {
 		byID[r.ID] = r
 	}
 	var bases []baseLink
 	for _, e := range edges {
-		if e.SourceID == nil || changed[e.FileID] {
+		if e.SourceID == nil || atHand[e.FileID] {
 			continue
 		}
 		child := byID[*e.SourceID]
@@ -1530,7 +1486,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	// replace what is stored of it (file_table.go).
 	ts := h.syncTSTables()
 	swift := h.syncSwiftFacts()
-	if len(h.pendingEdges) == 0 {
+	if len(h.pendingEdges) == 0 && len(h.checked) == 0 {
 		if len(h.changedFileIDs) == 0 {
 			return nil
 		}
@@ -1563,39 +1519,7 @@ func (h *harness) resolveAndWriteEdges() error {
 		qualByID:     qualByID,
 		swiftWritten: map[edgeKey]float64{},
 	}
-	err = h.idx.InTx(h.ctx, func() error {
-		// The changed files' own edges are rewritten below from the fresh
-		// parse: delete the old ones in the same transaction.
-		if err := h.idx.DeleteParsedEdges(h.ctx, h.changedFileIDs); err != nil {
-			return err
-		}
-		edgeStmt, serr := h.idx.PrepareEdgeStmt(h.ctx)
-		if serr != nil {
-			return fmt.Errorf("prepare edge stmt: %w", serr)
-		}
-		defer func() { _ = edgeStmt.Close() }()
-		st.edgeStmt = edgeStmt
-
-		// Phase 1: includes edges resolve and write first: their resolved
-		// pairs, unioned with the persisted adjacency, are the Go embedding
-		// map phase 2's method calls walk. Non-Go scans skip the union (no
-		// pending edge carries an import annotation) and both phases behave
-		// as the single loop always did.
-		if err := h.resolveIncludesPhase(st); err != nil {
-			return err
-		}
-
-		// Phase 2: everything else.
-		for _, pe := range h.pendingEdges {
-			if pe.Kind == model.EdgeIncludes {
-				continue
-			}
-			if _, err := h.resolveOnePending(st, pe); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	err = h.idx.InTx(h.ctx, func() error { return h.writeEdges(st) })
 	if err != nil {
 		return err
 	}
@@ -1603,6 +1527,48 @@ func (h *harness) resolveAndWriteEdges() error {
 	h.unresolved += st.drops.unresolved
 	h.droppedExternal += st.drops.external
 	h.ambiguous += st.ambiguous
+	return nil
+}
+
+// writeEdges replaces the edges of the changed files, and of the checked ones that
+// have others now, in one transaction.
+func (h *harness) writeEdges(st *edgeResolveState) error {
+	// The changed files' own edges are rewritten below from the fresh
+	// parse: delete the old ones in the same transaction.
+	if err := h.idx.DeleteParsedEdges(h.ctx, h.changedFileIDs); err != nil {
+		return err
+	}
+	edgeStmt, serr := h.idx.PrepareEdgeStmt(h.ctx)
+	if serr != nil {
+		return fmt.Errorf("prepare edge stmt: %w", serr)
+	}
+	defer func() { _ = edgeStmt.Close() }()
+	st.edgeStmt = edgeStmt
+
+	// Phase 1: includes edges resolve and write first: their resolved
+	// pairs, unioned with the persisted adjacency, are the Go embedding
+	// map phase 2's method calls walk. Non-Go scans skip the union (no
+	// pending edge carries an import annotation) and both phases behave
+	// as the single loop always did.
+	if err := h.resolveIncludesPhase(st); err != nil {
+		return err
+	}
+
+	// The resolver now knows all it will: tell which untouched files have
+	// other links than the index, and write them along.
+	if err := h.takeDiffering(st); err != nil {
+		return err
+	}
+
+	// Phase 2: everything else.
+	for _, pe := range h.pendingEdges {
+		if pe.Kind == model.EdgeIncludes {
+			continue
+		}
+		if _, err := h.resolveOnePending(st, pe); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -1772,14 +1738,14 @@ func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swif
 	resolver.WithInheritance(h.buildAncestry(resolver, refs, swift.unread, bases))
 	h.goLaneActive = false
 	tsLane, rustLane := false, false
-	for i := range h.pendingEdges {
-		if h.pendingEdges[i].TargetImportPath == "" {
+	for pe := range h.refsAtHand() {
+		if pe.TargetImportPath == "" {
 			continue
 		}
 		switch {
-		case resolver.IsTSJSFile(h.pendingEdges[i].FileID):
+		case resolver.IsTSJSFile(pe.FileID):
 			tsLane = true
-		case resolver.IsRustFile(h.pendingEdges[i].FileID):
+		case resolver.IsRustFile(pe.FileID):
 			rustLane = true
 		default:
 			h.goLaneActive = true

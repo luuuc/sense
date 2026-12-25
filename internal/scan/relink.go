@@ -11,7 +11,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/luuuc/sense/internal/extract"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/resolve"
 	"github.com/luuuc/sense/internal/sqlite"
@@ -28,8 +27,9 @@ import (
 // them. known holds every file of the index.
 //
 // In one transaction, before any other write, it removes the gone files and
-// marks the others as unlinked, new ones included. An update that dies later
-// leaves its marks, and the next one does those files again.
+// marks the others as unlinked, new ones included, and so are the untouched files
+// whose links it compares. An update that dies later leaves its marks, and the
+// next one does those files again.
 func (h *harness) beginUpdate(changed []*fileResult, gone []string, known map[string]sqlite.CachedFile) ([]*fileResult, error) {
 	start := time.Now()
 	defer func() { h.beginTime = time.Since(start) }()
@@ -46,7 +46,7 @@ func (h *harness) beginUpdate(changed []*fileResult, gone []string, known map[st
 		return nil, err
 	}
 
-	for _, fr := range relinked {
+	for _, fr := range relinked.parsed {
 		touched[fr.Rel] = true
 	}
 	h.touchedLanguages = map[string]bool{}
@@ -58,9 +58,9 @@ func (h *harness) beginUpdate(changed []*fileResult, gone []string, known map[st
 
 	h.known, h.touched = known, touched
 	h.fileHashes, h.relinkedIDs = map[int64]string{}, map[int64]bool{}
-	var marked []int64
+	marked := h.check(relinked.stored)
 	var added []*fileResult
-	for _, fr := range slices.Concat(changed, relinked) {
+	for _, fr := range slices.Concat(changed, relinked.parsed) {
 		f, ok := known[fr.Rel]
 		if !ok {
 			added = append(added, fr)
@@ -75,12 +75,12 @@ func (h *harness) beginUpdate(changed []*fileResult, gone []string, known map[st
 		}
 	}
 	if len(known) == 0 {
-		return relinked, nil // a first scan: nothing to mark, and a full scan finds every file
+		return nil, nil // a first scan: nothing to mark, and a full scan finds every file
 	}
 	if err := h.markUpdate(marked, added, gone); err != nil {
 		return nil, fmt.Errorf("begin update: %w", err)
 	}
-	return relinked, nil
+	return relinked.parsed, nil
 }
 
 // markUpdate blanks the hash of the marked files, adds the new ones without a
@@ -107,29 +107,46 @@ func (h *harness) markUpdate(marked []int64, added []*fileResult, gone []string)
 	})
 }
 
-// filesToRelink parses the untouched files whose links the update can change.
-func (h *harness) filesToRelink(changed []*fileResult, gone []string, touched map[string]bool, known map[string]sqlite.CachedFile) ([]*fileResult, error) {
+// relinkSet is the untouched files whose links an update can change.
+type relinkSet struct {
+	// stored have their references in the index: enough to compare their links.
+	stored []*storedFile
+	// parsed did not, so they are written again whatever their links.
+	parsed []*fileResult
+}
+
+func (r relinkSet) files() []*fileResult {
+	out := slices.Clone(r.parsed)
+	for _, f := range r.stored {
+		out = append(out, f.fr)
+	}
+	return out
+}
+
+// filesToRelink reads the untouched files whose links the update can change.
+func (h *harness) filesToRelink(changed []*fileResult, gone []string, touched map[string]bool, known map[string]sqlite.CachedFile) (relinkSet, error) {
+	var none relinkSet
 	c, err := h.changesOf(changed, gone, known)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	linked, err := h.linkedToMoved(c.moved)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	relinked, err := h.filesMentioning(c.names, linked, touched, known)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
-	names, err := h.newlyBased(relinked, c.gained)
+	names, err := h.newlyBased(relinked.files(), c.gained)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
-	for _, fr := range relinked {
+	for _, fr := range relinked.files() {
 		touched[fr.Rel] = true
 	}
 	more, err := h.filesMentioning(names, nil, touched, known)
-	return append(relinked, more...), err
+	return relinkSet{append(relinked.stored, more.stored...), append(relinked.parsed, more.parsed...)}, err
 }
 
 // keepHashes notes the hashes to store for files just written, in the order
@@ -199,7 +216,7 @@ func newChangedSet() *changedSet {
 
 func (c *changedSet) addSymbol(s sqlite.DeclaredSymbol) {
 	c.names.add(s.Qualified)
-	c.names.addRoutes(s.Qualified)
+	c.names.addImplied(s.Qualified)
 	if isType(s.Kind) {
 		c.types[s.Qualified] = true
 	}
@@ -248,7 +265,7 @@ func (h *harness) changesOf(changed []*fileResult, gone []string, known map[stri
 	if err := h.addForwarded(c, changed, gone, known); err != nil {
 		return c, err
 	}
-	if err := h.addChangedTypes(c, changed, ids); err != nil {
+	if err := h.addLostTypeLinks(c, changed, ids); err != nil {
 		return c, err
 	}
 	return c, h.addTypeNames(c)
@@ -334,86 +351,31 @@ func (h *harness) linkedToMoved(moved []movedSymbol) (map[int64]bool, error) {
 	return out, nil
 }
 
-// addChangedTypes adds the types of the changed files whose bases, mixins or
-// fields differ from what the index holds.
-func (h *harness) addChangedTypes(c *changedSet, changed []*fileResult, ids []int64) error {
+// addLostTypeLinks adds the types of the changed files that lose a base, mixin
+// or field. It compares over the whole update, as a type may have moved from
+// one file to another. One they gain waits for the resolver: the text does not
+// tell whether it binds, and most that the index lacks never did. See
+// relink_types.go.
+func (h *harness) addLostTypeLinks(c *changedSet, changed []*fileResult, ids []int64) error {
 	before, err := h.idx.TypeLinks(h.ctx, ids)
 	if err != nil {
 		return err
 	}
 	h.typeLinksBefore = typeLinkSet(before)
-	var targets []string
-	for _, fr := range changed {
-		for _, e := range fr.Edges {
-			if isTypeLink(e.Kind) {
-				targets = append(targets, lastWord(e.TargetQualified))
-			}
-		}
-	}
-	symbols, err := h.idx.QualifiedNames(h.ctx, targets)
-	if err != nil {
-		return err
-	}
-	for _, fr := range changed {
-		for _, s := range fr.Symbols {
-			w := lastWord(s.Qualified)
-			symbols[w] = append(symbols[w], s.Qualified)
-		}
-	}
-	canBind := func(language string, e extract.EmittedEdge) bool {
-		return canBind(language, e.SourceQualified, e.TargetQualified, symbols[lastWord(e.TargetQualified)]) &&
-			!h.importsOutside(language, e)
-	}
-	c.addTypeLinks(changed, before, canBind)
-	return nil
-}
-
-// addTypeLinks adds the types whose links differ from before. It compares over
-// the whole update, as a type may have moved from one file to another.
-func (c *changedSet) addTypeLinks(changed []*fileResult, before map[int64][]sqlite.TypeLink, canBind func(language string, e extract.EmittedEdge) bool) {
-	old := map[sqlite.TypeLink]bool{}
-	for _, links := range before {
-		for _, l := range links {
-			l.Target = lastWord(l.Target)
-			old[l] = true
-		}
-	}
 	now := map[sqlite.TypeLink]bool{}
 	for _, fr := range changed {
 		for _, e := range fr.Edges {
-			if !isTypeLink(e.Kind) {
-				continue
-			}
-			l := sqlite.TypeLink{Source: e.SourceQualified, Kind: e.Kind, Target: lastWord(e.TargetQualified)}
-			now[l] = true
-			// A base the index never bound (a framework class) is missing from
-			// it on every edit. Only one that can bind counts.
-			if !old[l] && canBind(fr.Language, e) {
-				c.types[l.Source] = true
-				c.names.add(e.Field)
+			if isTypeLink(e.Kind) {
+				now[byLastWord(sqlite.TypeLink{Source: e.SourceQualified, Kind: e.Kind, Target: e.TargetQualified})] = true
 			}
 		}
 	}
-	for l := range old {
-		if !now[l] {
+	for l := range h.typeLinksBefore {
+		if !now[byLastWord(l)] {
 			c.types[l.Source] = true
 		}
 	}
-}
-
-// canBind reports whether a type link written as target inside source can bind
-// to one of the symbols with its last word. The resolver takes the name as
-// written, alone or in a scope around source. Languages that go through their
-// imports can reach any of them.
-func canBind(language, source, target string, symbols []string) bool {
-	if bindsByImport(language) {
-		return len(symbols) > 0
-	}
-	target = strings.TrimLeft(target, `:.\`)
-	return slices.ContainsFunc(symbols, func(s string) bool {
-		scope, ok := strings.CutSuffix(s, target)
-		return ok && strings.HasPrefix(source, scope)
-	})
+	return nil
 }
 
 // addTypeNames adds the names of the changed types and of every type below them.
@@ -498,10 +460,12 @@ func (h *harness) addSubtypes(types map[string]bool) error {
 	return nil
 }
 
-// filesMentioning parses the indexed files, other than the touched ones, that
-// are linked, by id, or have a link one of names can change. A file whose text
-// is no longer the indexed one is left to its own update.
-func (h *harness) filesMentioning(names nameSet, linked map[int64]bool, touched map[string]bool, known map[string]sqlite.CachedFile) ([]*fileResult, error) {
+// filesMentioning reads the indexed files, other than the touched ones, that are
+// linked, by id, or have a link one of names can change: from the index, or else
+// from their text. One whose text is no longer the indexed one is left to its own
+// update.
+func (h *harness) filesMentioning(names nameSet, linked map[int64]bool, touched map[string]bool, known map[string]sqlite.CachedFile) (relinkSet, error) {
+	var out relinkSet
 	var rels, search []string
 	for rel, f := range known {
 		switch {
@@ -514,26 +478,31 @@ func (h *harness) filesMentioning(names nameSet, linked map[int64]bool, touched 
 	}
 	found, err := h.searchFiles(search, names)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	rels = append(rels, found...)
 	slices.Sort(rels)
-	entries := make([]walkEntry, len(rels))
-	for i, rel := range rels {
+	affected := func(fr *fileResult) bool { return linked[known[fr.Rel].ID] || names.canChange(fr) }
+	stored, missing, err := h.loadStored(rels, known, affected)
+	if err != nil {
+		return out, err
+	}
+	out.stored = stored
+	entries := make([]walkEntry, len(missing))
+	for i, rel := range missing {
 		entries[i] = walkEntry{filepath.Join(h.root, rel), rel}
 	}
 	parsed, err := h.parseAllFiles(entries, nil)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	var out []*fileResult
 	for _, fr := range parsed {
 		if fr == nil || fr.Hash == "" || fr.Hash != known[fr.Rel].Hash {
 			continue
 		}
-		if linked[known[fr.Rel].ID] || names.canChange(fr) {
+		if affected(fr) {
 			fr.Relinked = true
-			out = append(out, fr)
+			out.parsed = append(out.parsed, fr)
 		}
 	}
 	return out, nil

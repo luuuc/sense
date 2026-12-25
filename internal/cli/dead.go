@@ -54,11 +54,11 @@ func RunDead(args []string, cio IO) int {
 
 	ctx := context.Background()
 
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	result, err := dead.FindDead(ctx, adapter.DB(), dead.Options{
 		Language: opts.Language,
@@ -73,13 +73,7 @@ func RunDead(args []string, cio IO) int {
 	resp := mcpio.BuildUnreferencedResponse(result.Findings, result.TotalSymbols, opts.Limit)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalUnreferenced(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense dead:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense dead", mcpio.MarshalUnreferenced, resp)
 	}
 
 	RenderUnreferencedHuman(cio.Stdout, resp)

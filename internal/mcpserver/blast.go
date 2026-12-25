@@ -28,10 +28,6 @@ func (h *handlers) handleBlast(ctx context.Context, req mcp.CallToolRequest) (*m
 		return mcp.NewToolResultError("sense_blast: pass either 'symbol' or 'diff', not both"), nil
 	}
 
-	// Read-repair: refresh stale touched files before the blast resolves
-	// and walks edges, so a just-edited symbol is current.
-	snap := h.repairAndSnapshot(ctx)
-
 	maxHops := req.GetInt("max_hops", h.defaults.BlastMaxHops)
 	minConfidence := req.GetFloat("min_confidence", h.defaults.BlastMinConfidence)
 	includeTests := req.GetBool("include_tests", true)
@@ -83,7 +79,7 @@ func (h *handlers) handleBlast(ctx context.Context, req mcp.CallToolRequest) (*m
 	h.tracker.Record("sense_blast", blastArgs,
 		resp.SenseMetrics.EstimatedFileReadsAvoided, resp.SenseMetrics.EstimatedTokensSaved, false)
 
-	freshness := computeFreshness(ctx, h.db, h.dir, false, h.watchState, snap)
+	freshness := computeFreshness(ctx, h.db, h.staleFiles())
 	resp.Freshness = freshness
 	resp.NextSteps = blastHints(resp)
 

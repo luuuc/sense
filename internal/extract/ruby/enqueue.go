@@ -1,6 +1,8 @@
 package ruby
 
 import (
+	"iter"
+	"maps"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -26,6 +28,10 @@ var enqueueMethods = map[string]bool{
 	// ActiveJob
 	"perform_later": true,
 }
+
+// EnqueueMethods lists the methods that queue a job, for whoever looks for the
+// callers of a #perform.
+func EnqueueMethods() iter.Seq[string] { return maps.Keys(enqueueMethods) }
 
 // enqueueTarget returns the worker run-method target (`Receiver#perform`) for
 // an enqueue call, or "" when the call is not an enqueue of a constant-named

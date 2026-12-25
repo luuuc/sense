@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,7 +149,6 @@ func TestRenderStatusHuman(t *testing.T) {
 	lastScan := "2025-01-15T10:30:00Z"
 	ageSecs := int64(3600)
 	staleFiles := 2
-	watching := true
 
 	resp := mcpio.StatusResponse{
 		Index: mcpio.StatusIndex{
@@ -174,7 +174,6 @@ func TestRenderStatusHuman(t *testing.T) {
 			LastScan:        &lastScan,
 			IndexAgeSeconds: &ageSecs,
 			StaleFilesSeen:  &staleFiles,
-			Watching:        &watching,
 		},
 		Version: &mcpio.StatusVersion{
 			Binary:                "v0.5.0",
@@ -208,7 +207,6 @@ func TestRenderStatusHuman(t *testing.T) {
 		"Freshness:",
 		"1 hours ago",
 		"Stale files: 2",
-		"Watching:    yes",
 		"Schema: v10 (current)",
 		"Embedding model: text-embedding-3-small (current)",
 		"Lifetime: 42 queries, ~150K tokens saved",
@@ -237,9 +235,6 @@ func TestRenderStatusHumanMinimal(t *testing.T) {
 
 	if !strings.Contains(out, "Last scan:   unknown") {
 		t.Errorf("expected 'unknown' for nil LastScan, got:\n%s", out)
-	}
-	if strings.Contains(out, "Watching:") {
-		t.Errorf("nil Watching should be suppressed, got:\n%s", out)
 	}
 	// Should NOT contain Languages section since map is empty
 	if strings.Contains(out, "Languages:") {
@@ -1100,5 +1095,27 @@ func TestRenderStatusHumanProfileNoLanguage(t *testing.T) {
 	// Should not contain "(primary:" when PrimaryLanguage is empty
 	if strings.Contains(out, "(primary:") {
 		t.Errorf("should not show primary when empty, got:\n%s", out)
+	}
+}
+
+// An index that cannot be read must not pass for a repo without dead code.
+func TestRunDeadQueryError(t *testing.T) {
+	dir := seedGraphProject(t)
+	degradeIndexColumn(t, dir, "sense_symbols", "line_start")
+	var stdout, stderr bytes.Buffer
+	code := RunDead(nil, IO{Stdout: &stdout, Stderr: &stderr, Dir: dir})
+	if code != ExitGeneralError || !strings.Contains(stderr.String(), "sense dead:") || stdout.Len() != 0 {
+		t.Errorf("exit = %d, stdout = %q, stderr = %q, want only the error", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestAnAnswerThatCannotBeEncodedIsAnError(t *testing.T) {
+	cio, stdout, stderr := newTestIO()
+	refuse := func(int) ([]byte, error) { return nil, errors.New("no such number") }
+	if code := printJSON(cio, "sense blast", refuse, 1); code != ExitGeneralError || stdout.Len() != 0 {
+		t.Errorf("exit = %d, stdout = %q, want exit %d and no output", code, stdout.String(), ExitGeneralError)
+	}
+	if got := stderr.String(); got != "sense blast: no such number\n" {
+		t.Errorf("stderr = %q", got)
 	}
 }

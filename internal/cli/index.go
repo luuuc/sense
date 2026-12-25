@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -10,7 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/luuuc/sense/internal/flock"
+	"github.com/luuuc/sense/internal/freshen"
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/scan"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -26,6 +31,10 @@ var (
 	ErrIndexBusy     = errors.New("index busy")
 	ErrIndexReadOnly = errors.New("index read-only")
 )
+
+// answerLimit is how long a command waits for an up-to-date index. A variable
+// for the tests.
+var answerLimit = freshen.AnswerLimit
 
 // OpenIndex opens <dir>/.sense/index.db. A missing file returns
 // ErrIndexMissing; a present file that SQLite refuses is sorted by
@@ -62,6 +71,56 @@ func OpenIndex(ctx context.Context, dir string) (*sqlite.Adapter, error) {
 		return nil, classifyOpenError(path, err)
 	}
 	return adapter, nil
+}
+
+// openCurrentIndex is OpenIndex for the commands that answer a question. It
+// first brings the index up to date with the files, or says on stderr why the
+// answer may be behind them.
+//
+// No update starts until done, which prints the answer: cio.Stdout keeps it
+// until then, so a pager left open does not hold up the updates of others.
+func openCurrentIndex(ctx context.Context, cio *IO) (adapter *sqlite.Adapter, done func(), err error) {
+	adapter, err = OpenIndex(ctx, cio.Dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	release := catchUp(ctx, adapter, *cio)
+	stdout, answer := cio.Stdout, new(bytes.Buffer)
+	cio.Stdout = answer
+	return adapter, func() {
+		release()
+		_ = adapter.Close()
+		_, _ = answer.WriteTo(stdout)
+	}, nil
+}
+
+// printJSON prints the --json answer of a command, and returns its exit code.
+func printJSON[T any](cio IO, command string, marshal func(T) ([]byte, error), answer T) int {
+	out, err := marshal(answer)
+	if err != nil {
+		_, _ = fmt.Fprintf(cio.Stderr, "%s: %v\n", command, err)
+		return ExitGeneralError
+	}
+	_, _ = fmt.Fprintln(cio.Stdout, string(out))
+	return ExitSuccess
+}
+
+// catchUp updates the index if files changed, and keeps other updates away until
+// release.
+func catchUp(ctx context.Context, adapter *sqlite.Adapter, cio IO) (release func()) {
+	ctx, cancel := context.WithTimeout(ctx, answerLimit)
+	defer cancel()
+	root := cmp.Or(cio.Dir, ".")
+	checker := freshen.NewChecker(root, adapter)
+	_, err := checker.Check(ctx)
+	if err == nil {
+		release, err = flock.Shared(ctx, scan.UpdateLock(filepath.Join(root, ".sense")))
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(cio.Stderr, "sense: "+freshen.BehindNote(err, checker.Behind(), "Run 'sense scan' to catch up."))
+		return func() {}
+	}
+	return release
 }
 
 // classifyOpenError attaches the sentinel that matches why SQLite refused the

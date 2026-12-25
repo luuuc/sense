@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -106,11 +107,11 @@ func runBlastDiff(cio IO, opts blastOptions) int {
 		return ExitGeneralError
 	}
 
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	symbolIDs, err := SymbolsInChangedLines(ctx, adapter.DB(), hunks)
 	if err != nil {
@@ -146,13 +147,7 @@ func runBlastDiff(cio IO, opts blastOptions) int {
 	resp := mcpio.BuildDiffBlastResponse(ctx, opts.Diff, results, lookup, nil)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalBlast(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense blast:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense blast", mcpio.MarshalBlast, resp)
 	}
 	RenderBlastHuman(cio.Stdout, resp)
 	return ExitSuccess
@@ -182,6 +177,17 @@ func CollectDiffFileIDs(results []blast.Result) []int64 {
 	return ids
 }
 
+// withSiblings returns the symbol and those that share its name and kind, or the
+// symbol alone, with a warning, when they cannot be read.
+func withSiblings(ctx context.Context, db *sql.DB, id int64, stderr io.Writer) []int64 {
+	ids, err := blast.SiblingSymbolIDs(ctx, db, id)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "warn: sibling resolution failed: %v\n", err)
+		return []int64{id}
+	}
+	return ids
+}
+
 // runBlastSymbol executes the symbol form: open index → lookup →
 // blast.Compute → build response → render/marshal. Split from
 // RunBlast so card 7's --diff path stays readable alongside.
@@ -190,11 +196,11 @@ func runBlastSymbol(cio IO, opts blastOptions) int {
 	// RunGraph for the cancellation-deferred-to-01-05 rationale.
 	ctx := context.Background()
 
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	// --file constrains resolution inside the tier cascade (the MCP path):
 	// a lower-tier match in the pinned file beats a higher-tier match
@@ -216,13 +222,7 @@ func runBlastSymbol(cio IO, opts blastOptions) int {
 		return ExitSymbolIssue
 	}
 
-	siblingIDs, err := blast.SiblingSymbolIDs(ctx, adapter.DB(), matches[0].ID)
-	if err != nil {
-		_, _ = fmt.Fprintf(cio.Stderr, "warn: sibling resolution failed: %v\n", err)
-		siblingIDs = []int64{matches[0].ID}
-	}
-
-	result, err := blast.Compute(ctx, adapter.DB(), siblingIDs, blast.Options{
+	result, err := blast.Compute(ctx, adapter.DB(), withSiblings(ctx, adapter.DB(), matches[0].ID, cio.Stderr), blast.Options{
 		MaxHops:       opts.MaxHops,
 		MinConfidence: opts.MinConfidence,
 		IncludeTests:  opts.IncludeTests,
@@ -246,13 +246,7 @@ func runBlastSymbol(cio IO, opts blastOptions) int {
 	resp := mcpio.BuildBlastResponse(ctx, result, lookup, nil)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalBlast(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense blast:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense blast", mcpio.MarshalBlast, resp)
 	}
 	RenderBlastHuman(cio.Stdout, resp)
 	return ExitSuccess

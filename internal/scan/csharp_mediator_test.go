@@ -1,8 +1,13 @@
 package scan_test
 
 import (
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
+
+	"github.com/luuuc/sense/internal/scan/scantest"
 )
 
 // grandnode2's mediator shape: a request with one handler, a notification
@@ -121,4 +126,40 @@ func TestCSharpMediatorSendReachesItsHandlers(t *testing.T) {
 	if open != 0 {
 		t.Errorf("an open generic handler registered mediator:TReq")
 	}
+}
+
+// The controller's text does not change when a message gets one more handler, or
+// loses one, but its links do.
+func TestAMessageReachesAHandlerAddedByAnUpdate(t *testing.T) {
+	useFakeEmbedder(t)
+	const added = "src/Sms/SmsOnOrderPlaced.cs"
+	tree := &randomTree{t: t, repo: scantest.NewRepo(t, csharpMediator)}
+	tree.repo.Write(".sense/config.yml", "ignore: []\n")
+	tree.updateByScan()
+	links := func() int {
+		n := 0
+		for _, line := range tree.dump(".sense") {
+			if strings.HasPrefix(line, "link calls src/Api/OrdersController.cs") && strings.Contains(line, "mediator:") {
+				n++
+			}
+		}
+		return n
+	}
+	before := links()
+	check := func(what string, want int) {
+		t.Helper()
+		tree.updateByScan()
+		if got := links(); got != want {
+			t.Errorf("%s: %d mediator links, want %d", what, got, want)
+		}
+		if diff := diffLines(tree.rebuilt(), tree.dump(".sense")); len(diff) > 0 {
+			t.Errorf("%s: differs from a rebuild:\n  %s", what, strings.Join(diff, "\n  "))
+		}
+	}
+	tree.repo.Write(added, strings.ReplaceAll(csharpMediator["src/Audit/AuditOnOrderPlaced.cs"], "Audit", "Sms"))
+	check("a handler more", before+1)
+	if err := os.Remove(filepath.Join(tree.repo.Root, added)); err != nil {
+		t.Fatal(err)
+	}
+	check("a handler less", before)
 }

@@ -42,12 +42,27 @@ func (n nameSet) add(qualified string) {
 // them.
 var restActions = map[string]bool{"index": true, "show": true, "new": true, "create": true, "edit": true, "update": true, "destroy": true}
 
-// addRoutes adds the words of a Rails route when the symbol is a controller's
-// action that a route reaches by those words alone.
-func (n nameSet) addRoutes(qualified string) {
-	controller, action, ok := strings.Cut(qualified, "#")
-	if ok && restActions[action] && strings.HasSuffix(controller, "Controller") {
+// addImplied adds the words that lead to a symbol without naming it: a test's name
+// to its class, a Rails route to a controller's action, the queueing of a job to
+// its perform, and in Laravel a route to __invoke, and events, jobs and middleware
+// to handle.
+func (n nameSet) addImplied(qualified string) {
+	class, method, _ := strings.Cut(qualified, "#")
+	switch {
+	case method == "" && !strings.Contains(qualified, `\`):
+		n.exact[lastWord(class)+"Test"] = true
+	case restActions[method] && strings.HasSuffix(class, "Controller"):
 		n.exact["resources"], n.exact["resource"] = true, true
+	case method == "perform":
+		for word := range ruby.EnqueueMethods() {
+			n.exact[word] = true
+		}
+	case strings.HasSuffix(qualified, `\handle`):
+		for _, word := range []string{"listen", "dispatch", "middlewareAliases", "routeMiddleware"} {
+			n.exact[word] = true
+		}
+	case strings.HasSuffix(qualified, `\__invoke`):
+		n.exact["Route"] = true
 	}
 }
 
@@ -106,6 +121,7 @@ func foldsNames(rel string) bool {
 // folds, a word also matches by its folded form, alone or joined to the next by
 // a hyphen.
 func (n nameSet) mentionedIn(source []byte, folds bool) bool {
+	callsSuper := bytes.Contains(source, []byte("super"))
 	seen := map[string]bool{}
 	for i := 0; i < len(source); {
 		if !isWordByte(source[i]) {
@@ -117,7 +133,7 @@ func (n nameSet) mentionedIn(source []byte, folds bool) bool {
 			i++
 		}
 		word := source[start:i]
-		if definesMethod(source[:start]) {
+		if !callsSuper && definesMethod(source[:start]) {
 			continue
 		}
 		if n.exact[string(word)] {
@@ -127,18 +143,25 @@ func (n nameSet) mentionedIn(source []byte, folds bool) bool {
 			continue
 		}
 		seen[string(word)] = true
-		if n.folded[foldName(string(word))] {
-			return true
-		}
-		if i+1 < len(source) && source[i] == '-' && isWordByte(source[i+1]) && n.folded[foldName(hyphened(source[start:]))] {
+		if n.startsFolded(source[start:], len(word)) {
 			return true
 		}
 	}
 	return false
 }
 
+// startsFolded reports whether the first word of text, of the given length,
+// matches by its folded form, alone or joined to the next by a hyphen.
+func (n nameSet) startsFolded(text []byte, length int) bool {
+	if n.folded[foldName(string(text[:length]))] {
+		return true
+	}
+	joined := length+1 < len(text) && text[length] == '-' && isWordByte(text[length+1])
+	return joined && n.folded[foldName(hyphened(text))]
+}
+
 // definesMethod reports whether the text before a word makes it the name of a
-// method being defined, which links to nothing.
+// method being defined. It links to nothing, unless the method calls super.
 func definesMethod(before []byte) bool {
 	return bytes.HasSuffix(before, []byte("def ")) || bytes.HasSuffix(before, []byte("def self."))
 }

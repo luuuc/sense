@@ -38,7 +38,6 @@ func TestNoFileIsWrittenWhenItsNamesAreNot(t *testing.T) {
 			t.Cleanup(func() { _ = adapter.Close() })
 
 			full := newWalkHarness(&faultMetaStore{adapter, key})
-			t.Cleanup(full.closeParsers)
 			entries := []walkEntry{{filepath.Join(dir, "a.py"), "a.py"}}
 			results, err := full.parseAllFiles(entries, nil)
 			if err != nil {
@@ -49,7 +48,6 @@ func TestNoFileIsWrittenWhenItsNamesAreNot(t *testing.T) {
 			}
 			if key != namesRecordedMetaKey { // a live update does not write the mark
 				live := newWalkHarness(&faultMetaStore{adapter, key})
-				t.Cleanup(live.closeParsers)
 				if err := live.processFiles(dir, []string{"a.py"}, nil); !errors.Is(err, errInjectedMeta) {
 					t.Errorf("live update: err = %v, want the injected one", err)
 				}
@@ -74,7 +72,6 @@ func TestNoFileIsWrittenWhenItsNamesAreNot(t *testing.T) {
 			t.Errorf("a live update recorded %v, err = %v", names, err)
 		}
 		live := newWalkHarness(&faultMetaStore{adapter, dispatchNamesKey("ruby")})
-		t.Cleanup(live.closeParsers)
 		writeSource(t, dir, "a.rb", "class A\n  def go\n    send(:walk)\n  end\nend\n")
 		if err := live.processFiles(dir, []string{"a.rb"}, nil); !errors.Is(err, errInjectedMeta) {
 			t.Errorf("err = %v, want the injected one", err)

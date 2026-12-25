@@ -110,9 +110,6 @@ func degradeIndexColumn(t *testing.T, dir, table, column string) {
 	if _, err := db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column)); err != nil {
 		t.Fatalf("drop %s.%s: %v", table, column, err)
 	}
-	if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", sqlite.SchemaVersion)); err != nil {
-		t.Fatalf("stamp user_version: %v", err)
-	}
 }
 
 // TestCollectBlastFileIDsIncludesEdgeKindGroups guards the empty-path
@@ -607,6 +604,20 @@ func TestRunBlastSymbolLookupQueryError(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "sense blast:") {
 		t.Errorf("expected 'sense blast:' diagnostic, got: %s", stderr.String())
+	}
+}
+
+// A symbol whose namesakes cannot be read is still answered for, with a warning.
+func TestBlastGoesOnWithoutSiblings(t *testing.T) {
+	adapter, err := OpenIndex(context.Background(), seedBlastProject(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = adapter.Close()
+	var stderr bytes.Buffer
+	ids := withSiblings(context.Background(), adapter.DB(), 7, &stderr)
+	if len(ids) != 1 || ids[0] != 7 || !strings.Contains(stderr.String(), "warn: sibling resolution failed") {
+		t.Errorf("ids = %v, stderr = %q, want the symbol alone and a warning", ids, stderr.String())
 	}
 }
 

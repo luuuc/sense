@@ -93,7 +93,7 @@ func oracleDigest(t *testing.T, dbPath string) (digest string, content []string)
 		return fmt.Sprintf("E\t%s\t%s\t%s", src, tgt, kind), err
 	})
 	collect(`SELECT key, value FROM sense_meta
-	         WHERE key NOT IN ('last_scan_at', 'embedding_watermark')`, func(r *sql.Rows) (string, error) {
+	         WHERE key NOT IN ('last_scan_at', 'embedding_watermark', 'embeddings_version')`, func(r *sql.Rows) (string, error) {
 		var k, v string
 		err := r.Scan(&k, &v)
 		return fmt.Sprintf("M\t%s\t%s", k, v), err

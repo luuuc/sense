@@ -41,6 +41,7 @@ type indexStore interface {
 	StampFiles(ctx context.Context, ids []int64, at time.Time) error
 	MarkUnlinked(ctx context.Context, fileIDs []int64) error
 	SetFileHashes(ctx context.Context, hashes map[int64]string) error
+	SetFileRefs(ctx context.Context, fileID int64, hash string, data []byte) error
 
 	// Reads used across the resolve, temporal, satisfy and embed passes.
 	Query(ctx context.Context, f index.Filter) ([]model.Symbol, error)
@@ -51,8 +52,10 @@ type indexStore interface {
 	FilePaths(ctx context.Context) ([]string, error)
 	DeclaredSymbols(ctx context.Context, fileIDs []int64) (map[int64][]sqlite.DeclaredSymbol, error)
 	TypeLinks(ctx context.Context, fileIDs []int64) (map[int64][]sqlite.TypeLink, error)
-	QualifiedNames(ctx context.Context, names []string) (map[string][]string, error)
 	FilesLinkedTo(ctx context.Context, name, one, other string) ([]int64, error)
+	FileRefs(ctx context.Context, fileIDs []int64) (map[int64]sqlite.StoredRefs, error)
+	SymbolIDs(ctx context.Context, fileIDs []int64) (map[int64]map[string]int64, error)
+	LinksFrom(ctx context.Context, fileIDs []int64) (map[int64][]model.Edge, error)
 	FilePathsByIDs(ctx context.Context, fileIDs []int64) (map[int64]string, error)
 	FileIDsByLanguage(ctx context.Context, lang string) (map[int64]bool, error)
 	EdgesOfKind(ctx context.Context, kind model.EdgeKind) ([]model.Edge, error)

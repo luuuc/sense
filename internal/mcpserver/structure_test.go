@@ -427,20 +427,3 @@ func TestBuildStatusResponseWithProfile(t *testing.T) {
 		}
 	}
 }
-
-func TestBuildStatusResponseFreshnessWithWatch(t *testing.T) {
-	adapter := setupStructureFixture(t)
-	ctx := context.Background()
-
-	ws := &mcpio.WatchState{}
-	ws.Set(true, time.Now().Add(-5*time.Minute))
-
-	dir := t.TempDir()
-	resp, err := buildStatusResponse(ctx, adapter.DB(), dir, ws)
-	if err != nil {
-		t.Fatalf("buildStatusResponse: %v", err)
-	}
-	if resp.Freshness.Watching == nil || !*resp.Freshness.Watching {
-		t.Error("expected Watching=true with watch state")
-	}
-}

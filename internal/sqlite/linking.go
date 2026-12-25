@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 
 	"github.com/luuuc/sense/internal/model"
@@ -89,26 +88,6 @@ func (a *Adapter) TypeLinks(ctx context.Context, fileIDs []int64) (map[int64][]T
 	return out, err
 }
 
-// QualifiedNames returns the qualified names of the symbols carrying each name.
-func (a *Adapter) QualifiedNames(ctx context.Context, names []string) (map[string][]string, error) {
-	args, _ := json.Marshal(names) // a list of strings always encodes
-	rows, err := a.db.QueryContext(ctx, `SELECT DISTINCT name, qualified FROM sense_symbols
-		WHERE name IN (SELECT value FROM json_each(?))`, string(args))
-	if err != nil {
-		return nil, fmt.Errorf("sqlite QualifiedNames: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	out := map[string][]string{}
-	for rows.Next() {
-		var name, qualified string
-		if err := rows.Scan(&name, &qualified); err != nil {
-			return nil, fmt.Errorf("sqlite QualifiedNames: %w", err)
-		}
-		out[name] = append(out[name], qualified)
-	}
-	return out, rows.Err()
-}
-
 // walkOrder is the SQL key that sorts a path column the way a scan walks the
 // tree: a folder's content comes before the file next to it that starts with
 // the folder's name (foo/bar.rb, then foo.rb).
@@ -135,4 +114,80 @@ func (a *Adapter) FilesLinkedTo(ctx context.Context, name, one, other string) ([
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// StoredRefs is the references of a file as the scan encoded them, and the hash
+// of the text they were read from.
+type StoredRefs struct {
+	Hash string
+	Data []byte
+}
+
+// SetFileRefs stores the references of a file.
+func (a *Adapter) SetFileRefs(ctx context.Context, fileID int64, hash string, data []byte) error {
+	_, err := a.db.ExecContext(ctx, `INSERT INTO sense_file_refs (file_id, hash, data) VALUES (?, ?, ?)
+		ON CONFLICT(file_id) DO UPDATE SET hash = excluded.hash, data = excluded.data`, fileID, hash, data)
+	if err != nil {
+		return fmt.Errorf("sqlite SetFileRefs: %w", err)
+	}
+	return nil
+}
+
+// FileRefs returns the references of the given files that have some stored.
+func (a *Adapter) FileRefs(ctx context.Context, fileIDs []int64) (map[int64]StoredRefs, error) {
+	out := make(map[int64]StoredRefs, len(fileIDs))
+	err := a.queryIDChunks(ctx, "FileRefs", fileIDs, func(in string) string {
+		return `SELECT file_id, hash, data FROM sense_file_refs WHERE file_id IN (` + in + `)`
+	}, func(rows *sql.Rows) error {
+		var id int64
+		var r StoredRefs
+		err := rows.Scan(&id, &r.Hash, &r.Data)
+		out[id] = r
+		return err
+	})
+	return out, err
+}
+
+// SymbolIDs returns the ids of the symbols of each given file, by qualified name.
+func (a *Adapter) SymbolIDs(ctx context.Context, fileIDs []int64) (map[int64]map[string]int64, error) {
+	out := make(map[int64]map[string]int64, len(fileIDs))
+	err := a.queryIDChunks(ctx, "SymbolIDs", fileIDs, func(in string) string {
+		return `SELECT file_id, qualified, id FROM sense_symbols WHERE file_id IN (` + in + `)`
+	}, func(rows *sql.Rows) error {
+		var file, id int64
+		var qualified string
+		if err := rows.Scan(&file, &qualified, &id); err != nil {
+			return err
+		}
+		if out[file] == nil {
+			out[file] = map[string]int64{}
+		}
+		out[file][qualified] = id
+		return nil
+	})
+	return out, err
+}
+
+// LinksFrom returns the links out of each given file, the ones DeleteParsedEdges
+// would delete.
+func (a *Adapter) LinksFrom(ctx context.Context, fileIDs []int64) (map[int64][]model.Edge, error) {
+	out := make(map[int64][]model.Edge, len(fileIDs))
+	const columns = `, e.source_id, e.target_id, e.kind, e.file_id, e.line, e.confidence FROM sense_edges e `
+	for _, query := range []string{
+		`SELECT e.file_id` + columns + `WHERE e.source_id IS NULL AND e.file_id IN (`,
+		`SELECT s.file_id` + columns + `JOIN sense_symbols s ON s.id = e.source_id
+			WHERE e.kind <> 'temporal' AND s.file_id IN (`,
+	} {
+		err := a.queryIDChunks(ctx, "LinksFrom", fileIDs, func(in string) string { return query + in + `)` }, func(rows *sql.Rows) error {
+			var id int64
+			var e model.Edge
+			err := rows.Scan(&id, &e.SourceID, &e.TargetID, &e.Kind, &e.FileID, &e.Line, &e.Confidence)
+			out[id] = append(out[id], e)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

@@ -6,10 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/metrics"
+	"github.com/luuuc/sense/internal/scan"
 	"github.com/luuuc/sense/internal/search"
+	"github.com/luuuc/sense/internal/sqlite"
 )
 
 const searchHelp = `usage: sense search <query> [flags]
@@ -60,14 +63,23 @@ func RunSearch(args []string, cio IO) int {
 	}
 
 	ctx := context.Background()
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	// One limit for the whole wait: the check, then embedding.
+	wait, cancel := context.WithTimeout(ctx, answerLimit)
+	defer cancel()
+	adapter, done, err := openCurrentIndex(wait, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	engine := search.BuildEngine(adapter, cio.Dir)
 	defer func() { _ = engine.Close() }()
+	if EmbeddingsEnabled(cio.Dir) && wait.Err() == nil {
+		// What it cannot embed, the search finds by keyword.
+		if _, err := scan.EmbedBeforeSearch(wait, adapter, cio.Dir, engine.Embedder()); err != nil {
+			_, _ = fmt.Fprintln(cio.Stderr, "sense search: embed new symbols:", err)
+		}
+	}
 
 	results, meta, err := engine.Search(ctx, search.Options{
 		Query:    opts.Query,
@@ -90,7 +102,9 @@ func RunSearch(args []string, cio IO) int {
 
 	resp := buildSearchResponse(results, pathByID, meta)
 
-	tracker := metrics.NewTracker(adapter.DB())
+	counters := sqlite.OpenImpatient(filepath.Join(cio.Dir, ".sense", "index.db"))
+	defer func() { _ = counters.Close() }()
+	tracker := metrics.NewTracker(counters)
 	defer tracker.Close()
 
 	tf := search.NewTextFallback()
@@ -113,13 +127,7 @@ func RunSearch(args []string, cio IO) int {
 		resp.SenseMetrics.TextFallbackFired)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalSearch(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense search:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense search", mcpio.MarshalSearch, resp)
 	}
 	RenderSearchHuman(cio.Stdout, resp)
 	return ExitSuccess

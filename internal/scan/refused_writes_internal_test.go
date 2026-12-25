@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luuuc/sense/internal/embed"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -16,7 +15,11 @@ import (
 // rather than leave the old rows behind without a word.
 func TestRefusedWritesAreReported(t *testing.T) {
 	vector := func(h *harness) error {
-		return h.writeEmbeddingChunk([]sqlite.EmbedSymbol{{ID: 1}}, make([]embed.EmbedInput, 1), [][]float32{{1}}, nil)
+		syms, err := h.idx.SymbolsWithoutEmbeddings(h.ctx)
+		if err != nil {
+			return err
+		}
+		return h.writeEmbeddingChunk(syms[:1], h.embedInputs(syms[:1]), [][]float32{{1}}, nil)
 	}
 	naming := (*harness).namingConventionEdges
 	for name, tc := range map[string]struct {
@@ -67,9 +70,9 @@ type cancelledBeforeSearch struct {
 	cancel context.CancelFunc
 }
 
-func (c *cancelledBeforeSearch) QualifiedNames(ctx context.Context, names []string) (map[string][]string, error) {
+func (c *cancelledBeforeSearch) TypeLinks(ctx context.Context, ids []int64) (map[int64][]sqlite.TypeLink, error) {
 	defer c.cancel()
-	return c.Adapter.QualifiedNames(ctx, names)
+	return c.Adapter.TypeLinks(ctx, ids)
 }
 
 // A search cut short finds too few files, so it must not count as an answer.
@@ -89,7 +92,6 @@ func TestACancelledSearchForFilesStopsTheUpdate(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := newWalkHarness(&cancelledBeforeSearch{adapter, cancel})
 	h.ctx, h.root = ctx, dir
-	defer h.closeParsers()
 	writeSource(t, dir, "order.rb", "class Order\n  def ship\n  end\nend\n")
 	if err := h.processFiles(dir, []string{"order.rb"}, nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want the cancellation", err)

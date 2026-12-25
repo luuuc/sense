@@ -71,14 +71,14 @@ func RunSetup(args []string, cio IO) int {
 	return ExitSuccess
 }
 
-// runSetupUndo removes the integration files, refusing while an indexer holds
-// the write lock. Deleting .sense/ out from under a live `sense mcp` server
+// runSetupUndo removes the integration files, refusing while a session uses the
+// index. Deleting .sense/ out from under a live `sense mcp` server
 // leaves it writing to an index nobody can read, so the fix is to stop the
 // server, not to delete more carefully. A run that does not reach the index
 // (setup.IndexInScope says so) has nothing to wait for.
 func runSetupUndo(cio IO, opts *setup.Options) int {
-	if setup.IndexInScope(opts) && freshen.IsWriterLocked(cio.Dir) {
-		_, _ = fmt.Fprintln(cio.Stderr, "sense setup --undo: an indexer is running on this project (.sense/index.lock is held).")
+	if setup.IndexInScope(opts) && freshen.InSession(cio.Dir) {
+		_, _ = fmt.Fprintln(cio.Stderr, "sense setup --undo: Sense is running on this project.")
 		_, _ = fmt.Fprintln(cio.Stderr, "Stop it first. Quit the AI tool running `sense mcp`, or the `sense scan --watch` in your terminal, then run this again.")
 		return ExitGeneralError
 	}

@@ -93,11 +93,11 @@ func RunGraph(args []string, cio IO) int {
 	// context.Background() is intentional: cancellation lands with
 	// the MCP server in 01-05, not the first-release CLI.
 	ctx := context.Background()
-	adapter, err := OpenIndex(ctx, cio.Dir)
+	adapter, done, err := openCurrentIndex(ctx, &cio)
 	if err != nil {
 		return handleIndexOpenError(cio.Stderr, err)
 	}
-	defer func() { _ = adapter.Close() }()
+	defer done()
 
 	// --file constrains resolution inside the tier cascade (the MCP path):
 	// a lower-tier match in the pinned file beats a higher-tier match
@@ -142,13 +142,7 @@ func RunGraph(args []string, cio IO) int {
 	resp := mcpio.BuildFullGraphResponse(ctx, gr, lookup, buildReq)
 
 	if opts.JSON {
-		out, merr := mcpio.MarshalGraph(resp)
-		if merr != nil {
-			_, _ = fmt.Fprintln(cio.Stderr, "sense graph:", merr)
-			return ExitGeneralError
-		}
-		_, _ = fmt.Fprintln(cio.Stdout, string(out))
-		return ExitSuccess
+		return printJSON(cio, "sense graph", mcpio.MarshalGraph, resp)
 	}
 	RenderGraphHuman(cio.Stdout, resp)
 	return ExitSuccess

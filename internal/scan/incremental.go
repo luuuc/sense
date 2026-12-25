@@ -21,9 +21,20 @@ type IncrementalOptions struct {
 	MaxFileSizeKB int
 	Output        io.Writer
 	Warnings      io.Writer
-	Changed       []string     // relative paths of modified/created files
-	Removed       []string     // relative paths of deleted files
-	Parsers       *ParserCache // reusable parser cache; nil creates a temporary one
+	Changed       []string // relative paths of modified/created files
+	Removed       []string // relative paths of deleted files
+
+	// MaxFiles, when above 0, turns an update of more files away before it
+	// writes anything, with a TooManyFilesError. Files that read the same as in
+	// the index do not count.
+	MaxFiles int
+}
+
+// TooManyFilesError says how many files an update that was turned away has.
+type TooManyFilesError struct{ Files int }
+
+func (e *TooManyFilesError) Error() string {
+	return fmt.Sprintf("%d files changed, too many for a short update", e.Files)
 }
 
 // RunIncremental re-indexes a specific set of changed files and removes
@@ -41,12 +52,6 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 		warn = os.Stderr
 	}
 
-	parsers := opts.Parsers
-	ownParsers := parsers == nil
-	if ownParsers {
-		parsers = NewParserCache()
-	}
-
 	h := &harness{
 		ctx:       ctx,
 		idx:       opts.Idx,
@@ -60,15 +65,11 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 		root:          opts.Root,
 		progress:      newProgress(out, true),
 		collector:     newWarningCollector(),
-		parsers:       parsers.parsers,
 		matcher:       opts.Matcher,
 		maxFileSizeKB: opts.MaxFileSizeKB,
+		maxFiles:      opts.MaxFiles,
 		seenPaths:     map[string]bool{},
 	}
-	if ownParsers {
-		defer parsers.Close()
-	}
-
 	start := time.Now()
 	var phases PhaseTiming
 
@@ -88,8 +89,10 @@ func RunIncremental(ctx context.Context, opts IncrementalOptions) (*Result, erro
 	phases.Walk = time.Since(t0) - h.beginTime
 	phases.RemoveStale = h.beginTime
 
-	if err := h.writeLinks(false, &phases); err != nil {
-		return nil, err
+	if len(h.touched) > 0 {
+		if err := h.writeLinks(false, &phases); err != nil {
+			return nil, err
+		}
 	}
 
 	if h.changed > 0 || h.removed > 0 {
@@ -116,6 +119,7 @@ func buildIncrementalResult(h *harness, opts IncrementalOptions, elapsed time.Du
 		Unresolved: h.unresolved,
 		External:   h.droppedExternal,
 		Warnings:   h.collector.count(),
+		Failed:     h.failed,
 		Duration:   elapsed,
 		Phases:     phases,
 	}

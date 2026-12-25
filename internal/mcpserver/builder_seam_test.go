@@ -76,21 +76,3 @@ func TestBuildMCPServerWithDepsReopenAfterRebuildFails(t *testing.T) {
 		t.Errorf("expected openIndex called twice (open + reopen), got %d", calls)
 	}
 }
-
-func TestStartOneShotEmbedNoPendingWorkClosesQuietly(t *testing.T) {
-	ts := setupTestServer(t)
-	ctx := context.Background()
-	if debt, _ := ts.handlers.adapter.EmbeddingDebtCount(ctx); debt == 0 {
-		t.Skip("fixture unexpectedly has no embedding debt")
-	}
-
-	d := defaultDeps()
-	// Debt is present so the goroutine runs, but EmbedPending reports it embedded
-	// nothing (a concurrent embedder drained it) — the n == 0 early return.
-	d.embedPending = func(context.Context, *sqlite.Adapter, string) (int, error) { return 0, nil }
-
-	cancel, done := startOneShotEmbed(ctx, ts.handlers.dir, true, false, nil,
-		ts.handlers.adapter, ts.handlers.search, d)
-	defer cancel()
-	<-done // must close; the n == 0 branch returns without reloading vectors
-}

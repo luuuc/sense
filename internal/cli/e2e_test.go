@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 )
 
 // TestE2EGraphAndBlastOnSenseRepo is the pitch's acceptance gate:
-// after a full scan of the Sense repo itself, `sense graph`,
+// after a full scan of Sense's own extractors, `sense graph`,
 // `sense graph --direction callers`, and `sense blast --json`
 // all produce non-empty output for a known-real symbol.
 //
@@ -25,24 +26,21 @@ import (
 // repo with no test suite. Same pattern as
 // internal/blast/e2e_test.go.
 //
-// The test scans into a tempdir so the repo's working tree stays
-// clean. repoRoot is resolved relative to this test file's
-// location: internal/cli/... → `../..` is the module root.
+// The test scans a copy of internal/extract, so the repo's working tree stays
+// clean.
 func TestE2EGraphAndBlastOnSenseRepo(t *testing.T) {
 	if testing.Short() {
 		t.Skip("E2E: scan-and-query takes ~200ms; run without -short")
 	}
-	repoRoot, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
-	}
-	// Scan into <projectDir>/.sense/ directly so OpenIndex
-	// (<projectDir>/.sense/index.db) finds it without symlinks.
+	// A copy: the commands compare the index with the files next to it.
 	projectDir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(projectDir, "internal", "extract"), os.DirFS("../extract")); err != nil {
+		t.Fatalf("copy the code: %v", err)
+	}
 	senseSubdir := filepath.Join(projectDir, ".sense")
 	ctx := context.Background()
 	res, err := scan.Run(ctx, scan.Options{
-		Root:     repoRoot,
+		Root:     projectDir,
 		Sense:    senseSubdir,
 		Output:   &bytes.Buffer{},
 		Warnings: io.Discard,

@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"sync"
 
-	"github.com/luuuc/sense/internal/freshen"
-	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/metrics"
 	"github.com/luuuc/sense/internal/profile"
 	"github.com/luuuc/sense/internal/search"
@@ -24,8 +22,7 @@ type handlers struct {
 	dir          string
 	search       *search.Engine
 	textFallback *search.TextFallback
-	watchState   *mcpio.WatchState
-	freshen      *freshen.Service // nil unless this server hosts the writer
+	current      *current // nil in tests of a tool on its own
 	tracker      *metrics.Tracker
 	defaults     profile.Defaults
 	seenSymbols  map[int64]bool

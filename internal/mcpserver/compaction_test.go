@@ -467,3 +467,39 @@ func TestHandleGraphWithDispatchInferred(t *testing.T) {
 		t.Error("expected dispatch_inferred to be populated")
 	}
 }
+
+// Beyond the first ten, what a function calls is named without its lines, as
+// its callers are.
+func TestHandleGraphCompactsCallees(t *testing.T) {
+	h := setupCompactionFixture(t)
+	if _, err := h.db.Exec(`UPDATE sense_edges SET source_id = target_id, target_id = source_id`); err != nil { // Target now calls the others
+		t.Fatal(err)
+	}
+	res, err := h.handleGraph(context.Background(), toolReq(map[string]any{"symbol": "service.Target", "direction": "callees"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp mcpio.GraphResponse
+	if err := json.Unmarshal([]byte(resultText(t, res)), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Edges.Calls) != 15 {
+		t.Fatalf("%d callees, want 15", len(resp.Edges.Calls))
+	}
+	for i, e := range resp.Edges.Calls {
+		if (e.LineStart != 0) != (i < 10) {
+			t.Errorf("callee %d has line %d", i, e.LineStart)
+		}
+	}
+}
+
+// A graph that cannot be read must not pass for a symbol nobody calls.
+func TestHandleGraphReportsAnUnreadableIndex(t *testing.T) {
+	h := setupCompactionFixture(t)
+	if _, err := h.db.Exec(`ALTER TABLE sense_edges DROP COLUMN confidence`); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := h.handleGraph(context.Background(), toolReq(map[string]any{"symbol": "service.Target"})); err == nil {
+		t.Errorf("answered %v, want an error", res)
+	}
+}

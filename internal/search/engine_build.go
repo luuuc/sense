@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/luuuc/sense/internal/config"
@@ -65,12 +66,8 @@ func (e *Engine) load(ctx context.Context) (bool, error) {
 	if e.vectors == nil || e.vectors.Len() == 0 {
 		return false, nil
 	}
-	if e.embedder == nil && e.openEmbedder != nil {
-		embedder, err := e.openEmbedder()
-		if err != nil {
-			return false, fmt.Errorf("open embedding model: %w", err)
-		}
-		e.embedder = embedder
+	if err := e.openModel(); err != nil {
+		return false, err
 	}
 	return e.embedder != nil, nil
 }
@@ -90,4 +87,39 @@ func (e *Engine) embedQueries(ctx context.Context, queries []string) (VectorInde
 	}
 	vecs, err := e.embedder.Embed(ctx, inputs)
 	return e.vectors, vecs, err
+}
+
+// Embedder returns the engine's model for others to embed with. It opens the
+// model when first used, takes turns with the searches, and stays open when
+// closed: the engine closes it.
+func (e *Engine) Embedder() embed.Embedder { return sharedModel{e} }
+
+type sharedModel struct{ e *Engine }
+
+func (m sharedModel) Embed(ctx context.Context, inputs []embed.EmbedInput) ([][]float32, error) {
+	m.e.mu.Lock()
+	defer m.e.mu.Unlock()
+	if err := m.e.openModel(); err != nil {
+		return nil, err
+	}
+	if m.e.embedder == nil {
+		return nil, errors.New("search: no embedding model")
+	}
+	return m.e.embedder.Embed(ctx, inputs)
+}
+
+func (m sharedModel) Close() error { return nil }
+
+// openModel opens the model unless it is open or there is none. The caller
+// holds mu.
+func (e *Engine) openModel() error {
+	if e.embedder != nil || e.openEmbedder == nil {
+		return nil
+	}
+	embedder, err := e.openEmbedder()
+	if err != nil {
+		return fmt.Errorf("open embedding model: %w", err)
+	}
+	e.embedder = embedder
+	return nil
 }

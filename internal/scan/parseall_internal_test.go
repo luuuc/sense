@@ -23,7 +23,6 @@ func TestParseAllFilesPreservesEntryOrder(t *testing.T) {
 	}
 
 	h := newWalkHarness(newClosedAdapter(t)) // parse phase never touches the store
-	t.Cleanup(h.closeParsers)
 
 	results, err := h.parseAllFiles(entries, nil)
 	if err != nil {

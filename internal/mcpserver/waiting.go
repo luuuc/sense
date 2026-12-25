@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -33,53 +32,18 @@ func startServer(opts RunOptions, d deps) (*server.MCPServer, func(), error) {
 		return nil, nil, err
 	}
 	opts.Dir = dir
-	stopSeedScan := seedWorktree(dir)
+	// A fresh linked git worktree gets a copy of its main checkout's index. The
+	// first query then indexes what the branch changed.
+	scan.SeedFromMainWorktree(context.Background(), dir)
 	s, _, cleanup, err := buildMCPServerWithDeps(opts, d)
 	if !errors.Is(err, cli.ErrIndexMissing) {
-		if err != nil {
-			stopSeedScan()
-			return s, cleanup, err
-		}
-		return s, inOrder(stopSeedScan, cleanup), nil
+		return s, cleanup, err
 	}
 	if _, serr := os.Stat(dir); serr != nil {
-		stopSeedScan()
 		return nil, nil, err
 	}
 	w := &waitingIndex{opts: opts, d: d, dir: dir}
-	return w.server(), inOrder(stopSeedScan, w.close), nil
-}
-
-// seedWorktree gives a fresh linked git worktree a copy of its main
-// checkout's index, so the server answers from it at once, then rescans in
-// the background: the scan re-indexes what the branch changed and clears
-// the copy's stale marks. The returned stop cancels that scan and waits for
-// it; it does nothing when no copy was made.
-func seedWorktree(dir string) func() {
-	ctx, cancel := context.WithCancel(context.Background())
-	if !scan.SeedFromMainWorktree(ctx, dir) {
-		cancel()
-		return func() {}
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = scan.Run(ctx, scan.Options{Root: dir, Quiet: true, Output: io.Discard, Warnings: io.Discard})
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
-}
-
-// inOrder returns a cleanup that runs first, then then.
-func inOrder(first, then func()) func() {
-	return func() {
-		first()
-		if then != nil {
-			then()
-		}
-	}
+	return w.server(), w.close, nil
 }
 
 // waitingIndex serves the tools before the index exists. Each call checks
@@ -114,7 +78,7 @@ func (w *waitingIndex) bind(handle func(*handlers, context.Context, mcp.CallTool
 		if h == nil {
 			return mcp.NewToolResultError(indexBuildingMessage), nil
 		}
-		return handle(h, ctx, req)
+		return h.answer(ctx, req, handle)
 	}
 }
 

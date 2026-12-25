@@ -12,6 +12,8 @@ package extract
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -351,8 +353,11 @@ type EmittedSymbol struct {
 // symbol IDs within the same file. Edges that reference a name not
 // defined in this file are dropped in Tier-Basic — 01-03 backfills
 // cross-file resolution.
+//
+// The index stores it as JSON (scan/stored_refs.go): a field renamed or given
+// another meaning needs a new sqlite.SchemaVersion.
 type EmittedEdge struct {
-	SourceQualified string
+	SourceQualified string `json:",omitempty"`
 	TargetQualified string
 	Kind            model.EdgeKind
 	Line            *int
@@ -365,14 +370,14 @@ type EmittedEdge struct {
 	// "Type.Method") a path-aware resolver binds, while TargetQualified keeps
 	// the legacy text so an unverifiable path degrades to old behavior.
 	// Language-neutral by contract; today only the Go extractor emits it.
-	TargetImportPath string
-	TargetInPackage  string
+	TargetImportPath string `json:",omitempty"`
+	TargetInPackage  string `json:",omitempty"`
 	// Field names the struct field that holds the target, on a composes edge,
 	// or on a references edge for a Swift weak or unowned property
 	// (`orders: Arc<dyn OrderRepo>` composes OrderRepo with Field "orders").
 	// Scan builds the struct-field table FieldChain walks from it. The Rust and
 	// Swift extractors emit it.
-	Field string
+	Field string `json:",omitempty"`
 	// FieldChain is set on a calls edge whose receiver is a field chain off a
 	// typed root: "AppState.orders" for `app.orders.insert()` where app is an
 	// AppState. The resolver walks the field table to the last field's type
@@ -380,15 +385,15 @@ type EmittedEdge struct {
 	// unwalkable chain keeps TargetQualified's surface text. Swift emits it too,
 	// on calls and property reads, with the bare member name as the target: an
 	// unwalkable chain there falls to decision 0003 (resolve/swift.go).
-	FieldChain string
+	FieldChain string `json:",omitempty"`
 	// Labels is a Swift call's argument labels, `(for:)`, or "" when unknown
 	// (see extract/swift/labels.go).
-	Labels string
+	Labels string `json:",omitempty"`
 	// Usings lists the emitting file's using directives, so the resolver can
 	// bind a written name (`IOrderService`) to the namespaced symbol it means
 	// (`Shop.Orders.IOrderService`). Today only the C# extractor emits it;
 	// every edge of a file shares one slice, never mutated.
-	Usings []Using
+	Usings []Using `json:",omitempty"`
 }
 
 // Using is one using directive: `using Shop.Orders;` is {Target: "Shop.Orders"},
@@ -666,6 +671,13 @@ func ForExtension(ext string) Extractor {
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	return byExt[strings.ToLower(ext)]
+}
+
+// Extensions returns every registered file extension, sorted.
+func Extensions() []string {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	return slices.Sorted(maps.Keys(byExt))
 }
 
 // ByLanguage returns the extractor registered under a language name, or

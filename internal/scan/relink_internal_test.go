@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/luuuc/sense/internal/embed"
 	"github.com/luuuc/sense/internal/embed/embedtest"
-	"github.com/luuuc/sense/internal/ignore"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
 )
@@ -36,6 +37,7 @@ func TestNamesAreFoundHoweverTheyAreWritten(t *testing.T) {
 		{"unknown extension", "Order", "a.xyz", "orders", false},
 		{"not at all", "Order", "a.rb", "class Invoice; end", false},
 		{"only defined", "total", "a.rb", "def total\nend\ndef self.total\nend", false},
+		{"defined over the one it calls", "Base#total", "a.rb", "def total\n  super\nend", true},
 		{"accented", "Été", "a.py", "Été()", true},
 		{"next to a lone underscore", "Order", "a.rb", "_, a = Order.pair", true},
 		{"only an underscore", "Order", "a.rb", "_ = 1", false},
@@ -50,6 +52,44 @@ func TestNamesAreFoundHoweverTheyAreWritten(t *testing.T) {
 	}
 }
 
+// An update finds the users of a symbol by their text. An extractor that links to
+// a name the text does not hold needs a word for it in addImplied, or the link is
+// lost for good when the symbol goes away and comes back.
+func TestEveryLinkIsFoundFromTheTextOfItsFile(t *testing.T) {
+	const root = "../extract/testdata"
+	links := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || extensionOf(path) == nil {
+			return err
+		}
+		po := parseOpts{ctx: context.Background(), warnf: func(warningKind, string, ...any) {}}
+		fr := parseFileCore(po, path, path, func(string) bool { return false })
+		if fr == nil {
+			return nil
+		}
+		declared := newNameSet()
+		for _, s := range fr.Symbols {
+			declared.add(s.Qualified)
+		}
+		for _, e := range fr.Edges {
+			names := newNameSet()
+			names.add(e.TargetQualified)
+			if len(names.exact) == 0 || declared.exact[lastWord(e.TargetQualified)] {
+				continue // the file changes along with the symbol
+			}
+			names.addImplied(e.TargetQualified)
+			links++
+			if !names.mentionedIn(fr.Source, foldsNames(path)) {
+				t.Errorf("%s links to %s, but an update cannot tell from its text: add the word that leads there to addImplied", path, e.TargetQualified)
+			}
+		}
+		return nil
+	})
+	if err != nil || links < 100 {
+		t.Fatalf("checked %d links, err = %v", links, err)
+	}
+}
+
 func TestNamelessSymbolsAreNotSearched(t *testing.T) {
 	names := newNameSet()
 	names.add("==")
@@ -58,43 +98,24 @@ func TestNamelessSymbolsAreNotSearched(t *testing.T) {
 	}
 }
 
+func parsed(h *harness, dir, rel string) *fileResult {
+	return parseFileStandalone(h.ctx, dir+"/"+rel, rel, nil, 0, h.collector, h.progress)
+}
+
 // relinkedBy scans before, writes after over it, and returns the untouched
-// files the update chose to write again.
+// files whose links the update looked at again.
 func relinkedBy(t *testing.T, before, after map[string]string) []string {
 	t.Helper()
-	dir := t.TempDir()
-	for rel, text := range before {
-		writeSource(t, dir, rel, text)
-	}
-	if _, err := Run(context.Background(), Options{Root: dir, Output: io.Discard, Warnings: io.Discard}); err != nil {
-		t.Fatal(err)
-	}
-	adapter := openIndex(t, dir)
-	t.Cleanup(func() { _ = adapter.Close() })
-	h := newWalkHarness(adapter)
-	h.root = dir
-	t.Cleanup(h.closeParsers)
-	matcher, err := ignore.Build(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.matcher = matcher
-	var changed []*fileResult
-	for rel, text := range after {
-		writeSource(t, dir, rel, text)
-		changed = append(changed, h.parseFile(dir+"/"+rel, rel))
-	}
-	known, err := h.preloadHashes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	relinked, err := h.beginUpdate(changed, nil, known)
+	dir, idx := scanned(t, before)
+	h, err := updated(t, dir, idx, after)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []string
-	for _, fr := range relinked {
-		out = append(out, fr.Rel)
+	for rel := range h.touched {
+		if _, written := after[rel]; !written {
+			out = append(out, rel)
+		}
 	}
 	slices.Sort(out)
 	return out
@@ -130,6 +151,10 @@ func TestOnlyFilesAChangeCanAffectAreRelinked(t *testing.T) {
 		{"the body of a class with a framework base",
 			map[string]string{"a.rb": "class A < Framework::Base\nend\n", "b.rb": "A.new\n", "c.rb": "class Base\nend\n"},
 			map[string]string{"a.rb": "class A < Framework::Base\n\nend\n"}, nil},
+		// Ruby finds the module the class is in, and the index has no such link.
+		{"the body of a class with a mixin that never binds",
+			map[string]string{"a.rb": "module Box\n  module Engine\n    class A\n      include Engine\n    end\n  end\nend\n", "b.rb": "Box::Engine::A.new.go\n"},
+			map[string]string{"a.rb": "module Box\n  module Engine\n    class A\n      include Engine\n\n    end\n  end\nend\n"}, nil},
 		// The repo has a Duration too, but this file imports another one.
 		{"a field of a type from outside the repo", goFiles, map[string]string{"job/job.go": goFiles["job/job.go"] + "\n// edited\n"}, nil},
 		{"a field of a type of the repo", goFiles,
@@ -201,13 +226,6 @@ func (f *faultLinkingStore) TypeLinks(ctx context.Context, ids []int64) (map[int
 	return f.Adapter.TypeLinks(ctx, ids)
 }
 
-func (f *faultLinkingStore) QualifiedNames(ctx context.Context, names []string) (map[string][]string, error) {
-	if err := f.err("QualifiedNames"); err != nil {
-		return nil, err
-	}
-	return f.Adapter.QualifiedNames(ctx, names)
-}
-
 func (f *faultLinkingStore) FilesLinkedTo(ctx context.Context, name, one, other string) ([]int64, error) {
 	if err := f.err("FilesLinkedTo"); err != nil {
 		return nil, err
@@ -253,12 +271,12 @@ func (f *faultLinkingStore) SetFileHashes(ctx context.Context, hashes map[int64]
 // An update that cannot work out or mark what it is about to touch must stop
 // before it writes, and one that cannot finish must say so.
 func TestUpdateStopsWhenItCannotTrackItsFiles(t *testing.T) {
-	for _, call := range []string{"FileHashMap", "DeclaredSymbols", "TypeLinks", "QualifiedNames", "FilesLinkedTo",
+	for _, call := range []string{"FileHashMap", "DeclaredSymbols", "TypeLinks", "FilesLinkedTo",
 		"SymbolRefs", "EdgesOfKind", "MarkUnlinked", "WriteFile", "SetFileHashes"} {
 		t.Run(call, func(t *testing.T) {
 			dir := t.TempDir()
 			writeSource(t, dir, "base.rb", "class Base\nend\n")
-			writeSource(t, dir, "sub.rb", "class Sub\nend\n")
+			writeSource(t, dir, "sub.rb", "class Sub < Base\nend\n")
 			writeSource(t, dir, "user.rb", "Sub.new\n")
 			writeSource(t, dir, "moving.rb", "class Moving\nend\n")
 			if _, err := Run(context.Background(), Options{Root: dir, Output: io.Discard, Warnings: io.Discard}); err != nil {
@@ -268,8 +286,7 @@ func TestUpdateStopsWhenItCannotTrackItsFiles(t *testing.T) {
 			t.Cleanup(func() { _ = adapter.Close() })
 			h := newWalkHarness(&faultLinkingStore{adapter, call})
 			h.root = dir
-			t.Cleanup(h.closeParsers)
-			writeSource(t, dir, "sub.rb", "class Sub < Base\nend\n")
+			writeSource(t, dir, "sub.rb", "class Sub\nend\n")
 			writeSource(t, dir, "new.rb", "class New\nend\nclass Moving\nend\n")
 			err := h.processFiles(dir, []string{"new.rb", "sub.rb"}, []string{"moving.rb"})
 			if err == nil {
@@ -310,7 +327,6 @@ func TestUpdateStopsWhenItCannotFindTheSubclassesOfANewBase(t *testing.T) {
 	t.Cleanup(func() { _ = adapter.Close() })
 	h := newWalkHarness(&failsLaterStore{Adapter: adapter})
 	h.root = dir
-	t.Cleanup(h.closeParsers)
 	writeSource(t, dir, "base.rb", "class Base\n  def ship\n  end\nend\n")
 	if err := h.processFiles(dir, []string{"base.rb"}, nil); !errors.Is(err, errLinking) {
 		t.Errorf("err = %v, want the injected one", err)
@@ -348,19 +364,18 @@ func TestMovingAClassRelinksOnlyTheFilesLinkedToIt(t *testing.T) {
 	} {
 		h := newWalkHarness(adapter)
 		h.root = dir
-		t.Cleanup(h.closeParsers)
 		writeSource(t, dir, tc.to, "class Post < Base\n  def title\n  end\nend\n")
 		known, err := h.preloadHashes()
 		if err != nil {
 			t.Fatal(err)
 		}
 		touched := map[string]bool{tc.to: true, "m/post.rb": true}
-		relinked, err := h.filesToRelink([]*fileResult{h.parseFile(dir+"/"+tc.to, tc.to)}, []string{"m/post.rb"}, touched, known)
+		relinked, err := h.filesToRelink([]*fileResult{parsed(h, dir, tc.to)}, []string{"m/post.rb"}, touched, known)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var got []string
-		for _, fr := range relinked {
+		for _, fr := range relinked.files() {
 			got = append(got, fr.Rel)
 		}
 		if !slices.Equal(got, tc.want) {
@@ -416,15 +431,20 @@ func (f *faultLinkingStore) PrepareEmbeddingTextStmt(ctx context.Context) (*sql.
 // Likewise no embedding is stored without a record of its text.
 func TestOutdatedEmbeddingsAreNeverKeptSilently(t *testing.T) {
 	ctx := context.Background()
-	for call, step := range map[string]func(*harness) error{
-		"FilesWithNewOutsideLinks": (*harness).dropOutdatedEmbeddings,
-		"EmbeddedTexts":            (*harness).dropOutdatedEmbeddings,
-		"SymbolsForFiles":          (*harness).dropOutdatedEmbeddings,
-		"DeleteEmbeddings":         (*harness).dropOutdatedEmbeddings,
-		"OutsideLinks":             (*harness).embedSymbols,
-		"PrepareEmbeddingTextStmt": (*harness).embedSymbols,
+	drop, embedAll := (*harness).dropOutdatedEmbeddings, (*harness).embedSymbols
+	for _, tc := range []struct {
+		name, call string
+		step       func(*harness) error
+	}{
+		{"finding the files", "FilesWithNewOutsideLinks", drop},
+		{"finding the texts", "EmbeddedTexts", drop},
+		{"finding the symbols", "SymbolsForFiles", drop},
+		{"dropping", "DeleteEmbeddings", drop},
+		{"counting links", "OutsideLinks", embedAll},
+		{"reading the texts again before writing", "SymbolsForFiles", embedAll},
+		{"recording the texts", "PrepareEmbeddingTextStmt", embedAll},
 	} {
-		t.Run(call, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			adapter := newOpenAdapter(t)
 			file, err := adapter.WriteFile(ctx, &model.File{Path: "a.rb", Language: "ruby"})
 			if err != nil {
@@ -441,13 +461,73 @@ func TestOutdatedEmbeddingsAreNeverKeptSilently(t *testing.T) {
 					}
 				}
 			}
-			h := newWalkHarness(&faultLinkingStore{adapter, call})
+			h := newWalkHarness(&faultLinkingStore{adapter, tc.call})
 			h.root = t.TempDir()
 			h.changedFileIDs = []int64{file}
-			h.newEmbedder = func(int) (embed.Embedder, error) { return embedtest.NewFakeEmbedder(embed.Dimensions), nil }
-			if err := step(h); !errors.Is(err, errLinking) {
+			h.senseDir = t.TempDir()
+			h.newPool = func(n int) (*embedPool, error) {
+				return newEmbedPool(func(int) (embed.Embedder, error) { return embedtest.NewFakeEmbedder(embed.Dimensions), nil }, n)
+			}
+			if err := tc.step(h); !errors.Is(err, errLinking) {
 				t.Errorf("error = %v, want %v", err, errLinking)
 			}
 		})
+	}
+}
+
+// Only the resolver can tell that a class has another base when its last word is
+// the same. The files that use the class follow, also in an index from a version
+// that kept no references, where they are parsed again.
+func TestUsersOfAClassFollowItsNewBase(t *testing.T) {
+	before := map[string]string{
+		"shop.rb":  "module Shop\n  class Order\n    def ship\n    end\n  end\nend\n",
+		"store.rb": "module Store\n  class Order\n    def ship\n    end\n  end\nend\n",
+		"rush.rb":  "class Rush < Shop::Order\nend\n",
+		"user.rb":  "class User\n  def go\n    Rush.new.ship\n  end\nend\n",
+	}
+	for name, prepare := range map[string]string{
+		"references kept": ``,
+		"none kept":       `DELETE FROM sense_file_refs`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, idx := scanned(t, before)
+			if _, err := idx.DB().Exec(prepare); err != nil {
+				t.Fatal(err)
+			}
+			h, err := updated(t, dir, idx, map[string]string{"rush.rb": "class Rush < Store::Order\nend\n"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var target string
+			if err := idx.DB().QueryRow(`SELECT group_concat(t.qualified) FROM sense_edges e JOIN sense_symbols s ON s.id = e.source_id
+				JOIN sense_symbols t ON t.id = e.target_id WHERE s.qualified = 'User#go' AND t.name = 'ship'`).Scan(&target); err != nil {
+				t.Fatal(err)
+			}
+			if target != "Store::Order#ship" {
+				t.Errorf("User#go calls %q, want Store::Order#ship (rewrote %v)", target, h.rewritten())
+			}
+		})
+	}
+}
+
+// A user of the class whose links cannot be written stays marked, or the next
+// update finds its text unchanged and never links it again.
+func TestAUserThatCannotFollowANewBaseIsLeftForTheNextUpdate(t *testing.T) {
+	dir, idx := scanned(t, map[string]string{
+		"shop.rb":  "module Shop\n  class Order\n    def ship\n    end\n  end\nend\n",
+		"store.rb": "module Store\n  class Order\n    def ship\n    end\n  end\nend\n",
+		"rush.rb":  "class Rush < Shop::Order\nend\n",
+		"user.rb":  "class User\n  def go\n    Rush.new.ship\n  end\nend\n",
+	})
+	if _, err := idx.DB().Exec(`DELETE FROM sense_file_refs`); err != nil {
+		t.Fatal(err)
+	}
+	refuse(t, idx, "INSERT ON sense_file_refs WHEN NEW.file_id = (SELECT id FROM sense_files WHERE path = 'user.rb')")
+	h, err := updated(t, dir, idx, map[string]string{"rush.rb": "class Rush < Store::Order\nend\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owed, err := idx.HasUnfinishedFiles(context.Background()); !owed || err != nil {
+		t.Errorf("failed = %v, unfinished = %v, %v, want user.rb left", h.failed, owed, err)
 	}
 }

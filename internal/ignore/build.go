@@ -1,7 +1,9 @@
 package ignore
 
 import (
+	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -37,6 +39,9 @@ func Build(root string, extra []string) (*Matcher, error) {
 			prefix = filepath.ToSlash(rel)
 		}
 		if err := m.AddFromFile(gi, prefix); err != nil {
+			if _, serr := os.Stat(gi); errors.Is(serr, fs.ErrPermission) {
+				return fs.SkipDir // the folder itself is closed to us
+			}
 			return err
 		}
 		return nil
