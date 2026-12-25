@@ -1,7 +1,9 @@
 package scan
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,13 +18,11 @@ import (
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
-// parseOpts controls how parseFileCore reports warnings and obtains a
-// tree-sitter parser.
+// parseOpts controls what parseFileCore reads and how it reports warnings.
 type parseOpts struct {
 	ctx           context.Context
 	maxFileSizeKB int
 	warnf         func(warningKind, string, ...any)
-	parserFor     func(extract.Extractor) (*sitter.Parser, bool)
 }
 
 // parseFileCore is the shared parse+extract body. Returns nil for files
@@ -63,37 +63,21 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 
 	collected := &collector{}
 	parseErrors := false
-
 	if raw, ok := ex.(extract.RawExtractor); ok {
-		if err := safeExtractRaw(raw, source, rel, collected); err != nil {
-			po.warnf(warnParseFailed, "%s (%v)", rel, err)
-			return nil
-		}
+		err = safeExtractRaw(raw, source, rel, collected)
 	} else {
-		parser, owned := po.parserFor(ex)
-		if parser == nil {
-			return nil
-		}
-		if owned {
-			defer parser.Close()
-		}
-
-		tree := parser.Parse(source, nil)
-		if tree == nil {
-			po.warnf(warnParseFailed, "%s (nil parse tree)", rel)
-			return nil
-		}
-		defer tree.Close()
-
-		if tree.RootNode().HasError() {
-			parseErrors = true
-			po.warnf(warnParseFailed, "%s (parse errors, best-effort extraction)", rel)
-		}
-
-		if err := safeExtract(ex, tree, source, rel, collected); err != nil {
-			po.warnf(warnParseFailed, "%s (%v)", rel, err)
-			return nil
-		}
+		parser := sitter.NewParser()
+		defer parser.Close()
+		refused := parser.SetLanguage(ex.Grammar())
+		parseErrors, err = extractTree(ex, parser.Parse(source, nil), source, rel, collected)
+		err = cmp.Or(refused, err) // a refused grammar is why there is no tree
+	}
+	if parseErrors {
+		po.warnf(warnParseFailed, "%s (parse errors, best-effort extraction)", rel)
+	}
+	if err != nil {
+		po.warnf(warnParseFailed, "%s (%v)", rel, err)
+		return nil
 	}
 
 	sort.SliceStable(collected.symbols, func(i, j int) bool {
@@ -126,6 +110,16 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 		SwiftSignatures:   collected.swiftSignatures,
 		ParseErrors:       parseErrors,
 	}
+}
+
+// extractTree extracts from the tree of a file, which it closes, and reports
+// whether the tree has syntax errors.
+func extractTree(ex extract.Extractor, tree *sitter.Tree, source []byte, rel string, c *collector) (parseErrors bool, err error) {
+	if tree == nil {
+		return false, errors.New("nil parse tree")
+	}
+	defer tree.Close()
+	return tree.RootNode().HasError(), safeExtract(ex, tree, source, rel, c)
 }
 
 // unindexed adds to the result of a file the scan leaves out the names it
@@ -164,25 +158,6 @@ func skipForSize(po parseOpts, path, rel string) bool {
 	return false
 }
 
-// standaloneOpts are the parse options of a goroutine-safe parse: every call
-// gets a parser of its own, so nothing is shared.
-func standaloneOpts(ctx context.Context, rel string, maxFileSizeKB int, warnf func(warningKind, string, ...any)) parseOpts {
-	return parseOpts{
-		ctx:           ctx,
-		maxFileSizeKB: maxFileSizeKB,
-		warnf:         warnf,
-		parserFor: func(ex extract.Extractor) (*sitter.Parser, bool) {
-			p := sitter.NewParser()
-			if err := p.SetLanguage(ex.Grammar()); err != nil {
-				p.Close()
-				warnf(warnParseFailed, "%s (%v)", rel, err)
-				return nil, false
-			}
-			return p, true // caller owns — parseFileCore will defer Close
-		},
-	}
-}
-
 // parseFileStandalone parses one file of a full scan.
 func parseFileStandalone(
 	ctx context.Context,
@@ -192,10 +167,10 @@ func parseFileStandalone(
 	wc *warningCollector,
 	prog *progress,
 ) *fileResult {
-	po := standaloneOpts(ctx, rel, maxFileSizeKB, func(kind warningKind, format string, args ...any) {
+	po := parseOpts{ctx: ctx, maxFileSizeKB: maxFileSizeKB, warnf: func(kind warningKind, format string, args ...any) {
 		wc.add(kind, fmt.Sprintf(format, args...))
 		prog.incWarnings()
-	})
+	}}
 	return parseFileCore(po, path, rel, func(hash string) bool {
 		cached, ok := hashMap[rel]
 		return ok && cached.Hash == hash
@@ -221,10 +196,10 @@ func (h *harness) parseUpdate(root string, rels []string, known map[string]sqlit
 		g.Go(func() error {
 			r := &results[i]
 			r.rel = rel
-			po := standaloneOpts(h.ctx, rel, h.maxFileSizeKB, func(kind warningKind, format string, args ...any) {
+			po := parseOpts{ctx: h.ctx, maxFileSizeKB: h.maxFileSizeKB, warnf: func(kind warningKind, format string, args ...any) {
 				h.addWarning(kind, format, args...)
 				r.unread = r.unread || kind == warnMetaError
-			})
+			}}
 			r.file = parseFileCore(po, filepath.Join(root, rel), rel, func(hash string) bool {
 				cached, ok := known[rel]
 				r.unchanged = ok && cached.Hash == hash

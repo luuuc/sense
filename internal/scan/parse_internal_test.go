@@ -53,14 +53,6 @@ func TestParseFileCoreSafeExtractRecoversPanic(t *testing.T) {
 			warnedKind = kind
 			warned = true
 		},
-		parserFor: func(ex extract.Extractor) (*sitter.Parser, bool) {
-			p := sitter.NewParser()
-			if err := p.SetLanguage(ex.Grammar()); err != nil {
-				p.Close()
-				t.Fatalf("set language: %v", err)
-			}
-			return p, true // parseFileCore closes it
-		},
 	}
 
 	fr := parseFileCore(po, path, "boom.gopanic", func(string) bool { return false })
@@ -75,38 +67,13 @@ func TestParseFileCoreSafeExtractRecoversPanic(t *testing.T) {
 	}
 }
 
-// TestParseFileCoreNilParseTree covers the nil-parse-tree guard
-// (parse.go:81-84): when the parser yields no tree, parseFileCore warns with a
-// parse-failed kind and returns nil rather than dereferencing the tree. A parser
-// returned with no language bound produces a nil tree, which is exactly the
-// degenerate state the guard defends against.
-func TestParseFileCoreNilParseTree(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "x.gopanic")
-	if err := os.WriteFile(path, []byte("package p\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	var warnedKind warningKind
-	var warned bool
-	po := parseOpts{
-		ctx:           context.Background(),
-		maxFileSizeKB: 0,
-		warnf: func(kind warningKind, _ string, _ ...any) {
-			warnedKind = kind
-			warned = true
-		},
-		parserFor: func(extract.Extractor) (*sitter.Parser, bool) {
-			// A parser with no language bound returns nil from Parse.
-			return sitter.NewParser(), true
-		},
-	}
-
-	fr := parseFileCore(po, path, "x.gopanic", func(string) bool { return false })
-	if fr != nil {
-		t.Errorf("expected nil result for a nil parse tree, got %+v", fr)
-	}
-	if !warned || warnedKind != warnParseFailed {
-		t.Errorf("expected a parse-failed warning, warned=%v kind=%v", warned, warnedKind)
+// Tree-sitter gives no tree without a grammar it accepts. That is an error, not a
+// file that holds nothing.
+func TestAFileWithoutAParseTreeIsAnError(t *testing.T) {
+	parser := sitter.NewParser() // no language, as after a refused grammar
+	defer parser.Close()
+	source := []byte("package p\n")
+	if _, err := extractTree(panicTreeExtractor{}, parser.Parse(source, nil), source, "x.gopanic", &collector{}); err == nil {
+		t.Error("a file without a tree passed for an extracted one")
 	}
 }
