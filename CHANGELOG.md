@@ -1,6 +1,36 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.22.0] - 2026-12-25
+
+### Bug Fixes
+
+- stop calling a busy or read-only index corrupt
+- state the real defaults in tool descriptions
+- give every new worktree its copy of the index
+- keep links to symbols their users do not name
+
+### Enhancements
+
+- use the MCP defaults in blast, graph and conventions
+- make live updates match a full rebuild
+- check the files instead of watching them
+- answer terminal commands from a current index
+- report how far behind the index is
+
+### Features
+
+- bring the index up to date on demand
+- answer every query from an up-to-date index
+
+### Refactoring
+
+- add a check of the tree and a file lock
+- delete the file watcher
+- remove error paths that cannot happen
+- drop the parser hook the watcher needed
+- search a test's name only when its class changes
+- give the blast sibling lookup its own function
 ## [1.21.1] - 2026-12-24
 
 ### Bug Fixes
