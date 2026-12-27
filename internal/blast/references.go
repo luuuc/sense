@@ -4,16 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"maps"
+	"slices"
 
 	"github.com/luuuc/sense/internal/model"
 )
 
-// swiftReferences returns which of the direct callers reach a Swift subject,
-// or a member of it, by `references` edges alone, so that a weak property is
-// not reported as a call. Best-effort, like the other advisory lookups: on a
-// failed query it marks nothing.
-func (s *bfsState) swiftReferences(ctx context.Context, db *sql.DB, subject model.Symbol, seedIDs, directIDs []int64) map[int64]bool {
-	if !inSwiftFile(ctx, db, subject) {
+// onlyReferences returns which of the direct callers reach a Swift or Java
+// subject, or a member of it, by `references` edges alone, so that a weak
+// property, or a repository of an entity, is not reported as a call.
+// Best-effort, like the other advisory lookups: on a failed query it marks
+// nothing.
+func (s *bfsState) onlyReferences(ctx context.Context, db *sql.DB, subject model.Symbol, seedIDs, directIDs []int64) map[int64]bool {
+	if !inLanguage(ctx, db, subject, "swift", "java") {
 		return nil
 	}
 	targets := maps.Clone(s.childSet)
@@ -41,8 +43,9 @@ func (s *bfsState) swiftReferences(ctx context.Context, db *sql.DB, subject mode
 	return out
 }
 
-func inSwiftFile(ctx context.Context, db *sql.DB, s model.Symbol) bool {
+// inLanguage reports whether s is written in one of the languages.
+func inLanguage(ctx context.Context, db *sql.DB, s model.Symbol, languages ...string) bool {
 	var language string
 	err := db.QueryRowContext(ctx, `SELECT language FROM sense_files WHERE id = ?`, s.FileID).Scan(&language)
-	return err == nil && language == "swift"
+	return err == nil && slices.Contains(languages, language)
 }

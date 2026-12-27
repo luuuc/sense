@@ -151,7 +151,7 @@ func TestRunBlastHumanSuccess(t *testing.T) {
 	}
 	out := stdout.String()
 	for _, want := range []string{
-		"App::Services::CheckoutService  risk: low  (2 direct callers)",
+		"App::Services::CheckoutService  risk: low  (1 direct caller)",
 		"Direct callers (1):",
 		"OrdersController#create  app/controllers/orders_controller.rb",
 		"Indirect callers (1):",

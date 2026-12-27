@@ -2033,8 +2033,8 @@ func TestComputeAffectedTestsErrorPropagates(t *testing.T) {
 	fix := newFixtureDB(t)
 	subject := fix.addSymbol(t, "Subject")
 	fix.addEdge(t, fix.addSymbol(t, "Caller"), subject, model.EdgeCalls, 1.0)
-	if _, err := fix.db.Exec("DROP TABLE sense_files"); err != nil {
-		t.Fatalf("drop: %v", err)
+	if _, err := fix.db.Exec("ALTER TABLE sense_files RENAME COLUMN path TO gone"); err != nil {
+		t.Fatalf("rename: %v", err)
 	}
 	_, err := blast.Compute(context.Background(), fix.db, []int64{subject}, blast.Options{MaxHops: 1, IncludeTests: true})
 	if err == nil || !strings.Contains(err.Error(), "load tests") {
