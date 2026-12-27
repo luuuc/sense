@@ -3,6 +3,7 @@ package mcpio
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/luuuc/sense/internal/extract"
@@ -61,11 +62,11 @@ func collapseSeenEdges(edges *[]CallEdgeRef, seen SeenFunc) int {
 }
 
 // ApplyGraphBudget trims a graph response until its estimated token count
-// fits within budget. It sheds the least-relevant content first — deeper
-// BFS layers, then the longest edge list one chunk at a time — keeping
-// the focal symbol and the highest-signal edges. Dropped edges are
-// counted in OmittedEdges and set Truncated, so the consumer knows the
-// view is partial. A non-positive budget disables trimming.
+// fits within budget. It sheds the least-relevant content first — inferred
+// test callers, deeper BFS layers, then the longest edge list one chunk at a
+// time — keeping the focal symbol and the highest-signal edges. Dropped edges
+// are counted in OmittedEdges and set Truncated, and the verdict turns
+// "partial". A non-positive budget disables trimming.
 //
 // Applied on the MCP path only, matching ApplyBlastBudget: the CLI emits
 // the full response for scripting, the MCP surface stays within context.
@@ -73,28 +74,65 @@ func ApplyGraphBudget(resp *GraphResponse, budget int) {
 	if budget <= 0 {
 		return
 	}
-	// 1. Deeper layers are the weakest signal — drop whole hops first.
-	for estimateJSONTokens(resp) > budget && len(resp.Layers) > 0 {
-		dropped := countEdgeSymbols(resp.Layers[len(resp.Layers)-1].Edges)
-		resp.Layers = resp.Layers[:len(resp.Layers)-1]
-		resp.OmittedEdges += dropped
+	// 1. Tests that reach the symbol through another method go first.
+	for n := len(resp.DispatchInferred); n > 0 && TestRank(resp.DispatchInferred[n-1].File) == 1 && estimateJSONTokens(resp) > budget; n-- {
+		resp.DispatchInferred = resp.DispatchInferred[:n-1]
+		resp.OmittedEdges++
 		resp.Truncated = true
 	}
-	// 2. Trim the longest root edge list, a chunk at a time, until it fits.
+	// 2. Deeper layers are the next weakest signal: their tests, then the
+	// deepest layer bit by bit.
+	for i := len(resp.Layers) - 1; i >= 0 && estimateJSONTokens(resp) > budget; i-- {
+		dropLayerTests(&resp.Layers[i], resp)
+	}
+	for estimateJSONTokens(resp) > budget && len(resp.Layers) > 0 {
+		last := len(resp.Layers) - 1
+		if !trimLongest(edgeSlots(&resp.Layers[last].Edges), resp) {
+			resp.OmittedEdges += countEdgeSymbols(resp.Layers[last].Edges)
+			resp.Layers = resp.Layers[:last]
+		}
+		resp.Truncated = true
+	}
+	// 3. Trim the longest root edge list, a chunk at a time, until it fits.
+	// Lists are cut from the end, so the direct callers that are tests move
+	// there (the dispatch-inferred ones already are).
+	if estimateJSONTokens(resp) > budget {
+		slices.SortStableFunc(resp.Edges.CalledBy, func(a, b CallEdgeRef) int { return TestRank(a.File) - TestRank(b.File) })
+	}
 	for estimateJSONTokens(resp) > budget && trimLongestEdgeList(&resp.Edges, resp) {
+		resp.Truncated = true
+	}
+	if resp.Truncated && resp.Completeness != nil {
+		resp.Completeness = graphCompleteness(resp, resp.Completeness.Resolved)
+	}
+}
+
+// dropLayerTests takes the callers in test files out of a layer.
+func dropLayerTests(l *GraphLayer, resp *GraphResponse) {
+	n := len(l.Edges.CalledBy)
+	l.Edges.CalledBy = slices.DeleteFunc(l.Edges.CalledBy, func(c CallEdgeRef) bool { return TestRank(c.File) == 1 })
+	if dropped := n - len(l.Edges.CalledBy); dropped > 0 {
+		resp.OmittedEdges += dropped
 		resp.Truncated = true
 	}
 }
 
-// trimLongestEdgeList drops a chunk from whichever root edge slice is
-// longest, keeping at least one entry per kind so each relationship type
-// stays represented. Returns false when nothing more can be trimmed.
+// trimLongestEdgeList drops a chunk from whichever root edge slice or the
+// dispatch-inferred one is longest.
 func trimLongestEdgeList(e *GraphEdges, resp *GraphResponse) bool {
-	type slot struct {
-		n    int
-		drop func(int)
-	}
-	slots := []slot{
+	return trimLongest(append(edgeSlots(e), edgeSlot{len(resp.DispatchInferred), func(k int) {
+		resp.DispatchInferred = resp.DispatchInferred[:len(resp.DispatchInferred)-k]
+	}}), resp)
+}
+
+// edgeSlot is a list the budget can shorten.
+type edgeSlot struct {
+	n    int
+	drop func(int)
+}
+
+func edgeSlots(e *GraphEdges) []edgeSlot {
+	return []edgeSlot{
 		{len(e.CalledBy), func(k int) { e.CalledBy = e.CalledBy[:len(e.CalledBy)-k] }},
 		{len(e.Calls), func(k int) { e.Calls = e.Calls[:len(e.Calls)-k] }},
 		{len(e.Composes), func(k int) { e.Composes = e.Composes[:len(e.Composes)-k] }},
@@ -106,6 +144,12 @@ func trimLongestEdgeList(e *GraphEdges, resp *GraphResponse) bool {
 		{len(e.Temporal), func(k int) { e.Temporal = e.Temporal[:len(e.Temporal)-k] }},
 		{len(e.Tests), func(k int) { e.Tests = e.Tests[:len(e.Tests)-k] }},
 	}
+}
+
+// trimLongest drops a chunk from the longest list, keeping at least one entry
+// per kind so each relationship type stays represented. Returns false when
+// nothing more can be trimmed.
+func trimLongest(slots []edgeSlot, resp *GraphResponse) bool {
 	best := -1
 	for i, s := range slots {
 		if best == -1 || s.n > slots[best].n {
@@ -326,6 +370,23 @@ func graphCompleteness(resp *GraphResponse, symbolsReturned int) *Completeness {
 	}
 }
 
+// LeaveOut counts callers found after the response was built and not shown,
+// for low confidence (weak) or for space (cut), and takes back a "complete"
+// verdict.
+func LeaveOut(resp *GraphResponse, weak, cut int) {
+	if weak+cut == 0 {
+		return
+	}
+	resp.LowConfidenceHidden += weak
+	resp.OmittedEdges += cut
+	resp.Completeness = graphCompleteness(resp, resp.Completeness.Resolved)
+}
+
+// Partial takes back a "complete" verdict and says why.
+func Partial(resp *GraphResponse, why string) {
+	resp.Completeness = &Completeness{Verdict: "partial", Resolved: resp.Completeness.Resolved, Hidden: resp.Completeness.Hidden, Advice: why}
+}
+
 // manySubtypes is the inherited_by list size above which the agent is tempted
 // to walk the subclasses node-by-node instead of trusting the enumeration.
 // Small lists don't provoke the walk, so the note stays silent below it.
@@ -356,6 +417,12 @@ func enumeratedSetNote(resp *GraphResponse) string {
 // the full traversal, not just depth-1 edges.
 func BuildFullGraphResponse(ctx context.Context, gr *model.GraphResult, files FileLookup, req BuildGraphRequest) GraphResponse {
 	resp := BuildGraphResponse(ctx, &gr.Root, files, req)
+	AddLayers(ctx, &resp, gr, files, req)
+	return resp
+}
+
+// AddLayers adds what the graph holds beyond its root to the root's response.
+func AddLayers(ctx context.Context, resp *GraphResponse, gr *model.GraphResult, files FileLookup, req BuildGraphRequest) {
 	for i, layer := range gr.Layers {
 		resp.Layers = append(resp.Layers, BuildGraphLayer(ctx, layer, i+2, files, req))
 	}
@@ -370,14 +437,13 @@ func BuildFullGraphResponse(ctx context.Context, gr *model.GraphResult, files Fi
 		for _, l := range resp.Layers {
 			resp.SenseMetrics.SymbolsReturned += countEdgeSymbols(l.Edges)
 		}
-		uniqueFiles := countUniqueEdgeFiles(resp, nil)
+		uniqueFiles := countUniqueEdgeFiles(*resp, nil)
 		resp.SenseMetrics.EstimatedFileReadsAvoided = uniqueFiles
 		resp.SenseMetrics.EstimatedTokensSaved = uniqueFiles * AvgTokensPerFile
 	}
 	// Layer truncation is known only here — recompute the verdict so a
 	// multi-hop trim downgrades "complete" honestly.
-	resp.Completeness = graphCompleteness(&resp, resp.SenseMetrics.SymbolsReturned)
-	return resp
+	resp.Completeness = graphCompleteness(resp, resp.SenseMetrics.SymbolsReturned)
 }
 
 // BuildGraphLayer converts a model.HopEdges into a wire-format
@@ -776,6 +842,14 @@ func graphVerifyHint(resp GraphResponse, direction model.Direction) string {
 		"Zero callers found in the index. Constants and short functions may have callers not captured by static analysis. Verify with: grep -rn '%s' .",
 		resp.Symbol.Name,
 	)
+}
+
+// TestRank orders production files, 0, before test files, 1.
+func TestRank(file *string) int {
+	if file != nil && IsTestPath(*file) {
+		return 1
+	}
+	return 0
 }
 
 // IsTestPath returns true if the file path matches common test

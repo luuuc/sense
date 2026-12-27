@@ -34,6 +34,7 @@ type indexStore interface {
 	WriteFile(ctx context.Context, f *model.File) (int64, error)
 	WriteSymbol(ctx context.Context, s *model.Symbol) (int64, error)
 	WriteEdge(ctx context.Context, e *model.Edge) (int64, error)
+	WriteCallTypes(ctx context.Context, calls []sqlite.CallType) error
 	UpdateSymbolParent(ctx context.Context, symbolID, parentID int64) error
 	DeleteFile(ctx context.Context, path string) error
 	DeleteParsedEdges(ctx context.Context, fileIDs []int64) error
@@ -55,6 +56,7 @@ type indexStore interface {
 	FilesLinkedTo(ctx context.Context, name, one, other string) ([]int64, error)
 	FileRefs(ctx context.Context, fileIDs []int64) (map[int64]sqlite.StoredRefs, error)
 	SymbolIDs(ctx context.Context, fileIDs []int64) (map[int64]map[string]int64, error)
+	CallTypes(ctx context.Context, fileIDs []int64) (map[int64]map[sqlite.CallType]bool, error)
 	LinksFrom(ctx context.Context, fileIDs []int64) (map[int64][]model.Edge, error)
 	FilePathsByIDs(ctx context.Context, fileIDs []int64) (map[int64]string, error)
 	FileIDsByLanguage(ctx context.Context, lang string) (map[int64]bool, error)

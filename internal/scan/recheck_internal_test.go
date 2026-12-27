@@ -258,6 +258,13 @@ func (f *faultRecheckStore) LinksFrom(ctx context.Context, ids []int64) (map[int
 	return f.Adapter.LinksFrom(ctx, ids)
 }
 
+func (f *faultRecheckStore) CallTypes(ctx context.Context, ids []int64) (map[int64]map[sqlite.CallType]bool, error) {
+	if err := f.err("CallTypes"); err != nil {
+		return nil, err
+	}
+	return f.Adapter.CallTypes(ctx, ids)
+}
+
 func (f *faultRecheckStore) DeleteParsedEdges(ctx context.Context, ids []int64) error {
 	if err := f.err("DeleteParsedEdges"); err != nil {
 		return err
@@ -270,7 +277,7 @@ func TestAnUpdateStopsWhenItCannotCompareLinks(t *testing.T) {
 	for _, tc := range []struct {
 		call  string
 		after int
-	}{{"FileRefs", 0}, {"SymbolIDs", 0}, {"LinksFrom", 0}, {"DeleteParsedEdges", 1}} {
+	}{{"FileRefs", 0}, {"SymbolIDs", 0}, {"LinksFrom", 0}, {"CallTypes", 0}, {"DeleteParsedEdges", 1}} {
 		t.Run(tc.call, func(t *testing.T) {
 			dir, idx := scanned(t, shop)
 			_, err := updated(t, dir, &faultRecheckStore{idx, tc.call, tc.after}, map[string]string{"order.rb": orderPacks})

@@ -77,6 +77,8 @@ type Symbol struct {
 	LineEnd    int
 	ParentID   *int64
 	Visibility string
+	// Snippet is the line that declares the symbol.
+	Snippet string
 	// NameOccurrences estimates how common this symbol's bare name is
 	// across the index — symbols sharing the name plus resolved edges
 	// pointing at a symbol of that name. The verify-command builder uses
@@ -175,9 +177,9 @@ func defaultArbiter() *Arbiter {
 		// One langspec voice per Standard-tier language the table-driven extractor
 		// emits. Each marks its language one Sense can prove closed-world for, but
 		// only langspecDeadEligible languages let a symbol actually fall through to
-		// `dead` (see voice_langspec.go); the rest ship reasons-only. Kotlin's
-		// voice adds its operator conventions, then answers as langspec does.
-		langspecVoice{lang: "java"}, kotlinVoice{}, langspecVoice{lang: "csharp"},
+		// `dead` (see voice_langspec.go); the rest ship reasons-only. Java's and
+		// Kotlin's voices add what is called without its name in the code.
+		javaVoice{}, kotlinVoice{}, langspecVoice{lang: "csharp"},
 		langspecVoice{lang: "scala"}, langspecVoice{lang: "cpp"}, langspecVoice{lang: "php"},
 		langspecVoice{lang: "c"}, swiftVoice{})
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/sqlite"
 )
 
 // recheck.go compares the links of untouched files with the index. A common name
@@ -117,10 +118,15 @@ func (h *harness) takeDiffering(st *edgeResolveState) error {
 	if err != nil {
 		return err
 	}
+	types, err := h.idx.CallTypes(h.ctx, ids)
+	if err != nil {
+		return err
+	}
 	var differing, same []*storedFile
 	ids = ids[:0]
 	for _, f := range h.checked {
-		if sameLinks(st.linksOf(f), indexed[f.id]) {
+		links, calls := st.linksOf(f)
+		if sameLinks(links, indexed[f.id]) && sameTypes(calls.known(), types[f.id]) {
 			same = append(same, f)
 		} else {
 			differing = append(differing, f)
@@ -145,9 +151,15 @@ func (h *harness) takeDiffering(st *edgeResolveState) error {
 	return nil
 }
 
+// sameTypes reports whether the index holds the wanted types and no other.
+func sameTypes(want []sqlite.CallType, have map[sqlite.CallType]bool) bool {
+	return len(want) == len(have) && !slices.ContainsFunc(want, func(c sqlite.CallType) bool { return !have[c] })
+}
+
 // linksOf returns the rows that writing the links of f would leave, with how many
-// there are of each.
-func (st *edgeResolveState) linksOf(f *storedFile) map[linkRow]int {
+// there are of each, and the types of its calls.
+func (st *edgeResolveState) linksOf(f *storedFile) (map[linkRow]int, callTypes) {
+	var calls callTypes
 	rows := map[linkRow]int{}
 	last := map[edgeKey]linkRow{}
 	add := func(pe *pendingEdge, target int64, confidence float64) {
@@ -166,12 +178,13 @@ func (st *edgeResolveState) linksOf(f *storedFile) map[linkRow]int {
 			}
 		} else if r, ok := st.resolver.Resolve(req); ok {
 			add(pe, r.SymbolID, r.Confidence)
+			calls.add(st.resolver, pe, r)
 		}
 	}
 	for row := range maps.Values(last) {
 		rows[row] = 1
 	}
-	return rows
+	return rows, calls
 }
 
 // sameLinks reports whether the index holds the wanted rows and no other. A row

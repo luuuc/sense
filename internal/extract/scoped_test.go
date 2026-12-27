@@ -13,6 +13,7 @@ type streams struct {
 	edges     []extract.EmittedEdge
 	mentions  []string
 	annotated []string
+	members   []extract.JavaMember
 	err       error
 }
 
@@ -30,6 +31,11 @@ func (s *streams) MentionName(n string) error { s.mentions = append(s.mentions, 
 
 func (s *streams) LangspecAnnotatedName(n string) error {
 	s.annotated = append(s.annotated, n)
+	return nil
+}
+
+func (s *streams) JavaMember(m extract.JavaMember) error {
+	s.members = append(s.members, m)
 	return nil
 }
 
@@ -94,11 +100,17 @@ func TestScopedEmitterForwardsStreamsAndErrors(t *testing.T) {
 	em := extract.ScopedEmitter(s, "P", nil)
 	_ = em.(extract.MentionEmitter).MentionName("Run")
 	_ = em.(extract.LangspecHarvestEmitter).LangspecAnnotatedName("Get")
+	member := extract.JavaMember{Class: "Shop", Name: "cart", Type: "Cart"}
+	_ = em.(extract.JavaHarvestEmitter).JavaMember(member)
+	if !reflect.DeepEqual(s.members, []extract.JavaMember{member}) {
+		t.Errorf("members = %v", s.members)
+	}
 	if !reflect.DeepEqual(s.mentions, []string{"Run"}) || !reflect.DeepEqual(s.annotated, []string{"Get"}) {
 		t.Errorf("streams = %v %v", s.mentions, s.annotated)
 	}
 	plain := extract.ScopedEmitter(core{}, "P", nil)
-	if plain.(extract.MentionEmitter).MentionName("x") != nil || plain.(extract.LangspecHarvestEmitter).LangspecAnnotatedName("x") != nil {
+	if plain.(extract.MentionEmitter).MentionName("x") != nil || plain.(extract.LangspecHarvestEmitter).LangspecAnnotatedName("x") != nil ||
+		plain.(extract.JavaHarvestEmitter).JavaMember(member) != nil {
 		t.Error("a missing stream must be a no-op")
 	}
 	boom := errors.New("boom")

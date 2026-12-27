@@ -3,6 +3,7 @@ package mcpio
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strconv"
 	"testing"
 
@@ -123,6 +124,57 @@ func TestApplyGraphBudgetTrimsLongestEdgeList(t *testing.T) {
 	}
 	if r.OmittedEdges != 400-len(r.Edges.CalledBy) {
 		t.Errorf("OmittedEdges=%d should equal dropped=%d", r.OmittedEdges, 400-len(r.Edges.CalledBy))
+	}
+}
+
+// An answer built complete is no longer so once callers are cut to fit.
+func TestApplyGraphBudgetTakesBackComplete(t *testing.T) {
+	r := bigGraphResponse(400, 0)
+	r.Completeness = graphCompleteness(&r, 400)
+	ApplyGraphBudget(&r, 800)
+	if c := r.Completeness; c.Verdict != "partial" || c.Hidden != r.OmittedEdges {
+		t.Errorf("completeness = %+v with %d callers cut, want partial", c, r.OmittedEdges)
+	}
+}
+
+// Whatever has to go, the tests go before a production caller.
+func TestApplyGraphBudgetCutsTestCallersFirst(t *testing.T) {
+	r := bigGraphResponse(100, 0)
+	test, prod := "shop/checkout_test.go", "shop/checkout.go"
+	for i := range r.Edges.CalledBy {
+		r.Edges.CalledBy[i].File = &test
+	}
+	r.Edges.CalledBy[99].File = &prod
+	ApplyGraphBudget(&r, 800)
+	if got := r.Edges.CalledBy; len(got) == 100 || *got[0].File != prod {
+		t.Errorf("%d callers left, the first in %s; want some cut and the production one kept", len(got), *got[0].File)
+	}
+}
+
+// Tests that reach the method through an interface go before a deeper layer.
+func TestApplyGraphBudgetCutsInferredTestsBeforeLayers(t *testing.T) {
+	r := bigGraphResponse(5, 1)
+	budget := estimateJSONTokens(&r) + 100
+	test, prod := "shop/checkout_test.go", "shop/checkout.go"
+	r.DispatchInferred = []DispatchInferredRef{{Symbol: "pkg.Prod", File: &prod}}
+	for range 40 {
+		r.DispatchInferred = append(r.DispatchInferred, DispatchInferredRef{Symbol: "pkg.Test", File: &test})
+	}
+	ApplyGraphBudget(&r, budget)
+	if len(r.Layers) != 1 || len(r.DispatchInferred) == 0 || r.OmittedEdges != 41-len(r.DispatchInferred) {
+		t.Errorf("%d layers, %d inferred, %d omitted; want the layer and pkg.Prod kept", len(r.Layers), len(r.DispatchInferred), r.OmittedEdges)
+	}
+}
+
+// Callers through an interface are cut to fit like any other list.
+func TestApplyGraphBudgetTrimsDispatchCallers(t *testing.T) {
+	r := bigGraphResponse(5, 0)
+	for i := range 100 {
+		r.DispatchInferred = append(r.DispatchInferred, DispatchInferredRef{Symbol: "pkg.D" + itoa(i), Via: "pkg.I.M"})
+	}
+	ApplyGraphBudget(&r, 800)
+	if len(r.Edges.CalledBy) != 5 || len(r.DispatchInferred) == 100 || r.DispatchInferred[0].Symbol != "pkg.D0" {
+		t.Errorf("%d direct and %d dispatch callers left, want the 5 direct ones and the first dispatch ones", len(r.Edges.CalledBy), len(r.DispatchInferred))
 	}
 }
 
@@ -1859,5 +1911,40 @@ func TestBuildFullGraphResponse(t *testing.T) {
 	}
 	if resp.Layers[0].Depth != 2 {
 		t.Errorf("Layer depth = %d, want 2", resp.Layers[0].Depth)
+	}
+}
+
+// A layer too big for the budget loses its tests, then its end, never the
+// production callers that still fit.
+func TestGraphBudgetShortensALayerBeforeDroppingIt(t *testing.T) {
+	callers := func(name, dir string, n int) []CallEdgeRef {
+		var out []CallEdgeRef
+		for i := range n {
+			file := fmt.Sprintf("%s/%s%d.java", dir, name, i)
+			out = append(out, CallEdgeRef{Symbol: fmt.Sprintf("%s%d.call", name, i), File: &file, Confidence: 1})
+		}
+		return out
+	}
+	build := func(tests, app int) *GraphResponse {
+		return &GraphResponse{Completeness: &Completeness{Verdict: "complete"}, Layers: []GraphLayer{
+			{Depth: 2, Edges: GraphEdges{CalledBy: append(callers("T", "src/test/java", tests), callers("A", "src/main/java", app)...)}},
+		}}
+	}
+	budget := estimateJSONTokens(build(0, 20)) + 60
+	for name, resp := range map[string]*GraphResponse{"tests make it too big": build(40, 20), "production does": build(40, 60)} {
+		all := len(resp.Layers[0].Edges.CalledBy)
+		ApplyGraphBudget(resp, budget)
+		if len(resp.Layers) != 1 {
+			t.Fatalf("%s: the layer is gone", name)
+		}
+		kept := resp.Layers[0].Edges.CalledBy
+		for _, c := range kept {
+			if TestRank(c.File) == 1 {
+				t.Errorf("%s: %s kept", name, c.Symbol)
+			}
+		}
+		if len(kept) < 10 || (all == 60 && len(kept) != 20) || resp.OmittedEdges != all-len(kept) || resp.Completeness.Verdict != "partial" {
+			t.Errorf("%s: kept %d of %d, omitted %d, %q", name, len(kept), all, resp.OmittedEdges, resp.Completeness.Verdict)
+		}
 	}
 }

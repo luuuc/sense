@@ -20,10 +20,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/sqlite"
 )
 
 const defaultMaxResults = 100
@@ -206,10 +208,14 @@ type Result struct {
 	// relevant callers, not an arbitrary (ID-ordered) prefix.
 	DirectConfidence map[int64]float64
 
-	// DirectReferences marks the direct callers of a Swift subject that name it
-	// without calling it: a weak property, a property read, a method passed as
-	// a value. nil for every other language.
+	// DirectReferences marks the direct callers of a Swift or Java subject that
+	// name it without calling it: a weak property, a property read, a method
+	// passed as a value, the entity of a repository. nil for other languages.
 	DirectReferences map[int64]bool
+
+	// DirectThroughInterface marks the direct callers that name an interface
+	// method the subject implements, not the subject.
+	DirectThroughInterface map[int64]bool
 
 	// CallerFan records each capped caller's in-degree, keyed by symbol ID.
 	// Populated only when the result cap engaged (nil otherwise): the same
@@ -337,16 +343,8 @@ func Compute(ctx context.Context, db *sql.DB, symbolIDs []int64, opts Options) (
 		return Result{}, err
 	}
 
-	for hop := 1; hop <= opts.MaxHops; hop++ {
-		if err := ctx.Err(); err != nil {
-			return Result{}, fmt.Errorf("blast: cancelled at hop %d: %w", hop, err)
-		}
-		if err := state.expandOneHop(ctx, db, hop, opts); err != nil {
-			return Result{}, err
-		}
-		if len(state.frontier) == 0 {
-			break
-		}
+	if err := state.walk(ctx, db, opts); err != nil {
+		return Result{}, err
 	}
 
 	// Split visited into caller-direct (hop ≤1, from edges) and indirect
@@ -394,7 +392,7 @@ func Compute(ctx context.Context, db *sql.DB, symbolIDs []int64, opts Options) (
 		}
 	}
 
-	risk, reasons := classifyRisk(len(directCallers), hasTemporal(directTemporalIDs, indirectCallers))
+	risk, reasons := classifyRisk(state.countCallers(directCallers), hasTemporal(directTemporalIDs, indirectCallers))
 	symbolTiers := state.buildTiers(directIDs, indirectIDs, symbolsByID, isSelf)
 	subclasses, viaIncludes := state.buildEdgeKindGroups(directIDs, indirectIDs, symbolsByID, isSelf)
 
@@ -431,7 +429,8 @@ func Compute(ctx context.Context, db *sql.DB, symbolIDs []int64, opts Options) (
 		DirectTemporalIDs:        directTemporalIDs,
 		DirectEdgeSites:          directEdgeSites,
 		DirectConfidence:         directConfidence,
-		DirectReferences:         state.swiftReferences(ctx, db, subject, symbolIDs, directIDs),
+		DirectReferences:         state.onlyReferences(ctx, db, subject, symbolIDs, directIDs),
+		DirectThroughInterface:   state.throughInterface(directIDs),
 		CallerFan:                state.fanIn,
 		AffectedSubclasses:       subclasses,
 		AffectedViaComposition:   viaComposition,
@@ -603,6 +602,17 @@ type bfsState struct {
 	edgeSites   map[int64]EdgeSite
 	frontier    []int64
 	childSet    map[int64]struct{}
+	// crossed holds the interface and parent-class methods the walk went
+	// through.
+	crossed map[int64]struct{}
+	// overrides holds the overrides that led the walk to a parent class's
+	// method at the current hop.
+	overrides []sqlite.Override
+	// viaInterface marks what walkThroughInterfaces added. Those callers may
+	// run the subject; the ones the plain walk found do.
+	viaInterface map[int64]bool
+	// leftOut marks the methods some of whose calls were left out.
+	leftOut map[int64]bool
 	// fanIn holds per-caller in-degree, populated only when the result cap
 	// bites (see Compute); capResults reads a nil map as all-zero.
 	fanIn          map[int64]int
@@ -639,6 +649,10 @@ func seedFrontier(ctx context.Context, db *sql.DB, subject model.Symbol, symbolI
 		edgeSites:   map[int64]EdgeSite{},
 		frontier:    make([]int64, 0, len(symbolIDs)),
 		childSet:    map[int64]struct{}{},
+		crossed:     map[int64]struct{}{},
+
+		viaInterface: map[int64]bool{},
+		leftOut:      map[int64]bool{},
 	}
 	for _, id := range symbolIDs {
 		s.visited[id] = 0
@@ -653,12 +667,18 @@ func seedFrontier(ctx context.Context, db *sql.DB, subject model.Symbol, symbolI
 		}
 		s.addHiddenSeeds(childIDs, 1.0)
 	}
-	// A test double satisfies the interface too, but production never runs
-	// it, so a fake in a test file takes no callers through the interface.
-	if subject.Kind == model.KindMethod && !testFileFlags(ctx, db, symbolIDs[:1])[symbolIDs[0]] {
-		ifaceIDs, err := loadInterfaceMethodIDs(ctx, db, symbolIDs)
+	if subject.Kind == model.KindMethod {
+		pairs, err := InterfaceMethods(ctx, db, symbolIDs)
 		if err != nil {
 			return nil, fmt.Errorf("blast: load interface methods: %w", err)
+		}
+		ifaceIDs := make([]int64, 0, len(pairs))
+		for _, p := range pairs {
+			if p.direct {
+				ifaceIDs = append(ifaceIDs, p.Iface)
+				s.crossed[p.Iface] = struct{}{}
+				s.overrides = append(s.overrides, sqlite.Override{Method: p.Impl, Parent: p.Iface})
+			}
 		}
 		s.addHiddenSeeds(ifaceIDs, dispatchConfidence)
 	}
@@ -697,12 +717,134 @@ func (s *bfsState) expandOneHop(ctx context.Context, db *sql.DB, hop int, opts O
 	if err != nil {
 		return fmt.Errorf("blast: hop %d: %w", hop, err)
 	}
+	if pairs, err = s.dropInheritedCalls(ctx, db, pairs); err != nil {
+		return fmt.Errorf("blast: hop %d: load inherited calls: %w", hop, err)
+	}
 	s.edgesTraversed += len(pairs)
 
 	bySource, order := s.groupBySource(pairs, opts)
 	next := s.admitSources(order, bySource, hop)
 	s.frontier = s.capFrontier(ctx, db, next)
 	return nil
+}
+
+// dropInheritedCalls leaves out the calls to an interface's or a parent class's
+// method that run none of the overrides the walk came from.
+func (s *bfsState) dropInheritedCalls(ctx context.Context, db *sql.DB, pairs []edgePair) ([]edgePair, error) {
+	inherited, err := sqlite.InheritedCalls(ctx, db, s.overrides)
+	s.overrides = nil
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(pairs, func(p edgePair) bool {
+		_, drop := inherited[sqlite.InheritedCall{Caller: p.source, Parent: p.target}]
+		if drop = drop && p.kind == string(model.EdgeCalls); drop {
+			s.leftOut[p.target] = true
+		}
+		return drop
+	}), nil
+}
+
+// walk runs the traversal from the seeds: the plain walk over the edges, then
+// the callers that only an interface leads to.
+func (s *bfsState) walk(ctx context.Context, db *sql.DB, opts Options) error {
+	for hop := 1; hop <= opts.MaxHops; hop++ {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("blast: cancelled at hop %d: %w", hop, err)
+		}
+		if err := s.expandOneHop(ctx, db, hop, opts); err != nil {
+			return err
+		}
+		if len(s.frontier) == 0 {
+			break
+		}
+	}
+	if err := s.walkThroughInterfaces(ctx, db, opts, false); err != nil || s.reachedProduction(ctx, db) {
+		return err
+	}
+	return s.walkThroughInterfaces(ctx, db, opts, true)
+}
+
+// reachedProduction reports whether the walk found anything outside tests.
+func (s *bfsState) reachedProduction(ctx context.Context, db *sql.DB) bool {
+	var found []int64
+	for id, hop := range s.visited {
+		if hop > 0 {
+			found = append(found, id)
+		}
+	}
+	return len(dropTestFileIDs(ctx, db, found, false)) > 0
+}
+
+// walkThroughInterfaces goes on from what the walk reached to the callers that
+// only name an interface or a parent class: a service calling the next one
+// through its interface is how a layered application is wired, and a base class
+// calls the methods its children override. It starts from the subject's own
+// methods, runs after the plain walk and adds to it. Crossing on the way would
+// let a short, less certain route claim a symbol before its plain one, and what
+// lies behind it could then fall under the confidence floor. It leaves out wide
+// interface methods. Only when that leaves nothing to answer does the subject
+// cross them too: "0 affected" would be read as safe to change.
+func (s *bfsState) walkThroughInterfaces(ctx context.Context, db *sql.DB, opts Options, wide bool) error {
+	s.frontier = nil
+	for hop := 0; hop < opts.MaxHops; hop++ {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("blast: cancelled at interface hop %d: %w", hop, err)
+		}
+		crossed, err := s.crossInterfaces(ctx, db, hop, opts, wide && hop == 0)
+		if err != nil {
+			return fmt.Errorf("blast: hop %d: load interface methods: %w", hop, err)
+		}
+		s.frontier = s.capFrontier(ctx, db, append(s.frontier, crossed...))
+		if err := s.expandOneHop(ctx, db, hop+1, opts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// crossInterfaces returns the interface methods that the methods reached at
+// hop implement, and the parent-class methods they override. Each is the reached method seen another way, so it is walked
+// but never listed, at dispatchConfidence of the path that led to it.
+func (s *bfsState) crossInterfaces(ctx context.Context, db *sql.DB, hop int, opts Options, wide bool) ([]int64, error) {
+	var reached []int64
+	for id, at := range s.visited {
+		if at == hop && !s.viaTemporal[id] {
+			reached = append(reached, id)
+		}
+	}
+	slices.Sort(reached)
+	pairs, err := InterfaceMethods(ctx, db, reached)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(pairs, func(i, j int) bool { return s.pathConf[pairs[i].Impl] > s.pathConf[pairs[j].Impl] })
+	var out []int64
+	for _, p := range pairs {
+		conf := s.pathConf[p.Impl] * dispatchConfidence
+		_, crossed := s.crossed[p.Iface]
+		if _, seen := s.visited[p.Iface]; seen && !crossed || (p.Wide && !wide) || conf < opts.MinConfidence {
+			continue
+		}
+		// One that is affected itself is not crossed at all. One that several
+		// overrides lead to is crossed once, and again for a later override when
+		// calls that did not run the earlier ones were left out.
+		s.overrides = append(s.overrides, sqlite.Override{Method: p.Impl, Parent: p.Iface})
+		if crossed {
+			if s.leftOut[p.Iface] {
+				delete(s.leftOut, p.Iface)
+				out = append(out, p.Iface)
+			}
+			continue
+		}
+		s.visited[p.Iface] = hop
+		s.pathConf[p.Iface] = conf
+		s.predecessor[p.Iface] = p.Impl
+		s.crossed[p.Iface] = struct{}{}
+		s.viaInterface[p.Iface] = true
+		out = append(out, p.Iface)
+	}
+	return out, nil
 }
 
 // groupBySource collects this hop's qualifying in-edges by source node, so the
@@ -741,51 +883,54 @@ func (s *bfsState) groupBySource(pairs []edgePair, opts Options) (map[int64][]ho
 }
 
 // chooseHopCand picks the edge a node is recorded as reached by, and reports
-// whether the node has any structural in-edge (and therefore expands). A
-// non-temporal edge is preferred when one exists — temporal is only the
-// recorded route when nothing else reaches the node — then highest cumulative
-// confidence. This is the temporal-sink rule: a node reached this hop ONLY via
-// temporal edges has hasStructural=false, so it is recorded but never expanded,
-// and a temporal hop cannot launder git co-change into a transitive structural
-// path.
-func chooseHopCand(cands []hopCand) (hopCand, bool) {
-	hasStructural := false
-	for _, c := range cands {
-		if c.kind != "temporal" {
-			hasStructural = true
-			break
-		}
-	}
-	var chosen hopCand
-	chosenSet := false
-	for _, c := range cands {
-		if hasStructural && c.kind == "temporal" {
-			continue
-		}
-		if !chosenSet || c.cumConf > chosen.cumConf {
+// whether the node expands. An edge written in the code is preferred, then a
+// `tests` edge, then a temporal one, and among equals the highest cumulative
+// confidence. A node reached this hop ONLY by the last two is a sink, recorded
+// but never expanded: git co-change does not launder into a transitive
+// structural path, and what extends or calls the test of a symbol does not
+// depend on the symbol.
+func chooseHopCand(cands []hopCand) (chosen hopCand, expands bool) {
+	chosen = cands[0]
+	for _, c := range cands[1:] {
+		was, is := evidence(chosen.kind), evidence(c.kind)
+		if is > was || is == was && c.cumConf > chosen.cumConf {
 			chosen = c
-			chosenSet = true
 		}
 	}
-	return chosen, hasStructural
+	return chosen, chosen.kind != "tests" && chosen.kind != "temporal"
+}
+
+// evidence ranks an edge kind: written in the code, pairing a test with its
+// subject, or found in the git history.
+func evidence(kind string) int {
+	switch kind {
+	case "temporal":
+		return 0
+	case "tests":
+		return 1
+	}
+	return 2
 }
 
 // admitSources records each grouped source at this hop via its chosen path and
-// returns the nodes that expand next (those with a structural in-edge). A node
-// reached only via temporal edges is recorded as a sink but not returned.
+// returns the nodes that expand next. A sink (see chooseHopCand) is recorded but
+// not returned.
 func (s *bfsState) admitSources(order []int64, bySource map[int64][]hopCand, hop int) []int64 {
 	var next []int64
 	for _, src := range order {
-		chosen, hasStructural := chooseHopCand(bySource[src])
+		chosen, expands := chooseHopCand(bySource[src])
 		s.visited[src] = hop
 		s.predecessor[src] = chosen.target
 		s.visitedKind[src] = chosen.kind
 		s.pathConf[src] = chosen.cumConf
 		s.edgeSites[src] = EdgeSite{FileID: chosen.fileID, Line: chosen.line}
+		if s.viaInterface[chosen.target] {
+			s.viaInterface[src] = true
+		}
 		if chosen.kind == "temporal" {
 			s.viaTemporal[src] = true
 		}
-		if hasStructural {
+		if expands {
 			next = append(next, src)
 		}
 	}
@@ -821,6 +966,8 @@ func (s *bfsState) capFrontier(ctx context.Context, db *sql.DB, next []int64) []
 		delete(s.visitedKind, id)
 		delete(s.pathConf, id)
 		delete(s.viaTemporal, id)
+		delete(s.crossed, id)
+		delete(s.viaInterface, id)
 	}
 	s.truncated = true
 	return next
@@ -864,6 +1011,9 @@ func (s *bfsState) partition(seedSet map[int64]struct{}) (direct, indirect []int
 		if _, isChild := s.childSet[id]; isChild {
 			continue
 		}
+		if _, isCrossed := s.crossed[id]; isCrossed {
+			continue
+		}
 		if hops <= 1 {
 			direct = append(direct, id)
 		} else {
@@ -904,18 +1054,20 @@ func (s *bfsState) capResults(directIDs, indirectIDs []int64, testFlags map[int6
 	type ranked struct {
 		id     int64
 		test   bool
+		iface  bool
 		conf   float64
 		direct bool
 	}
 	all := make([]ranked, 0, callerCount)
 	for _, id := range directIDs {
-		all = append(all, ranked{id: id, test: testFlags[id], conf: s.pathConf[id], direct: true})
+		all = append(all, ranked{id: id, test: testFlags[id], iface: s.viaInterface[id], conf: s.pathConf[id], direct: true})
 	}
 	for _, id := range indirectIDs {
-		all = append(all, ranked{id: id, test: testFlags[id], conf: s.pathConf[id], direct: false})
+		all = append(all, ranked{id: id, test: testFlags[id], iface: s.viaInterface[id], conf: s.pathConf[id], direct: false})
 	}
-	// Rank production callers over test-file callers, then by confidence,
-	// then prefer direct callers, then break ties on symbol ID. Each key
+	// Rank production callers over test-file callers, then what the plain walk
+	// reached over what only an interface leads to, then by confidence, then
+	// prefer direct callers, then break ties on symbol ID. Each key
 	// matters on high-fan-out hubs where the cap cutoff lands among ties:
 	//   - production-over-test keeps the impact audit's real dependents — a
 	//     test fixture constructing the subject rides a 1.0 call edge and
@@ -935,6 +1087,9 @@ func (s *bfsState) capResults(directIDs, indirectIDs []int64, testFlags map[int6
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].test != all[j].test {
 			return !all[i].test
+		}
+		if all[i].iface != all[j].iface {
+			return !all[i].iface
 		}
 		if all[i].conf != all[j].conf {
 			return all[i].conf > all[j].conf
@@ -956,29 +1111,15 @@ func (s *bfsState) capResults(directIDs, indirectIDs []int64, testFlags map[int6
 	return filterIDs(directIDs, kept), filterIDs(indirectIDs, kept)
 }
 
-// hydrate bulk-reads the caller symbols and their predecessors (so CallerHop.Via
-// can reference them) in a single query, then pins the subject into the map.
+// hydrate bulk-reads the caller symbols, and the step below each indirect one
+// for its CallerHop.Via, then pins the subject into the map. That step may be in
+// neither list: an interface method the walk crossed, or a caller the result cap
+// cut.
 func (s *bfsState) hydrate(ctx context.Context, db *sql.DB, subject model.Symbol, directIDs, indirectIDs []int64) (map[int64]model.Symbol, error) {
-	allIDs := append([]int64{}, directIDs...)
-	allIDs = append(allIDs, indirectIDs...)
-	// Also hydrate predecessors so CallerHop.Via can reference them.
-	// Predecessors are either the subject or another caller already
-	// in allIDs; adding them defensively keeps the lookup map whole
-	// without a second query.
-	predIDs := map[int64]struct{}{}
-	for _, predID := range s.predecessor {
-		predIDs[predID] = struct{}{}
+	allIDs := slices.Concat(directIDs, indirectIDs)
+	for _, id := range indirectIDs {
+		allIDs = append(allIDs, s.predecessor[id])
 	}
-	for id := range predIDs {
-		if id == subject.ID {
-			continue
-		}
-		if _, seen := s.visited[id]; seen {
-			continue
-		}
-		allIDs = append(allIDs, id)
-	}
-
 	symbolsByID, err := loadSymbols(ctx, db, allIDs)
 	if err != nil {
 		return nil, err
@@ -1041,6 +1182,17 @@ func (s *bfsState) buildDirectCallers(directIDs []int64, symbolsByID map[int64]m
 	return callers, temporalIDs, edgeSites, confidence, excluded
 }
 
+// throughInterface returns the direct callers reached from an interface method.
+func (s *bfsState) throughInterface(directIDs []int64) map[int64]bool {
+	through := map[int64]bool{}
+	for _, id := range directIDs {
+		if _, ok := s.crossed[s.predecessor[id]]; ok {
+			through[id] = true
+		}
+	}
+	return through
+}
+
 // buildIndirectCallers hydrates the indirect-caller IDs into CallerHops
 // (skipping self-members), attaching each hop's predecessor, hop distance, and
 // temporal flag. Returns the hops and the count excluded as self-members.
@@ -1080,6 +1232,18 @@ func (s *bfsState) loadAffectedTests(ctx context.Context, db *sql.DB, subject mo
 	testIDs = append(testIDs, directIDs...)
 	testIDs = append(testIDs, indirectIDs...)
 	return loadTestsTargeting(ctx, db, testIDs)
+}
+
+// countCallers counts the direct callers that risk is judged by. A `tests` edge
+// is no call: having a test makes a change no riskier.
+func (s *bfsState) countCallers(directCallers []model.Symbol) int {
+	n := 0
+	for _, c := range directCallers {
+		if s.visitedKind[c.ID] != string(model.EdgeTests) {
+			n++
+		}
+	}
+	return n
 }
 
 // hasTemporal reports whether any affected caller — direct or indirect — was
@@ -1253,11 +1417,14 @@ func expandFrontier(ctx context.Context, db *sql.DB, frontier []int64) ([]edgePa
 		      WHERE target_id IN (` + placeholders + `)
 		        AND source_id IS NOT NULL
 		        AND kind IN (` + model.SQLKindList(TraversalKinds) + `)
-		        AND confidence >= 0.1`
+		        AND confidence >= 0.1
+		      UNION ALL ` + constructorCalls + placeholders + `)`
 
-		args := make([]any, 0, len(batch))
-		for _, id := range batch {
-			args = append(args, id)
+		args := make([]any, 0, 2*len(batch))
+		for range 2 {
+			for _, id := range batch {
+				args = append(args, id)
+			}
 		}
 
 		rows, err := db.QueryContext(ctx, q, args...)
@@ -1281,10 +1448,25 @@ func expandFrontier(ctx context.Context, db *sql.DB, frontier []int64) ([]edgePa
 	return out, nil
 }
 
+// constructorCalls selects the calls to a constructor: `new X()` is linked to
+// the class X, so that X's callers are who creates it. A constructor has a name
+// of its own, or its class's in the languages that write it so; in Go,
+// Error.Error is a method like any other.
+const constructorCalls = `SELECT e.source_id, c.id, e.kind, e.confidence, e.file_id, e.line
+	FROM sense_symbols c
+	JOIN sense_symbols class ON class.id = c.parent_id
+	JOIN sense_files f ON f.id = c.file_id
+	JOIN sense_edges e ON e.target_id = class.id AND e.kind = 'calls'
+	WHERE e.source_id IS NOT NULL AND e.confidence >= 0.1 AND c.kind = 'method'
+	  AND (c.name IN ('constructor', '__construct', '__init__')
+	    OR (c.name = class.name AND f.language IN ('java', 'csharp')))
+	  AND c.id IN (`
+
 // incomingEdgeCounts returns each id's in-degree under the same edge
 // predicate the BFS traverses: it reuses expandFrontier (same filter, same
-// parameter chunking) and tallies pairs per target, so the count is exactly
-// "how many callers would the BFS discover behind this node". Returns nil on
+// parameter chunking) and tallies pairs per target, so the count is
+// "how many callers would the BFS discover behind this node". The BFS
+// stops at a `tests` edge, so it is not one of them. Returns nil on
 // query error; callers degrade to their in-degree-free ordering, mirroring
 // the testFileFlags contract.
 func incomingEdgeCounts(ctx context.Context, db *sql.DB, ids []int64) map[int64]int {
@@ -1294,7 +1476,9 @@ func incomingEdgeCounts(ctx context.Context, db *sql.DB, ids []int64) map[int64]
 	}
 	counts := make(map[int64]int, len(ids))
 	for _, p := range pairs {
-		counts[p.target]++
+		if p.kind != string(model.EdgeTests) {
+			counts[p.target]++
+		}
 	}
 	return counts
 }
@@ -1357,23 +1541,76 @@ func directCallersReason(n int) string {
 	return fmt.Sprintf("%d direct callers", n)
 }
 
-// loadInterfaceMethodIDs returns the interface or trait methods the given
+// InterfaceMethod pairs a concrete method with an interface or trait method it
+// implements, or with the method of a parent class it overrides (Class). direct
+// says its type names the interface itself. Wide says a caller of it tells next
+// to nothing about which implementation runs: every entity has HasId.getId, and
+// all the code calls it.
+type InterfaceMethod struct {
+	Impl, Iface int64
+	Class, Wide bool
+	direct      bool
+}
+
+// wideInterface is how many types must extend or implement an interface, and
+// how many calls its method must have, for the method to be wide. With few
+// callers a method is worth following however many implement it (a strategy
+// with one dispatcher), and so is one with few implementations.
+const wideInterface = 10
+
+// InterfaceMethods returns the interface or trait methods the given
 // concrete methods implement: a same-named method on an interface their type
-// inherits (Go satisfaction, `impl Trait for Type`). A call through the
-// interface runs the concrete method, so its callers are the method's too.
-func loadInterfaceMethodIDs(ctx context.Context, db *sql.DB, methodIDs []int64) ([]int64, error) {
-	placeholders := strings.Repeat("?,", len(methodIDs))
-	q := `SELECT DISTINCT m.id
-		FROM sense_symbols c
-		JOIN sense_edges e ON e.source_id = c.parent_id AND e.kind = 'inherits'
-		JOIN sense_symbols iface ON iface.id = e.target_id AND iface.kind = 'interface'
-		JOIN sense_symbols m ON m.parent_id = iface.id AND m.name = c.name
-		WHERE c.id IN (` + placeholders[:len(placeholders)-1] + `)`
-	args := make([]any, 0, len(methodIDs))
-	for _, id := range methodIDs {
-		args = append(args, id)
+// inherits (Go satisfaction, `impl Trait for Type`), directly or through a
+// parent class or a parent interface. The method of a parent class that they
+// override counts the same way. A call through either runs the concrete method,
+// so its callers are the method's too. A fake in a test file is left out:
+// production never runs it.
+func InterfaceMethods(ctx context.Context, db *sql.DB, methodIDs []int64) ([]InterfaceMethod, error) {
+	var out []InterfaceMethod
+	for batch := range slices.Chunk(dropTestFileIDs(ctx, db, methodIDs, false), 500) {
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		var err error
+		if out, err = appendInterfaceMethods(ctx, db, out, args); err != nil {
+			return nil, err
+		}
 	}
-	return queryIDs(ctx, db, q, args)
+	return out, nil
+}
+
+func appendInterfaceMethods(ctx context.Context, db *sql.DB, out []InterfaceMethod, methodIDs []any) ([]InterfaceMethod, error) {
+	// height stops at 2, "not direct": counting on would make every turn of an
+	// inheritance loop a new row, and the query would never end.
+	rows, err := db.QueryContext(ctx, `WITH RECURSIVE above(impl, name, type, height) AS (
+			SELECT id, name, parent_id, 0 FROM sense_symbols
+			WHERE kind = 'method' AND id IN (?`+strings.Repeat(",?", len(methodIDs)-1)+`)
+			UNION
+			SELECT above.impl, above.name, e.target_id, min(above.height + 1, 2) FROM above
+			JOIN sense_edges e ON e.source_id = above.type AND e.kind = 'inherits'
+		)
+		SELECT above.impl, m.id, iface.kind != 'interface', iface.kind = 'interface' AND min(above.height) = 1,
+			(SELECT count(*) FROM sense_edges WHERE target_id = iface.id AND kind = 'inherits') > @wide
+			AND (SELECT count(*) FROM sense_edges WHERE target_id = m.id AND kind = 'calls') > @wide
+		FROM above
+		JOIN sense_symbols iface ON iface.id = above.type
+		JOIN sense_symbols m ON m.parent_id = iface.id AND m.name = above.name AND m.id != above.impl
+		WHERE iface.kind = 'interface' OR above.height > 0 AND `+sqlite.Overridable+`
+		GROUP BY above.impl, m.id
+		ORDER BY above.impl, m.id`, append(methodIDs, sql.Named("wide", wideInterface))...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var p InterfaceMethod
+		if err := rows.Scan(&p.Impl, &p.Iface, &p.Class, &p.direct, &p.Wide); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 func loadChildIDs(ctx context.Context, db *sql.DB, parentIDs []int64) ([]int64, error) {

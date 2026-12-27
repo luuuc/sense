@@ -550,3 +550,23 @@ func TestIncomingEdgeCountsChunks(t *testing.T) {
 		t.Errorf("counts = first:%d last:%d, want 1 and 2 (across chunks)", counts[first], counts[last])
 	}
 }
+
+// What the code says wins over a test's name, however sure the pairing, and the
+// name over git history. Only the code leads further.
+func TestChooseHopCandPrefersTheCode(t *testing.T) {
+	call, test, history := hopCand{kind: "calls", cumConf: 0.3}, hopCand{kind: "tests", cumConf: 0.4}, hopCand{kind: "temporal", cumConf: 0.9}
+	for _, c := range []struct {
+		cands   []hopCand
+		want    string
+		expands bool
+	}{
+		{[]hopCand{history, test, call}, "calls", true},
+		{[]hopCand{call, test, history}, "calls", true},
+		{[]hopCand{history, test}, "tests", false},
+		{[]hopCand{history}, "temporal", false},
+	} {
+		if got, expands := chooseHopCand(c.cands); got.kind != c.want || expands != c.expands {
+			t.Errorf("%v: %s, expands %v; want %s, %v", c.cands, got.kind, expands, c.want, c.expands)
+		}
+	}
+}

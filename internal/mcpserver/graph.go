@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -14,14 +15,6 @@ import (
 )
 
 const (
-	// Skip interface resolution when direct callers already provide sufficient evidence.
-	InterfaceResolutionThreshold = 3
-	// Interface-dispatch inferred callers are structural but indirect.
-	DispatchInferredConfidence = 0.8
-	// Caps to bound query-time work when an interface has many implementors.
-	maxDispatchEquivalents = 20
-	maxDispatchInferred    = 50
-
 	// compactEdgeKeepCount keeps full line details for the first N edges
 	// (pitch 22-05 response compaction).
 	compactEdgeKeepCount = 10
@@ -33,6 +26,7 @@ type graphParams struct {
 	fileHint      string
 	direction     model.Direction
 	depth         int
+	askedDepth    int // what the request said, when that is more than depth
 	minConfidence float64
 	contextLines  int
 }
@@ -55,10 +49,11 @@ func (h *handlers) handleGraph(ctx context.Context, req mcp.CallToolRequest) (*m
 		return nil, err
 	}
 
-	resp, gr, err := h.buildGraphResponse(ctx, match, params)
+	resp, gr, err := h.buildGraphResponse(ctx, match.Match, params)
 	if err != nil {
 		return nil, err
 	}
+	resp.OtherMatches = match.others
 
 	h.shapeGraphResponse(ctx, &resp, gr, params)
 
@@ -88,8 +83,9 @@ func parseGraphParams(req mcp.CallToolRequest) (graphParams, *mcp.CallToolResult
 	if depth < 1 {
 		depth = 1
 	}
+	askedDepth := 0
 	if depth > mcpio.MaxGraphDepth {
-		return graphParams{}, mcp.NewToolResultError(fmt.Sprintf("sense_graph: depth %d exceeds maximum of %d", depth, mcpio.MaxGraphDepth))
+		depth, askedDepth = mcpio.MaxGraphDepth, depth
 	}
 
 	// min_confidence defaults to the display floor (0.5); a sentinel of -1
@@ -112,6 +108,7 @@ func parseGraphParams(req mcp.CallToolRequest) (graphParams, *mcp.CallToolResult
 		fileHint:      req.GetString("file", ""),
 		direction:     direction,
 		depth:         depth,
+		askedDepth:    askedDepth,
 		minConfidence: minConfidence,
 		contextLines:  req.GetInt("context_lines", mcpio.DefaultContextLines),
 	}, nil
@@ -122,7 +119,7 @@ func parseGraphParams(req mcp.CallToolRequest) (graphParams, *mcp.CallToolResult
 // dispatch-inferred and also-called-by edges. It returns the response and the
 // raw graph result (needed by the shaping step for the root symbol id).
 func (h *handlers) buildGraphResponse(ctx context.Context, match cli.Match, p graphParams) (mcpio.GraphResponse, *model.GraphResult, error) {
-	gr, err := h.adapter.ReadSymbolGraph(ctx, match.ID, p.depth, p.direction, mcpio.MaxPerHop)
+	gr, err := h.adapter.ReadSymbolGraph(ctx, match.ID, 1, p.direction, mcpio.MaxPerHop)
 	if err != nil {
 		return mcpio.GraphResponse{}, nil, fmt.Errorf("sense_graph: read symbol: %w", err)
 	}
@@ -153,14 +150,24 @@ func (h *handlers) buildGraphResponse(ctx context.Context, match cli.Match, p gr
 		Snippets:       mcpio.NewSnippetReader(h.dir, p.contextLines),
 		MinConfidence:  p.minConfidence,
 	}
-	resp := mcpio.BuildFullGraphResponse(ctx, gr, lookup, buildReq)
+	resp := mcpio.BuildGraphResponse(ctx, &gr.Root, lookup, buildReq)
 
+	walk := sqlite.GraphWalk{Depth: p.depth, Direction: p.direction, MaxPerHop: mcpio.MaxPerHop}
+	through := callersThrough{h: h}
 	if p.direction != model.DirectionCallees {
-		inferred := h.resolveDispatchCallers(ctx, &gr.Root, &resp, lookup)
-		if len(inferred) > 0 {
-			resp.DispatchInferred = inferred
-		}
+		resp.DispatchInferred = h.resolveDispatchCallers(ctx, &gr.Root, &resp, p.minConfidence, lookup)
+		walk.From, walk.Through = surer(resp.DispatchInferred), through.find
 	}
+	if err := h.adapter.WalkGraph(ctx, gr, walk); err != nil {
+		return mcpio.GraphResponse{}, nil, fmt.Errorf("sense_graph: %w", err)
+	}
+	more, err := cli.LoadFilePaths(ctx, h.db, cli.CollectGraphFileIDs(gr))
+	if err != nil {
+		return mcpio.GraphResponse{}, nil, fmt.Errorf("sense_graph: load file paths: %w", err)
+	}
+	maps.Copy(pathByID, more)
+	mcpio.AddLayers(ctx, &resp, gr, lookup, buildReq)
+	resp.StoppedAt = through.wide
 
 	if p.direction == model.DirectionCallees || p.direction == model.DirectionBoth {
 		enrichAlsoCalledBy(ctx, h.adapter, h.cachedSymbolCount(ctx), gr, &resp)
@@ -203,6 +210,15 @@ func (h *handlers) shapeGraphResponse(ctx context.Context, resp *mcpio.GraphResp
 	// Keep hub responses within the MCP token budget — sheds deeper layers
 	// and trims the longest edge list, recording the count in OmittedEdges.
 	mcpio.ApplyGraphBudget(resp, h.defaults.GraphTokenBudget)
+	if p.depth > 1 && len(resp.Layers) == p.depth-1 && p.direction != model.DirectionCallees {
+		resp.Completeness.Advice = fmt.Sprintf("Followed %d steps: what calls the last ones is not listed. %s", p.depth, resp.Completeness.Advice)
+	}
+	if len(resp.StoppedAt) > 0 {
+		mcpio.Partial(resp, stoppedAt(resp.StoppedAt)+cutNote(resp))
+	}
+	if p.askedDepth > 0 {
+		mcpio.Partial(resp, fmt.Sprintf("Depth %d was asked, %d is the most in one answer: ask again from the last callers to go further. %s", p.askedDepth, p.depth, resp.Completeness.Advice))
+	}
 
 	// Mark the root, the FINAL rendered called_by callers, and the rendered
 	// layer call-edge targets seen — AFTER the budget trim, so later calls
@@ -276,96 +292,18 @@ func enrichAlsoCalledBy(ctx context.Context, adapter *sqlite.Adapter, symbolCoun
 	}
 }
 
-func (h *handlers) resolveDispatchCallers(ctx context.Context, root *model.SymbolContext, resp *mcpio.GraphResponse, lookup mcpio.FileLookup) []mcpio.DispatchInferredRef {
-	sym := root.Symbol
-	if sym.Kind != model.KindMethod || sym.ParentID == nil {
-		return nil
-	}
-	if len(resp.Edges.CalledBy) >= InterfaceResolutionThreshold {
-		return nil
-	}
-
-	equivIDs, err := sqlite.DispatchMethodIDs(ctx, h.db, sym.ID)
-	if err != nil || len(equivIDs) == 0 {
-		return nil
-	}
-	if len(equivIDs) > maxDispatchEquivalents {
-		equivIDs = equivIDs[:maxDispatchEquivalents]
-	}
-
-	directCallers := make(map[string]struct{}, len(resp.Edges.CalledBy))
-	for _, c := range resp.Edges.CalledBy {
-		directCallers[c.Symbol] = struct{}{}
-	}
-
-	var inferred []mcpio.DispatchInferredRef
-	var inferredIDs []int64
-	for _, eqID := range equivIDs {
-		if len(inferred) >= maxDispatchInferred {
-			break
-		}
-		eqSym, err := h.adapter.ReadSymbol(ctx, eqID)
-		if err != nil {
-			continue
-		}
-		via := qualifiedOrNameRef(eqSym.Symbol)
-		inferred = appendDispatchCallers(inferred, &inferredIDs, eqSym.Inbound, via, directCallers, lookup)
-	}
-	// Dispatch-inferred callers reach the subject via interface dispatch — a
-	// later sense_blast counts them among its direct callers, so record them
-	// here to dedup that re-dump.
-	h.markSeen(inferredIDs)
-	return inferred
-}
-
-// appendDispatchCallers folds one dispatch-equivalent method's inbound call
-// edges into inferred, skipping callers already seen (direct or via an earlier
-// equivalent) and stopping once the per-query cap is reached.
-func appendDispatchCallers(inferred []mcpio.DispatchInferredRef, ids *[]int64, inbound []model.EdgeRef, via string, directCallers map[string]struct{}, lookup mcpio.FileLookup) []mcpio.DispatchInferredRef {
-	for _, e := range inbound {
-		if e.Edge.Kind != model.EdgeCalls {
-			continue
-		}
-		if len(inferred) >= maxDispatchInferred {
-			break
-		}
-		callerName := qualifiedOrNameRef(e.Target)
-		if _, dup := directCallers[callerName]; dup {
-			continue
-		}
-		directCallers[callerName] = struct{}{}
-		*ids = append(*ids, e.Target.ID)
-
-		var filePath *string
-		if p, ok := lookup(e.Target.FileID); ok {
-			filePath = &p
-		}
-		inferred = append(inferred, mcpio.DispatchInferredRef{
-			Symbol:     callerName,
-			File:       filePath,
-			LineStart:  e.Target.LineStart,
-			LineEnd:    e.Target.LineEnd,
-			Ref:        mcpio.FormatRefPtr(filePath, e.Target.LineStart),
-			Via:        via,
-			Confidence: mcpio.Confidence(DispatchInferredConfidence),
-		})
-	}
-	return inferred
-}
-
 // idsToMarkSeen collects the symbol ids of the call-edge targets the graph
 // response ACTUALLY rendered, read after segmentation and the budget trim:
-// the depth-1 called_by callers (exactly blast's direct-caller set, so a
-// later sense_blast can collapse them with no risk of hiding a caller that
-// was never shown) plus the deeper layers' called_by/calls targets (feeding
-// the layer seen-collapse on later graph calls). Root callees are rendered
-// with refs too but deliberately NOT marked: marking them widens what a
-// later blast collapses, and that expansion has no motivating flow yet —
-// it should arrive with its own bench, not as a rider. Test callers
-// (segmented into their own bucket) and inherit/include/compose targets
-// are likewise not returned — blast enumerates those separately. IDs of 0
-// (unresolved-source view edges) are skipped: they carry no symbol a later
-// call could match.
+// the depth-1 called_by and dispatch-inferred callers (exactly blast's
+// direct-caller set, so a later sense_blast can collapse them with no risk of
+// hiding a caller that was never shown) plus the deeper layers' called_by/calls
+// targets (feeding the layer seen-collapse on later graph calls). Root callees
+// are rendered with refs too but deliberately NOT marked: marking them widens
+// what a later blast collapses, and that expansion has no motivating flow yet —
+// it should arrive with its own bench, not as a rider. Test callers (segmented
+// into their own bucket) and inherit/include/compose targets are likewise not
+// returned — blast enumerates those separately. IDs of 0 (unresolved-source
+// view edges) are skipped: they carry no symbol a later call could match.
 func idsToMarkSeen(resp *mcpio.GraphResponse) []int64 {
 	ids := make([]int64, 0, len(resp.Edges.CalledBy))
 	appendEdgeIDs := func(edges []mcpio.CallEdgeRef) {
@@ -376,6 +314,9 @@ func idsToMarkSeen(resp *mcpio.GraphResponse) []int64 {
 		}
 	}
 	appendEdgeIDs(resp.Edges.CalledBy)
+	for _, c := range resp.DispatchInferred {
+		ids = append(ids, c.ID)
+	}
 	for i := range resp.Layers {
 		appendEdgeIDs(resp.Layers[i].Edges.CalledBy)
 		appendEdgeIDs(resp.Layers[i].Edges.Calls)

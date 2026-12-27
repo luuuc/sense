@@ -46,7 +46,7 @@ const guessedLink = 0.8
 // model, and following those lists most of an app for any service.
 func loadSwiftUIRing(ctx context.Context, db *sql.DB, subject model.Symbol, seedIDs, directComposerIDs []int64, excludeGrouped map[int64]struct{}) (swiftUIRing, error) {
 	r := swiftUIRing{next: map[int64]int64{}, views: map[int64]int64{}}
-	if !inSwiftFile(ctx, db, subject) {
+	if !inLanguage(ctx, db, subject, "swift") {
 		return r, nil // best-effort, like the other advisory lookups
 	}
 	r.swift = true

@@ -31,7 +31,7 @@ func TestBuildAncestry(t *testing.T) {
 		},
 	}
 
-	got := h.buildAncestry(resolve.NewIndex(refs), refs, nil, []baseLink{{"Sub", "Base", "b.rb"}})
+	got := h.buildAncestry(resolve.NewIndex(refs), refs, nil, []baseLink{{child: "Sub", base: "Base", path: "b.rb"}})
 	want := map[string][]string{
 		"Sub":        {"Base", "OtherBase"},
 		"Shop::Rush": {"Shop::Crate"},

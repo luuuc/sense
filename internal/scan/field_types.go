@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/luuuc/sense/internal/extract/java"
 	"github.com/luuuc/sense/internal/model"
 )
 
@@ -75,7 +76,7 @@ func (h *harness) buildFieldTypes(refs []model.SymbolRef) (map[string]map[string
 
 func (h *harness) hasFieldChains() bool {
 	for pe := range h.refsAtHand() {
-		if pe.FieldChain != "" {
+		if pe.FieldChain != "" && !strings.Contains(pe.FieldChain, java.ChainStep) {
 			return true
 		}
 	}

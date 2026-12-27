@@ -268,6 +268,7 @@ func (h *harness) changesOf(changed []*fileResult, gone []string, known map[stri
 	if err := h.addLostTypeLinks(c, changed, ids); err != nil {
 		return c, err
 	}
+	h.addChangedJavaMembers(c, changed, gone)
 	return c, h.addTypeNames(c)
 }
 
@@ -393,6 +394,7 @@ func (h *harness) addTypeNames(c *changedSet) error {
 		h.relinkedTypes[t] = true
 		c.names.add(t)
 	}
+	h.addJavaMembersOf(c)
 	return nil
 }
 

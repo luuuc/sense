@@ -87,14 +87,16 @@ func (h *handlers) buildSearchEntries(results []search.Result, pathByID map[int6
 			Source:     r.Source,
 		}
 		h.seenMu.Lock()
-		if h.seenSymbols[r.SymbolID] {
+		_, seen := h.seenSymbols[r.SymbolID]
+		if seen {
 			entries[i].Seen = true
 			entries[i].Snippet = ""
+		} else {
+			h.seenSymbols[r.SymbolID] = false
 		}
 		if i >= snippetStripThreshold {
 			entries[i].Snippet = ""
 		}
-		h.seenSymbols[r.SymbolID] = true
 		h.seenMu.Unlock()
 		if path != "" {
 			uniqueFiles[path] = struct{}{}

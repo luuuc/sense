@@ -194,22 +194,32 @@ func newMoreLanguagesTree(t *testing.T, seed uint64) *randomTree {
 		".sense/config.yml": "ignore: []\n",
 		".gitignore":        "*.log\n",
 
-		"cs/data/Repo.cs":     "namespace Data {\n  public interface IRepo { int Get(); }\n  public class Repo : IRepo { public int Get() { return 1; } }\n}\n",
-		"cs/app/Service.cs":   "using Data;\nnamespace App {\n  public class Service : Repo {\n    private readonly IRepo _repo;\n    public int Go() { return _repo.Get(); }\n  }\n}\n",
-		"cs/app/Program.cs":   "using App;\nnamespace Main {\n  public class Program {\n    private readonly Service _service;\n    public int Run() { return _service.Go() + _service.Get(); }\n  }\n}\n",
-		"cs/other/Repo.cs":    "namespace Other {\n  public class Repo { public int Get() { return 2; } }\n}\n",
-		"kt/data/Repo.kt":     "package data\n\nopen class Repo {\n  fun get(): Int {\n    return 1\n  }\n}\n",
-		"kt/app/Service.kt":   "package app\n\nimport data.Repo\n\nclass Service : Repo() {\n  fun go(): Int {\n    return get()\n  }\n}\n",
-		"kt/app/Main.kt":      "package app\n\nimport data.*\n\nclass Main(val service: Service) {\n  fun run(): Int {\n    return service.get() + Repo().get()\n  }\n}\n",
-		"swift/Order.swift":   "public struct Order: Codable {\n  public var total: Int\n  public func close() -> Int { return total }\n}\n",
-		"swift/Reopen.swift":  "extension Order {\n  public func reopen() { _ = close() }\n}\n",
-		"swift/Base.swift":    "class BaseScreen {\n  func refresh() {}\n}\n",
-		"swift/Screen.swift":  "class Screen: BaseScreen {\n  var order: Order\n  func show() { order.reopen(); refresh() }\n}\n",
-		"rs/lib.rs":           "pub mod repo;\npub mod state;\nuse crate::repo::Repo;\npub fn run() { Repo::new().save(); }\n",
-		"rs/repo.rs":          "pub struct Repo;\npub trait Save { fn save(&self); }\nimpl Repo { pub fn new() -> Repo { Repo } }\nimpl Save for Repo { fn save(&self) {} }\n",
-		"rs/state.rs":         "use crate::repo::Repo;\npub struct State { pub repo: Repo }\npub fn handle(s: State) { s.repo.save(); }\n",
-		"java/Base.java":      "package shop;\npublic class Base {\n  int save() { return 1; }\n}\n",
-		"java/Parcel.java":    "package shop;\npublic class Parcel extends Base {\n  Line line;\n  int go() { return new Line().run(); }\n}\n",
+		"cs/data/Repo.cs":    "namespace Data {\n  public interface IRepo { int Get(); }\n  public class Repo : IRepo { public int Get() { return 1; } }\n}\n",
+		"cs/app/Service.cs":  "using Data;\nnamespace App {\n  public class Service : Repo {\n    private readonly IRepo _repo;\n    public int Go() { return _repo.Get(); }\n  }\n}\n",
+		"cs/app/Program.cs":  "using App;\nnamespace Main {\n  public class Program {\n    private readonly Service _service;\n    public int Run() { return _service.Go() + _service.Get(); }\n  }\n}\n",
+		"cs/other/Repo.cs":   "namespace Other {\n  public class Repo { public int Get() { return 2; } }\n}\n",
+		"kt/data/Repo.kt":    "package data\n\nopen class Repo {\n  fun get(): Int {\n    return 1\n  }\n}\n",
+		"kt/app/Service.kt":  "package app\n\nimport data.Repo\n\nclass Service : Repo() {\n  fun go(): Int {\n    return get()\n  }\n}\n",
+		"kt/app/Main.kt":     "package app\n\nimport data.*\n\nclass Main(val service: Service) {\n  fun run(): Int {\n    return service.get() + Repo().get()\n  }\n}\n",
+		"swift/Order.swift":  "public struct Order: Codable {\n  public var total: Int\n  public func close() -> Int { return total }\n}\n",
+		"swift/Reopen.swift": "extension Order {\n  public func reopen() { _ = close() }\n}\n",
+		"swift/Base.swift":   "class BaseScreen {\n  func refresh() {}\n}\n",
+		"swift/Screen.swift": "class Screen: BaseScreen {\n  var order: Order\n  func show() { order.reopen(); refresh() }\n}\n",
+		"rs/lib.rs":          "pub mod repo;\npub mod state;\nuse crate::repo::Repo;\npub fn run() { Repo::new().save(); }\n",
+		"rs/repo.rs":         "pub struct Repo;\npub trait Save { fn save(&self); }\nimpl Repo { pub fn new() -> Repo { Repo } }\nimpl Save for Repo { fn save(&self) {} }\n",
+		"rs/state.rs":        "use crate::repo::Repo;\npub struct State { pub repo: Repo }\npub fn handle(s: State) { s.repo.save(); }\n",
+		"java/Base.java":     "package shop;\npublic class Base {\n  int save() { return 1; }\n}\n",
+		"java/Parcel.java":   "package shop;\npublic class Parcel extends Base {\n  Line line;\n  int go() { return new Line().run(); }\n}\n",
+		"java/Crate.java":    "package shop;\npublic class Crate extends Parcel {\n  int send() { return line.run() + new Depot().line().run(); }\n}\n",
+		"java/Depot.java":    "package shop;\npublic class Depot extends Base {\n  Parcel parcel() { return null; }\n  Line line() { return parcel().line; }\n  int ship() { return parcel().save(); }\n}\n",
+		// Shelf reaches Kept's method and nested class through what Held extends.
+		"java/Kept.java":  "package shop;\npublic interface Kept {\n  int keep();\n  class Tag {\n    int print() { return 3; }\n  }\n}\n",
+		"java/Held.java":  "package shop;\npublic interface Held extends Kept, Store<Line> {\n  int hold();\n}\n",
+		"java/Shelf.java": "package shop;\npublic abstract class Shelf implements Held {\n  Tag tag;\n  java.util.List<Line> lines;\n  int stock(Held h) { return h.keep() + new Tag().print() + tag.print(); }\n}\n",
+		// A second Line, in another package: imports say which one is meant.
+		"java/draw/Line.java": "package shop.draw;\npublic class Line extends Pen {\n  public int run() { return 2; }\n}\n",
+		"java/draw/Pen.java":  "package shop.draw;\npublic class Pen {\n  public Line next() { return null; }\n}\n",
+		"java/Sketch.java":    "package shop;\nimport shop.draw.Line;\npublic class Sketch {\n  Line line;\n  int go() { return line.next().run(); }\n}\n",
 		"java/part/Line.java": "package shop.part;\npublic class Line {\n  public int run() { return new Parcel().save(); }\n}\n",
 		"php/Model.php":       "<?php\nnamespace App\\Models;\nabstract class Model {\n  public function save() { return true; }\n}\n",
 		"php/User.php":        "<?php\nnamespace App\\Models;\nclass User extends Model {\n  public function orders() { return $this->hasMany(Order::class); }\n}\n",
@@ -677,6 +687,9 @@ func (r *randomTree) dump(senseDir string) []string {
 			LEFT JOIN sense_symbols s ON s.id = e.source_id
 			JOIN sense_symbols t ON t.id = e.target_id JOIN sense_files tf ON tf.id = t.file_id
 			WHERE e.kind != 'temporal'`,
+		`SELECT 'call ' || s.qualified || ' -> ' || t.qualified || ' on ' || f.path || ' ' || y.qualified, ''
+			FROM sense_call_types c JOIN sense_edges e ON e.id = c.edge_id JOIN sense_symbols s ON s.id = e.source_id
+			JOIN sense_symbols t ON t.id = e.target_id JOIN sense_symbols y ON y.id = c.type_id JOIN sense_files f ON f.id = y.file_id`,
 		`SELECT 'embedding ' || f.path || ' ' || s.qualified || ' ', m.vector
 			FROM sense_embeddings m JOIN sense_symbols s ON s.id = m.symbol_id JOIN sense_files f ON f.id = s.file_id`,
 	} {

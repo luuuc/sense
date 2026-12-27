@@ -1,11 +1,13 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -148,24 +150,24 @@ const disambiguationCap = 10
 // match elsewhere. When no tier matches the file, the error names the
 // constraint and lists where the symbol does resolve — it never falls
 // back to a conflicting cross-file winner.
-func (h *handlers) resolveSymbol(ctx context.Context, tool, symbol, fileHint string) (cli.Match, error) {
+func (h *handlers) resolveSymbol(ctx context.Context, tool, symbol, fileHint string) (resolved, error) {
 	if fileHint != "" {
 		matches, err := cli.LookupInFile(ctx, h.db, symbol, fileHint)
 		if err != nil {
-			return cli.Match{}, fmt.Errorf("%s: lookup: %w", tool, err)
+			return resolved{}, fmt.Errorf("%s: lookup: %w", tool, err)
 		}
 		if len(matches) == 0 {
-			return cli.Match{}, &resolveError{h.notFoundInFileResult(ctx, tool, symbol, fileHint)}
+			return resolved{}, &resolveError{h.notFoundInFileResult(ctx, tool, symbol, fileHint)}
 		}
 		return h.pickResolved(ctx, symbol, matches)
 	}
 
 	matches, err := cli.Lookup(ctx, h.db, symbol)
 	if err != nil {
-		return cli.Match{}, fmt.Errorf("%s: lookup: %w", tool, err)
+		return resolved{}, fmt.Errorf("%s: lookup: %w", tool, err)
 	}
 	if len(matches) == 0 {
-		return cli.Match{}, &resolveError{h.notFoundResult(ctx, symbol)}
+		return resolved{}, &resolveError{h.notFoundResult(ctx, symbol)}
 	}
 	return h.pickResolved(ctx, symbol, matches)
 }
@@ -173,60 +175,83 @@ func (h *handlers) resolveSymbol(ctx context.Context, tool, symbol, fileHint str
 // pickResolved reduces a non-empty match list to a single resolved
 // match, or a resolveError carrying the suggestion/disambiguation
 // result. Shared by the plain and file-constrained resolution paths.
-func (h *handlers) pickResolved(ctx context.Context, symbol string, matches []cli.Match) (cli.Match, error) {
+func (h *handlers) pickResolved(ctx context.Context, symbol string, matches []cli.Match) (resolved, error) {
 	if len(matches) == 1 && matches[0].Resolution != cli.ResFuzzy {
-		return matches[0], nil
+		return resolved{Match: matches[0]}, nil
 	}
 
 	if matches[0].Resolution == cli.ResFuzzy {
-		return cli.Match{}, &resolveError{suggestionsResult(symbol, matches)}
+		return resolved{}, &resolveError{suggestionsResult(symbol, matches)}
 	}
 
 	if winner, ok := h.dominantMatch(ctx, matches); ok {
 		return winner, nil
 	}
 
-	return cli.Match{}, &resolveError{h.disambiguationResult(ctx, symbol, matches)}
+	return resolved{}, &resolveError{h.disambiguationResult(ctx, symbol, matches)}
 }
 
-// dominantMatch returns the single best match when one candidate has
-// overwhelmingly more edges than all others — e.g. Topic(107 edges)
-// vs Topic(1 edge) vs Topic(0 edges). The top candidate must have at
-// least 5× the runner-up's edge count (and the runner-up must have
-// ≤ 2 edges) to auto-resolve. This prevents the LLM from entering a
-// retry loop when the disambiguation hint is circular (top match
-// qualified == query).
-func (h *handlers) dominantMatch(ctx context.Context, matches []cli.Match) (cli.Match, bool) {
+// resolved is the symbol an answer is about, and the others of that name.
+type resolved struct {
+	cli.Match
+	others []string
+}
+
+// rankedMatch is a match with the number of edges it has.
+type rankedMatch struct {
+	match cli.Match
+	edges int
+}
+
+func (r rankedMatch) String() string {
+	return fmt.Sprintf("%s (%d edges, %s) %s:%d", r.match.Qualified, r.edges, r.match.Kind, r.match.File, r.match.LineStart)
+}
+
+// rankMatches orders matches by their number of edges, the most first. When
+// the counts cannot be read it returns them unranked, with the error.
+func (h *handlers) rankMatches(ctx context.Context, matches []cli.Match) ([]rankedMatch, error) {
 	ids := make([]int64, len(matches))
 	for i := range matches {
 		ids[i] = matches[i].ID
 	}
 	counts, err := cli.EdgeCounts(ctx, h.db, ids)
-	if err != nil {
-		return cli.Match{}, false
-	}
-
-	type ranked struct {
-		match cli.Match
-		edges int
-	}
-	items := make([]ranked, len(matches))
+	items := make([]rankedMatch, len(matches))
 	for i, m := range matches {
-		items[i] = ranked{match: m, edges: counts[m.ID]}
+		items[i] = rankedMatch{match: m, edges: counts[m.ID]}
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].edges > items[j].edges
+	slices.SortStableFunc(items, func(a, b rankedMatch) int {
+		return cmp.Or(b.edges-a.edges, strings.Compare(a.match.Qualified, b.match.Qualified))
 	})
+	return items, err
+}
 
-	if len(items) < 2 {
-		return cli.Match{}, false
+// otherMatchesCap limits the other symbols of the name that an answer lists.
+const otherMatchesCap = 3
+
+// dominantMatch returns the match with overwhelmingly more edges than all
+// others: at least 5, and 5 times the runner-up's. A runner-up with a real
+// number of its own (over 2) is only passed over when it has the same full
+// name, a Java class and its TypeScript copy: no longer name tells those
+// apart, and being asked which one costs the agent a call. The answer names
+// the others.
+func (h *handlers) dominantMatch(ctx context.Context, matches []cli.Match) (resolved, bool) {
+	items, err := h.rankMatches(ctx, matches)
+	if err != nil || len(items) < 2 {
+		return resolved{}, false
 	}
-	top := items[0].edges
-	runnerUp := items[1].edges
-	if top >= 5 && runnerUp <= 2 && top >= runnerUp*5 {
-		return items[0].match, true
+	top, runnerUp := items[0], items[1]
+	sameName := !slices.ContainsFunc(items, func(r rankedMatch) bool { return r.match.Qualified != top.match.Qualified })
+	if top.edges < 5 || top.edges < runnerUp.edges*5 || runnerUp.edges > 2 && !sameName {
+		return resolved{}, false
 	}
-	return cli.Match{}, false
+	won := resolved{Match: top.match}
+	for _, r := range items[1:min(len(items), otherMatchesCap+1)] {
+		won.others = append(won.others, r.String())
+	}
+	if more := len(items) - 1 - len(won.others); more > 0 {
+		won.others = append(won.others, fmt.Sprintf("and %d more", more))
+	}
+	return won, true
 }
 
 // notFoundSteeringCap bounds the nearest-candidate list attached to a
@@ -354,40 +379,13 @@ func suggestionsResult(symbol string, matches []cli.Match) *mcp.CallToolResult {
 }
 
 func (h *handlers) disambiguationResult(ctx context.Context, symbol string, matches []cli.Match) *mcp.CallToolResult {
-	ids := make([]int64, len(matches))
-	for i := range matches {
-		ids[i] = matches[i].ID
-	}
-	edgeCounts, err := cli.EdgeCounts(ctx, h.db, ids)
+	items, err := h.rankMatches(ctx, matches)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "sense: edge count query failed: %v\n", err)
-		edgeCounts = map[int64]int{}
 	}
-
-	type ranked struct {
-		match cli.Match
-		edges int
-	}
-	items := make([]ranked, len(matches))
-	for i, m := range matches {
-		items[i] = ranked{match: m, edges: edgeCounts[m.ID]}
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].edges != items[j].edges {
-			return items[i].edges > items[j].edges
-		}
-		return items[i].match.Qualified < items[j].match.Qualified
-	})
-
-	limit := disambiguationCap
-	if limit > len(items) {
-		limit = len(items)
-	}
-	topMatches := make([]string, limit)
-	for i := 0; i < limit; i++ {
-		m := items[i]
-		topMatches[i] = fmt.Sprintf("%s (%d edges, %s) %s:%d",
-			m.match.Qualified, m.edges, m.match.Kind, m.match.File, m.match.LineStart)
+	topMatches := make([]string, min(disambiguationCap, len(items)))
+	for i := range topMatches {
+		topMatches[i] = items[i].String()
 	}
 
 	hint := ""
@@ -446,6 +444,7 @@ func (h *handlers) blastSymbol(ctx context.Context, symbol, fileHint string, opt
 	// Symmetry: record every direct caller so a later sense_graph/sense_blast
 	// dedups against this blast, exactly as graph records its edge targets.
 	h.markSeen(directCallerIDs(blastResult.DirectCallers))
+	resp.OtherMatches = match.others
 	return resp, nil
 }
 

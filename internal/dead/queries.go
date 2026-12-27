@@ -84,7 +84,7 @@ func queryCandidates(ctx context.Context, db *sql.DB, opts Options) ([]Symbol, e
 			)`
 	}
 
-	q := `SELECT s.id, s.name, s.qualified, s.kind, f.path, s.file_id, f.language, s.line_start, s.line_end, s.parent_id, s.visibility
+	q := `SELECT s.id, s.name, s.qualified, s.kind, f.path, s.file_id, f.language, s.line_start, s.line_end, s.parent_id, s.visibility, s.snippet
 		FROM sense_symbols s
 		JOIN sense_files f ON s.file_id = f.id
 		WHERE NOT EXISTS (` + edgeFilter + `)
@@ -121,12 +121,12 @@ func queryCandidates(ctx context.Context, db *sql.DB, opts Options) ([]Symbol, e
 	for rows.Next() {
 		var sym Symbol
 		var parentID sql.NullInt64
-		var visibility sql.NullString
+		var visibility, snippet sql.NullString
 		if err := rows.Scan(&sym.ID, &sym.Name, &sym.Qualified, &sym.Kind,
-			&sym.File, &sym.FileID, &sym.Language, &sym.LineStart, &sym.LineEnd, &parentID, &visibility); err != nil {
+			&sym.File, &sym.FileID, &sym.Language, &sym.LineStart, &sym.LineEnd, &parentID, &visibility, &snippet); err != nil {
 			return nil, err
 		}
-		sym.Visibility = visibility.String
+		sym.Visibility, sym.Snippet = visibility.String, snippet.String
 		if parentID.Valid {
 			p := parentID.Int64
 			sym.ParentID = &p

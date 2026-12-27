@@ -44,7 +44,7 @@ var languageTiers = map[string]Tier{
 	"javascript": TierFull,
 	"erb":        TierFull,
 	"python":     TierStandard,
-	"java":       TierStandard,
+	"java":       TierFull,
 	"rust":       TierFull,
 	"c":          TierStandard,
 	"cpp":        TierStandard,
@@ -384,14 +384,15 @@ type EmittedEdge struct {
 	// and binds Type::method (method = TargetQualified's last segment); an
 	// unwalkable chain keeps TargetQualified's surface text. Swift emits it too,
 	// on calls and property reads, with the bare member name as the target: an
-	// unwalkable chain there falls to decision 0003 (resolve/swift.go).
+	// unwalkable chain there falls to decision 0003 (resolve/swift.go). Java's
+	// goes through methods too and is written its own way (extract/java/chain.go).
 	FieldChain string `json:",omitempty"`
 	// Labels is a Swift call's argument labels, `(for:)`, or "" when unknown
 	// (see extract/swift/labels.go).
 	Labels string `json:",omitempty"`
 	// Usings lists the emitting file's using directives, so the resolver can
 	// bind a written name (`IOrderService`) to the namespaced symbol it means
-	// (`Shop.Orders.IOrderService`). Today only the C# extractor emits it;
+	// (`Shop.Orders.IOrderService`). The C#, Kotlin and Java extractors emit it;
 	// every edge of a file shares one slice, never mutated.
 	Usings []Using `json:",omitempty"`
 }
@@ -578,6 +579,26 @@ type SwiftHarvestEmitter interface {
 	SwiftRuntimeName(name string) error
 	SwiftOpenType(name string) error
 	SwiftSignature(signature string) error
+}
+
+// JavaMember is a member of a Java class other files reach and the type it
+// gives, as written or in full when the file imports it: a field "assets", or a method "getPeContext()" by what it
+// returns. One that only hides a parent's has no type.
+type JavaMember struct {
+	Class string `json:"c"`
+	Name  string `json:"n"`
+	Type  string `json:"t"`
+	// Stars are the packages the file imports whole, separated by spaces, when
+	// the type may come from one: no import names it.
+	Stars string `json:"s,omitempty"`
+}
+
+// JavaHarvestEmitter is an optional Emitter extension for streaming the member
+// types the resolver walks a call's receiver through.
+//
+// Returning an error aborts extraction.
+type JavaHarvestEmitter interface {
+	JavaMember(m JavaMember) error
 }
 
 // MentionHarvester marks an Extractor whose Extract streams the broad mention

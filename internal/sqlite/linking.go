@@ -93,14 +93,16 @@ func (a *Adapter) TypeLinks(ctx context.Context, fileIDs []int64) (map[int64][]T
 // the folder's name (foo/bar.rb, then foo.rb).
 func walkOrder(column string) string { return `replace(` + column + `, '/', char(1))` }
 
-// FilesLinkedTo returns the files with a link to a symbol called name in a file
-// that a scan meets between two given ones, in either order, both included.
+// FilesLinkedTo returns the files with a link to, or a call on, a symbol called
+// name in a file that a scan meets between two given ones, in either order, both included.
 func (a *Adapter) FilesLinkedTo(ctx context.Context, name, one, other string) ([]int64, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT DISTINCT e.file_id FROM sense_symbols s
-		JOIN sense_files f ON f.id = s.file_id
-		JOIN sense_edges e ON e.target_id = s.id
-		WHERE s.name = ?1 AND `+walkOrder("f.path")+` BETWEEN min(`+walkOrder("?2")+`, `+walkOrder("?3")+`)
-			AND max(`+walkOrder("?2")+`, `+walkOrder("?3")+`)`, name, one, other)
+	rows, err := a.db.QueryContext(ctx, `WITH named(id) AS (SELECT s.id FROM sense_symbols s
+			JOIN sense_files f ON f.id = s.file_id
+			WHERE s.name = ?1 AND `+walkOrder("f.path")+` BETWEEN min(`+walkOrder("?2")+`, `+walkOrder("?3")+`)
+				AND max(`+walkOrder("?2")+`, `+walkOrder("?3")+`))
+		SELECT e.file_id FROM named JOIN sense_edges e ON e.target_id = named.id
+		UNION
+		SELECT e.file_id FROM named JOIN sense_call_types t ON t.type_id = named.id JOIN sense_edges e ON e.id = t.edge_id`, name, one, other)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite FilesLinkedTo: %w", err)
 	}

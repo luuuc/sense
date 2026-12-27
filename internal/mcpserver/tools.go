@@ -52,8 +52,8 @@ func graphTool() mcp.Tool {
 			"Use this instead of grep or file reading when the user asks about relationships, dependencies, "+
 			"callers, or how a symbol connects to the rest of the codebase. "+
 			"Returns a pre-computed graph from the Sense index with no context window cost for file contents. "+
-			"For symbols called through interfaces or traits, dispatch-inferred callers appear in a separate "+
-			"dispatch_inferred field (confidence 0.8).\n\n"+
+			"For methods called through an interface, a trait or a parent class, dispatch-inferred callers appear in a separate "+
+			"dispatch_inferred field (confidence 0.8 or lower).\n\n"+
 			"When dead_code is true, returns project-wide dead symbols (zero incoming references) instead of "+
 			"per-symbol edges. The symbol, direction, and depth parameters are ignored in this mode."),
 		mcp.WithToolAnnotation(mcp.ToolAnnotation{
@@ -67,10 +67,10 @@ func graphTool() mcp.Tool {
 			mcp.Description("Qualified or unqualified symbol name, e.g. 'User', 'Checkout::Order', 'HandleRequest'. Ignored when dead_code is true."),
 		),
 		mcp.WithString("file",
-			mcp.Description("Disambiguate by file path substring when the symbol name is ambiguous (e.g. a re-opened class, or a name shared with a JS/TS component), e.g. 'app/models/status.rb'. Resolves to the single matching candidate."),
+			mcp.Description("Disambiguate by file path substring when the symbol name is ambiguous (e.g. a re-opened class, or a name shared with a JS/TS component), e.g. 'app/models/status.rb'. Resolves to the single matching candidate. When an answer has other_matches, it is not about those: pass the file of the one you meant."),
 		),
 		mcp.WithNumber("depth",
-			mcp.Description("How many hops to traverse from the symbol (default 1, or 2 when direction is callers)"),
+			mcp.Description("How many hops to traverse from the symbol (default 1, or 2 when direction is callers), at most 3"),
 		),
 		mcp.WithString("direction",
 			mcp.Description("Which edges to follow: 'both' (default), 'callers' (who calls this), or 'callees' (what this calls)"),
@@ -116,7 +116,7 @@ func blastTool() mcp.Tool {
 			mcp.Description("Symbol to analyze, e.g. 'User', 'Checkout::Order'. Mutually exclusive with diff."),
 		),
 		mcp.WithString("file",
-			mcp.Description("Disambiguate by file path substring when the symbol name is ambiguous (e.g. a re-opened class, or a name shared with a JS/TS component), e.g. 'app/models/status.rb'. Resolves to the single matching candidate."),
+			mcp.Description("Disambiguate by file path substring when the symbol name is ambiguous (e.g. a re-opened class, or a name shared with a JS/TS component), e.g. 'app/models/status.rb'. Resolves to the single matching candidate. When an answer has other_matches, it is not about those: pass the file of the one you meant."),
 		),
 		mcp.WithString("diff",
 			mcp.Description("Git ref for diff-based blast, e.g. 'HEAD~1', 'main..feature'. Mutually exclusive with symbol."),
@@ -134,7 +134,7 @@ func blastTool() mcp.Tool {
 			mcp.Description("Lines of source context around each call site (default 2, 0 to suppress snippets)"),
 		),
 		mcp.WithNumber("offset",
-			mcp.Description("Skip this many retained_via_interfaces rows (default 0). The ring pages instead of truncating: when retained_next_offset is present, call again with that value to get the rest. Pages are unionable only while retained_index_fingerprint is unchanged. Affects that group only."),
+			mcp.Description("Skip this many retained_via_interfaces rows (default 0). The ring pages instead of truncating: when retained_next_offset is present, call again with that value to get the rest. Pages are unionable only while retained_index_fingerprint is unchanged. A later page short of room leaves out affected_via_composition, which the first page gives."),
 		),
 	)
 }

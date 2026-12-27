@@ -193,3 +193,103 @@ class OrderService(private val payments: PaymentGateway) {
 	})
 	assertReachesThroughInterface(t, db, a, "shop.pay.StripeGateway.charge", "shop.pay.PaymentGateway.charge", "shop.orders.OrderService.place")
 }
+
+// A layered application calls every service through its interface, so the walk
+// must cross one at each step, not only at the method it starts from.
+var javaLayers = map[string]string{
+	"src/main/java/shop/AssetDao.java":       "package shop;\npublic class AssetDao { public void write() { } }\n",
+	"src/main/java/shop/AssetService.java":   "package shop;\npublic interface AssetService { void save(); }\n",
+	"src/main/java/shop/BaseAssets.java":     "package shop;\npublic class BaseAssets implements AssetService {\n  private AssetDao dao;\n  public void save() { dao.write(); }\n}\n",
+	"src/main/java/shop/ImportService.java":  "package shop;\npublic interface ImportService { void load(); }\n",
+	"src/main/java/shop/CsvImport.java":      "package shop;\npublic class CsvImport implements ImportService {\n  private AssetService assets;\n  public void load() { assets.save(); }\n}\n",
+	"src/main/java/shop/ImportEndpoint.java": "package shop;\npublic class ImportEndpoint {\n  private ImportService imports;\n  public void post() { imports.load(); }\n}\n",
+}
+
+func TestBlastCrossesAnInterfaceAtEveryStep(t *testing.T) {
+	db, a := scanTree(t, javaLayers)
+	assertReachesThroughInterface(t, db, a, "AssetDao.write", "AssetService.save", "CsvImport.load")
+	assertReachesThroughInterface(t, db, a, "AssetDao.write", "ImportService.load", "ImportEndpoint.post")
+
+	// Each crossing costs confidence, and the row says which interface led there.
+	res, err := blast.Compute(context.Background(), db, []int64{idOf(t, a, "AssetDao.write")}, blast.Options{})
+	if err != nil {
+		t.Fatalf("Compute: %v", err)
+	}
+	for _, c := range res.IndirectCallers {
+		if c.Symbol.Qualified == "ImportEndpoint.post" && c.Via.Qualified != "ImportService.load" {
+			t.Errorf("ImportEndpoint.post reached via %s, want ImportService.load", c.Via.Qualified)
+		}
+	}
+	strict, err := blast.Compute(context.Background(), db, []int64{idOf(t, a, "AssetDao.write")}, blast.Options{MinConfidence: 0.7})
+	if err != nil {
+		t.Fatalf("Compute: %v", err)
+	}
+	if strict.TotalAffected != 2 {
+		t.Errorf("at 0.7 one interface may be crossed, not two: total %d, want 2 (BaseAssets.save, CsvImport.load)", strict.TotalAffected)
+	}
+}
+
+// Production never runs a fake, so one in the middle of a chain leads nowhere.
+func TestBlastDoesNotCrossAnInterfaceThroughAFake(t *testing.T) {
+	db, a := scanTree(t, map[string]string{
+		"src/main/java/shop/AssetDao.java":     "package shop;\npublic class AssetDao { public void write() { } }\n",
+		"src/main/java/shop/AssetService.java": "package shop;\npublic interface AssetService { void save(); }\n",
+		"src/main/java/shop/CsvImport.java":    "package shop;\npublic class CsvImport {\n  private AssetService assets;\n  public void load() { assets.save(); }\n}\n",
+		"src/test/java/shop/FakeAssets.java":   "package shop;\npublic class FakeAssets implements AssetService {\n  private AssetDao dao;\n  public void save() { dao.write(); }\n}\n",
+	})
+	res, err := blast.Compute(context.Background(), db, []int64{idOf(t, a, "AssetDao.write")}, blast.Options{IncludeTests: true})
+	if err != nil {
+		t.Fatalf("Compute: %v", err)
+	}
+	if !hasCaller(res.DirectCallers, idOf(t, a, "FakeAssets.save")) || res.TotalAffected != 1 {
+		t.Errorf("total %d, direct %+v; want FakeAssets.save alone", res.TotalAffected, res.DirectCallers)
+	}
+}
+
+// An interface method with a body of its own can also depend on the subject:
+// the interface FastSaver.save implements is listed for its own call.
+func TestBlastListsACrossedDefaultMethodThatCallsTheSubject(t *testing.T) {
+	db, a := scanTree(t, map[string]string{
+		"src/main/java/shop/AssetDao.java":  "package shop;\npublic class AssetDao { public void write() { } }\n",
+		"src/main/java/shop/Batch.java":     "package shop;\npublic class Batch {\n  private AssetDao dao;\n  public void flush() { dao.write(); }\n}\n",
+		"src/main/java/shop/Saver.java":     "package shop;\npublic interface Saver { default void save(Batch batch) { batch.flush(); } }\n",
+		"src/main/java/shop/FastSaver.java": "package shop;\npublic class FastSaver implements Saver {\n  private AssetDao dao;\n  public void save(Batch batch) { dao.write(); }\n}\n",
+	})
+	res, err := blast.Compute(context.Background(), db, []int64{idOf(t, a, "AssetDao.write")}, blast.Options{})
+	if err != nil {
+		t.Fatalf("Compute: %v", err)
+	}
+	for _, c := range res.IndirectCallers {
+		if c.Symbol.Qualified == "Saver.save" && c.Via.Qualified == "Batch.flush" {
+			return
+		}
+	}
+	t.Errorf("Saver.save calls Batch.flush and is missing: indirect %+v", res.IndirectCallers)
+}
+
+// Nightly.run reaches the subject in two steps through an interface and in
+// three without one. The plain route is certain, so it is the one reported:
+// taking the shorter would also lower the confidence of all that lies behind.
+func TestBlastKeepsThePlainRouteOverAShorterInterfaceOne(t *testing.T) {
+	db, a := scanTree(t, map[string]string{
+		"src/main/java/shop/AssetDao.java":     "package shop;\npublic class AssetDao { public void write() { } }\n",
+		"src/main/java/shop/AssetService.java": "package shop;\npublic interface AssetService { void save(); }\n",
+		"src/main/java/shop/BaseAssets.java":   "package shop;\npublic class BaseAssets implements AssetService {\n  private AssetDao dao;\n  public void save() { dao.write(); }\n}\n",
+		"src/main/java/shop/Repair.java":       "package shop;\npublic class Repair {\n  private AssetDao dao;\n  public void fix() { dao.write(); }\n}\n",
+		"src/main/java/shop/Cleanup.java":      "package shop;\npublic class Cleanup {\n  private Repair repair;\n  public void sweep() { repair.fix(); }\n}\n",
+		"src/main/java/shop/Nightly.java":      "package shop;\npublic class Nightly {\n  private AssetService assets;\n  private Cleanup cleanup;\n  public void run() { assets.save(); cleanup.sweep(); }\n}\n",
+	})
+	res, err := blast.Compute(context.Background(), db, []int64{idOf(t, a, "AssetDao.write")}, blast.Options{})
+	if err != nil {
+		t.Fatalf("Compute: %v", err)
+	}
+	for _, c := range res.IndirectCallers {
+		if c.Symbol.Qualified == "Nightly.run" {
+			if c.Via.Qualified != "Cleanup.sweep" || c.Hops != 3 {
+				t.Errorf("Nightly.run at hop %d via %s, want hop 3 via Cleanup.sweep", c.Hops, c.Via.Qualified)
+			}
+			return
+		}
+	}
+	t.Errorf("Nightly.run is missing: %+v", res.IndirectCallers)
+}

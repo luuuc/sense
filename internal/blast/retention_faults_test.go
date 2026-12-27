@@ -235,7 +235,7 @@ func TestSwiftUIRingPropagatesFaults(t *testing.T) {
 		armBlastQueryFault(`e.kind = 'calls'`)
 		t.Cleanup(disarmBlastFaults)
 		s := &bfsState{childSet: map[int64]struct{}{}}
-		if got := s.swiftReferences(context.Background(), db, subject, []int64{subject.ID}, nil); got != nil {
+		if got := s.onlyReferences(context.Background(), db, subject, []int64{subject.ID}, nil); got != nil {
 			t.Errorf("a failed lookup marks nothing, got %v", got)
 		}
 	})

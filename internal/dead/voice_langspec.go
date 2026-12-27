@@ -30,7 +30,8 @@ type langspecVoice struct{ lang string }
 // conservative: a language earns a place here
 // only after a real-world repo confirms zero false `dead` (the 25-13 trap is a
 // synthetic 1.00 that collapses to 0.22 on a real codebase). Java is validated
-// against the javalin benchmark; the other six langspec languages have no indexed
+// against the javalin benchmark and five applications (thingsboard, conductor,
+// kafka, openmrs, eladmin: 20 methods dead, all of them so); the other six langspec languages have no indexed
 // repo in the suite, so they ship reasons-only until one exists.
 var langspecDeadEligible = map[string]bool{
 	"java":   true,

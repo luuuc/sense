@@ -203,6 +203,7 @@ Sense uses tree-sitter for parsing. It ships with extractors for 14 languages ac
 | **C#** | ASP.NET Core: MediatR (`Send`/`Publish` to handlers), DI registrations; namespaces and `using` directives, typed receivers |
 | **PHP** | Laravel (Eloquent relations, container bindings) |
 | **Kotlin** | Spring-style DI read structurally (no Spring-specific model): constructor-injected holders, interface beans reach their callers, Spring Data repositories reach their entity; packages and imports, extension functions, typed receivers |
+| **Java** | Spring-style DI read structurally (no Spring-specific model): injected fields and constructor parameters, interface beans reach their callers, Spring Data repositories reach their entity; packages and imports, typed receivers, call chains |
 | **ERB** | Stimulus, Turbo (cross-language edges to JS controllers) |
 
 **Standard tier.** Symbols, calls, inheritance, imports, blast radius, and semantic search:
@@ -211,12 +212,11 @@ Sense uses tree-sitter for parsing. It ships with extractors for 14 languages ac
 |---|---|
 | **Python** | Django (models, URL patterns), FastAPI (routes, Depends) |
 | **Swift** | SwiftUI (views, property wrappers, environment values), extensions, Swift package modules, typed receivers |
-| **Java** | Classes, interfaces, enums, records |
 | **C++** | Classes, structs, namespaces (`::` scoping) |
 | **C** | Functions, structs, enums |
 | **Scala** | Classes, traits, objects |
 
-Java, C++, C, and Scala use a table-driven generic extractor, each ~25 lines of config rather than a handwritten walker. Python, Rust, PHP and Swift have dedicated extractors, and C# and Kotlin add a dedicated walker on top of their table-driven config. See [CONTRIBUTING-A-LANGUAGE.md](CONTRIBUTING-A-LANGUAGE.md) to add a new language, and [CONTRIBUTING-A-FRAMEWORK.md](CONTRIBUTING-A-FRAMEWORK.md) to add framework support (plus the dead-code fine-graining that goes with it).
+C++, C, and Scala use a table-driven generic extractor, each ~25 lines of config rather than a handwritten walker. Python, Rust, PHP and Swift have dedicated extractors, and C#, Kotlin and Java add a dedicated walker on top of their table-driven config. See [CONTRIBUTING-A-LANGUAGE.md](CONTRIBUTING-A-LANGUAGE.md) to add a new language, and [CONTRIBUTING-A-FRAMEWORK.md](CONTRIBUTING-A-FRAMEWORK.md) to add framework support (plus the dead-code fine-graining that goes with it).
 
 ## Articles
 

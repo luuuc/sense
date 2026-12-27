@@ -72,6 +72,18 @@ CREATE INDEX        IF NOT EXISTS idx_sense_edges_target ON sense_edges (target_
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sense_edges_unique ON sense_edges (source_id, target_id, kind, file_id);
 
+-- sense_call_types holds the types a call was made on, when its method comes
+-- from above them: dashboards.delete() calls EntityService.delete on a
+-- DashboardService. A call with no row may be on any type. See CallTypes.
+CREATE TABLE IF NOT EXISTS sense_call_types (
+    edge_id     INTEGER NOT NULL REFERENCES sense_edges(id) ON DELETE CASCADE,
+    type_id     INTEGER NOT NULL REFERENCES sense_symbols(id) ON DELETE CASCADE,
+    PRIMARY KEY (edge_id, type_id)
+) WITHOUT ROWID;
+
+-- For the cascade from a type, and FilesLinkedTo.
+CREATE INDEX IF NOT EXISTS idx_sense_call_types_type ON sense_call_types (type_id);
+
 CREATE TABLE IF NOT EXISTS sense_metrics (
     key   TEXT PRIMARY KEY,
     value INTEGER NOT NULL

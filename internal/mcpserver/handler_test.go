@@ -172,12 +172,9 @@ func TestHandleGraphDepthTooHigh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !result.IsError {
-		t.Error("expected IsError=true for depth exceeding max")
-	}
 	text := resultText(t, result)
-	if !strings.Contains(text, "exceeds maximum") {
-		t.Errorf("expected depth error, got: %s", text)
+	if result.IsError || !strings.Contains(text, "Depth 20 was asked") {
+		t.Errorf("expected three steps and a word about the rest, got: %s", text)
 	}
 }
 
