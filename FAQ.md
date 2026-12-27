@@ -186,7 +186,7 @@ Each release ships a `checksums.txt`. Verify with `sha256sum -c` (Linux) or `sha
 
 14 across two tiers.
 
-**Full tier** (symbols, calls, inheritance, imports, blast radius, semantic search, framework inference): Ruby (Rails, Stimulus, Turbo), TypeScript / JavaScript (React, NestJS), Python (Django, FastAPI), Go (Gin), Rust (Axum), C# (ASP.NET Core: MediatR, DI), PHP (Laravel, Symfony), Kotlin and Java (Spring-style DI, read structurally), ERB.
+**Full tier** (symbols, calls, inheritance, imports, blast radius, semantic search, framework inference): Ruby (Rails, Stimulus, Turbo), TypeScript / JavaScript (React, NestJS, Next.js), Python (Django, FastAPI), Go (Gin), Rust (Axum), C# (ASP.NET Core: MediatR, DI), PHP (Laravel, Symfony), Kotlin and Java (Spring-style DI, read structurally), ERB.
 
 **Standard tier** (symbols, calls, inheritance, imports, blast radius, semantic search): Swift (SwiftUI views, property wrappers, environment values), C++, C, Scala.
 
