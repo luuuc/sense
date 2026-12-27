@@ -74,6 +74,8 @@ func TestLinkingErrorsOnClosedDB(t *testing.T) {
 		"SetFileHashes":   func() error { return a.SetFileHashes(ctx, map[int64]string{1: "h"}) },
 		"DeclaredSymbols": func() error { _, err := a.DeclaredSymbols(ctx, []int64{1}); return err },
 		"TypeLinks":       func() error { _, err := a.TypeLinks(ctx, []int64{1}); return err },
+		"CallTypes":       func() error { _, err := a.CallTypes(ctx, []int64{1}); return err },
+		"WriteCallTypes":  func() error { return a.WriteCallTypes(ctx, nil) },
 		"FilesLinkedTo":   func() error { _, err := a.FilesLinkedTo(ctx, "A", "a", "b"); return err },
 	}
 	for name, call := range calls {

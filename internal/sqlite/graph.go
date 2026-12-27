@@ -22,30 +22,61 @@ func (a *Adapter) ReadSymbolGraph(ctx context.Context, id int64, depth int, dire
 	if err := a.foldRootMembers(ctx, &result.Root, direction); err != nil {
 		return nil, err
 	}
-	if depth <= 1 {
-		return result, nil
+	if err := a.WalkGraph(ctx, result, GraphWalk{Depth: depth, Direction: direction, MaxPerHop: maxPerHop}); err != nil {
+		return nil, err
 	}
+	return result, nil
+}
 
-	visited := map[int64]struct{}{id: {}}
-	frontier := graphFrontier(&result.Root, direction, visited)
+// GraphWalk says how to go on from a graph's root.
+type GraphWalk struct {
+	Depth     int
+	Direction model.Direction
+	MaxPerHop int // caps new symbols per hop; zero means unlimited
+	// From are callers of the root that its own edges do not show.
+	From []int64
+	// Through returns further callers of the symbols a hop reached: those that
+	// name another method, which runs one of these. Nil finds none. It is not
+	// asked about a symbol that only a guess led to.
+	Through func(ctx context.Context, reached []int64) ([]model.EdgeRef, error)
+}
 
-	for hop := 2; hop <= depth; hop++ {
-		if len(frontier) == 0 {
-			break
+// guessBelow is the confidence under which an edge is a guess. It must match
+// mcpio.GraphConfidenceFloor, under which sense_graph hides one.
+const guessBelow = 0.5
+
+// WalkGraph adds the layers from hop 2 to w.Depth to a graph that holds its
+// root.
+func (a *Adapter) WalkGraph(ctx context.Context, result *model.GraphResult, w GraphWalk) error {
+	visited := map[int64]struct{}{result.Root.Symbol.ID: {}}
+	frontier := graphFrontier(&result.Root, w.Direction, visited)
+	for _, id := range w.From {
+		if _, seen := visited[id]; !seen {
+			visited[id] = struct{}{}
+			frontier.add(id, true)
 		}
+	}
+	for hop := 2; hop <= w.Depth && len(frontier.ids) > 0 && !result.Truncated; hop++ {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("graph depth: cancelled at hop %d: %w", hop, err)
+			return fmt.Errorf("graph depth: cancelled at hop %d: %w", hop, err)
 		}
-		next, err := a.expandGraphHop(ctx, hop, frontier, direction, maxPerHop, visited, result)
+		next, err := a.expandGraphHop(ctx, hop, frontier, w, visited, result)
 		if err != nil {
-			return nil, err
-		}
-		if result.Truncated {
-			break
+			return err
 		}
 		frontier = next
 	}
-	return result, nil
+	return nil
+}
+
+// graphFront is what a hop reached. sure holds the ids no guess led to.
+type graphFront struct{ ids, sure []int64 }
+
+func (f *graphFront) add(id int64, sure bool) {
+	f.ids = append(f.ids, id)
+	if sure {
+		f.sure = append(f.sure, id)
+	}
 }
 
 // foldRootMembers enriches the root symbol's edges with its members' callers
@@ -73,17 +104,16 @@ func (a *Adapter) foldRootMembers(ctx context.Context, root *model.SymbolContext
 // the hop's state into one value keeps the per-direction expand step a method
 // rather than a closure that captures four locals.
 type graphHop struct {
-	layer        model.HopEdges
-	nextFrontier []int64
-	hopSymbols   int
-	maxPerHop    int
-	truncated    bool
+	layer     model.HopEdges
+	next      graphFront
+	maxPerHop int
+	truncated bool
 }
 
 // capped reports whether this hop has reached its per-hop symbol cap. A
 // non-positive cap means unlimited.
 func (h *graphHop) capped() bool {
-	return h.maxPerHop > 0 && h.hopSymbols >= h.maxPerHop
+	return h.maxPerHop > 0 && len(h.next.ids) >= h.maxPerHop
 }
 
 // hasEdges reports whether the hop admitted any edge in either direction.
@@ -99,52 +129,72 @@ func (h *graphHop) expand(ctx context.Context, a *Adapter, hop int, symID int64,
 	if err != nil {
 		return fmt.Errorf("graph depth hop %d: %w", hop, err)
 	}
+	h.admit(refs, dest, visited)
+	return nil
+}
+
+// admit takes the edges to symbols not seen yet into dest, up to the cap.
+func (h *graphHop) admit(refs []model.EdgeRef, dest *[]model.EdgeRef, visited map[int64]struct{}) {
 	for _, e := range refs {
 		if !expandableEdge(e, visited) {
 			continue
 		}
 		visited[e.Target.ID] = struct{}{}
 		*dest = append(*dest, e)
-		h.nextFrontier = append(h.nextFrontier, e.Target.ID)
-		h.hopSymbols++
+		h.next.add(e.Target.ID, e.Edge.Confidence >= guessBelow)
 		if h.capped() {
 			h.truncated = true
-			return nil
+			return
 		}
 	}
+}
+
+// expandThrough admits the callers that reach the frontier under another name.
+func (h *graphHop) expandThrough(ctx context.Context, hop int, reached []int64, w GraphWalk, visited map[int64]struct{}) error {
+	if w.Through == nil || h.truncated || len(reached) == 0 {
+		return nil
+	}
+	refs, err := w.Through(ctx, reached)
+	if err != nil {
+		return fmt.Errorf("graph depth hop %d: %w", hop, err)
+	}
+	h.admit(refs, &h.layer.Inbound, visited)
 	return nil
 }
 
 // expandGraphHop expands one BFS hop: for every symbol in the frontier it loads
 // adjacency in the requested directions, admits expandable edges into a new
-// layer, and returns the next frontier. maxPerHop caps new symbols admitted
+// layer, and returns the next frontier. The cap is on new symbols admitted
 // this hop; reaching the cap sets result.Truncated and stops the hop early.
-func (a *Adapter) expandGraphHop(ctx context.Context, hop int, frontier []int64, direction model.Direction, maxPerHop int, visited map[int64]struct{}, result *model.GraphResult) ([]int64, error) {
-	h := &graphHop{maxPerHop: maxPerHop}
-	for _, symID := range frontier {
+func (a *Adapter) expandGraphHop(ctx context.Context, hop int, frontier graphFront, w GraphWalk, visited map[int64]struct{}, result *model.GraphResult) (graphFront, error) {
+	h := &graphHop{maxPerHop: w.MaxPerHop}
+	for _, symID := range frontier.ids {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("graph depth: cancelled at hop %d: %w", hop, err)
+			return graphFront{}, fmt.Errorf("graph depth: cancelled at hop %d: %w", hop, err)
 		}
 		if h.capped() {
 			h.truncated = true
 			break
 		}
-		if direction != model.DirectionCallees {
+		if w.Direction != model.DirectionCallees {
 			if err := h.expand(ctx, a, hop, symID, false, &h.layer.Inbound, visited); err != nil {
-				return nil, err
+				return graphFront{}, err
 			}
 			if h.truncated {
 				break
 			}
 		}
-		if direction != model.DirectionCallers {
+		if w.Direction != model.DirectionCallers {
 			if err := h.expand(ctx, a, hop, symID, true, &h.layer.Outbound, visited); err != nil {
-				return nil, err
+				return graphFront{}, err
 			}
 			if h.truncated {
 				break
 			}
 		}
+	}
+	if err := h.expandThrough(ctx, hop, frontier.sure, w, visited); err != nil {
+		return graphFront{}, err
 	}
 	if h.truncated {
 		result.Truncated = true
@@ -152,7 +202,7 @@ func (a *Adapter) expandGraphHop(ctx context.Context, hop int, frontier []int64,
 	if h.hasEdges() {
 		result.Layers = append(result.Layers, h.layer)
 	}
-	return h.nextFrontier, nil
+	return h.next, nil
 }
 
 // expandableEdge returns true if the edge should be followed during
@@ -168,13 +218,13 @@ func expandableEdge(e model.EdgeRef, visited map[int64]struct{}) bool {
 
 // graphFrontier extracts the initial BFS frontier from the root's
 // edges, filtered by direction. Discovered IDs are added to visited.
-func graphFrontier(sc *model.SymbolContext, direction model.Direction, visited map[int64]struct{}) []int64 {
-	var frontier []int64
+func graphFrontier(sc *model.SymbolContext, direction model.Direction, visited map[int64]struct{}) graphFront {
+	var frontier graphFront
 	if direction != model.DirectionCallees {
 		for _, e := range sc.Inbound {
 			if expandableEdge(e, visited) {
 				visited[e.Target.ID] = struct{}{}
-				frontier = append(frontier, e.Target.ID)
+				frontier.add(e.Target.ID, e.Edge.Confidence >= guessBelow)
 			}
 		}
 	}
@@ -182,7 +232,7 @@ func graphFrontier(sc *model.SymbolContext, direction model.Direction, visited m
 		for _, e := range sc.Outbound {
 			if expandableEdge(e, visited) {
 				visited[e.Target.ID] = struct{}{}
-				frontier = append(frontier, e.Target.ID)
+				frontier.add(e.Target.ID, e.Edge.Confidence >= guessBelow)
 			}
 		}
 	}
@@ -212,8 +262,7 @@ func isUsageEdge(k model.EdgeKind) bool {
 // methods (the PHP shape: laravelio Thread carried 1 class-level call
 // edge against 66 method-level ones) may still collect one or two direct
 // edges (a constructor call, a static create), and those must not hide
-// every method-derived caller. Same "sufficient evidence" notion as
-// mcpserver.InterfaceResolutionThreshold, which this mirrors in value.
+// every method-derived caller.
 const memberFoldSufficientCallers = 3
 
 // memberFoldDwarfRatio guards the suppression itself: even at the floor,
