@@ -203,3 +203,11 @@ func TestSymfonyEmitterErrorsPropagate(t *testing.T) {
 		})
 	}
 }
+
+// A class still being typed may have no body to read methods from.
+func TestSymfonyClassWithoutABodyHasNoMethods(t *testing.T) {
+	if got := (&walker{}).methodNodes(nil); got != nil {
+		t.Errorf("methods %v, want none", got)
+	}
+	wantLinks(t, symfonyUses+`#[AsMessageHandler] class H`)
+}
