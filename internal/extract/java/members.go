@@ -85,6 +85,9 @@ func (w *walker) addField(found *memberTypes, f *sitter.Node, lombok bool, c cod
 	getter := lombok && !slices.Contains(mods, "static") || w.annotated(f, "Getter")
 	for _, v := range declarators(f) {
 		name := w.text(v.ChildByFieldName("name"))
+		if name == "" {
+			continue // not typed yet
+		}
 		if !slices.Contains(mods, "private") {
 			found.add(name, typ)
 			found.hides[name] = true
@@ -98,9 +101,6 @@ func (w *walker) addField(found *memberTypes, f *sitter.Node, lombok bool, c cod
 // annotated reports whether a declaration carries one of the annotations.
 func (w *walker) annotated(decl *sitter.Node, names ...string) bool {
 	for _, a := range children(childOfKind(decl, "modifiers")) {
-		if a.Kind() != "marker_annotation" && a.Kind() != "annotation" {
-			continue
-		}
 		written := w.text(a.ChildByFieldName("name"))
 		if slices.Contains(names, written[strings.LastIndex(written, ".")+1:]) {
 			return true

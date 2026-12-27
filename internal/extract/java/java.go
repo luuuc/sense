@@ -26,8 +26,9 @@ func Walk(root *sitter.Node, source []byte, emit extract.Emitter) error {
 		return nil
 	}
 	w := &walker{source: source, emit: emit, staticNames: staticImports(root, source), imports: Imports(root, source)}
-	file := &class{indexed: true, methods: w.methodNames(root)}
-	return w.walkMembers(root, code{class: file})
+	// A half-written class can leave its variables at the file's level.
+	file := &class{indexed: true, methods: w.methodNames(root), fields: &scope{}}
+	return w.walkMembers(root, code{class: file, vars: file.fields})
 }
 
 // walker carries the per-file state. staticNames holds the names the file imports

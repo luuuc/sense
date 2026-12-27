@@ -587,3 +587,41 @@ class Host { void run() { class Local extends Task<Hidden> { } } }`)
 	}
 	em.noTarget(t, "Long", "List", "JpaRepository", "Plain", "OrderDao", "Hidden", "")
 }
+
+// Shapes that name no type of the repo. None stops the walk, and a parameter
+// still hides the field of its name.
+func TestShapesThatNameNoType(t *testing.T) {
+	em := mustRun(t, `class Shop {
+  @Getter /* why */ private Cart cart;
+  Cart[] carts() { return fill(Cart[]::new, Box<Cart>::new); }
+  void open(int... cart) { cart.close(); }
+  void close(Object o) { if (o instanceof int cart) cart.pay(); (/* gone */).leave(); }
+}
+record Price(int cents) { Price { check(); } }`)
+	for _, e := range em.edges {
+		if e.Kind != model.EdgeCalls {
+			continue
+		}
+		if e.TargetQualified == "Cart" || strings.HasPrefix(e.TargetQualified, "Cart.") {
+			t.Errorf("%s calls %s: an array creates no Cart, and an int is none", e.SourceQualified, e.TargetQualified)
+		}
+	}
+	em.edge(t, model.EdgeComposes, "Shop", "Cart")
+	em.edge(t, model.EdgeCalls, "Shop.carts", "Box")
+	if !slices.ContainsFunc(em.members, func(m extract.JavaMember) bool { return m.Name == "getCart()" && m.Type == "Cart" }) {
+		t.Errorf("members %+v miss getCart(): the comment hid the annotation", em.members)
+	}
+}
+
+// A file is scanned as it is being typed. A crash on it loses the links of the
+// whole file, so what is left of the class is still read.
+func TestHalfWrittenCodeKeepsTheRest(t *testing.T) {
+	for name, src := range map[string]string{
+		"a variable outside any class": `Cart cart = null; this.cart.pay(); class Shop { Cart cart; void open() { cart.pay(); } }`,
+		"a Lombok field without name":  `@Data class Shop { private int = null; Cart cart; void open() { cart.pay(); } }`,
+		"a call without name":          `class Shop { Cart cart; void open() { cart.pay(); } void m(T t) { t.<X>(this::go = o()) { } catch (E e) { e. } }`,
+		"a var without value":          `class Shop { Cart cart; void open() { cart.pay(); var x; x.go(); } }`,
+	} {
+		t.Run(name, func(t *testing.T) { mustRun(t, src).edge(t, model.EdgeCalls, "Shop.open", "Cart.pay") })
+	}
+}

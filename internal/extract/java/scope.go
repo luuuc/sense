@@ -65,10 +65,7 @@ func (w *walker) declareTypeParameters(n *sitter.Node, outer *scope) *scope {
 // declareParameters adds a method's or a lambda's parameters to s: a formal
 // list, an untyped list (`(a, b) ->`) or a single name (`a ->`).
 func (w *walker) declareParameters(params *sitter.Node, c code) {
-	if params == nil {
-		return
-	}
-	if params.Kind() == "identifier" {
+	if params != nil && params.Kind() == "identifier" {
 		c.vars.set(w.text(params), "")
 		return
 	}
