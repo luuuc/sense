@@ -8,6 +8,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -42,5 +43,53 @@ func TestWalkThroughInterfacesReportsFailure(t *testing.T) {
 	next.frontier = []int64{1}
 	if err := next.expandOneHop(context.Background(), db, 1, opts); err == nil {
 		t.Error("a failed hop was swallowed")
+	}
+}
+
+// The same for each read a walk makes, on a database that answers the others.
+func TestWalkReportsEachFailedRead(t *testing.T) {
+	db, class, _ := openRetentionFaultDB(t)
+	t.Cleanup(disarmBlastFaults)
+	ctx, opts := context.Background(), Options{MaxHops: 1}.withDefaults()
+	overrides := []sqlite.Override{{Method: class.ID, Parent: class.ID}}
+	method := model.Symbol{ID: class.ID, Kind: model.KindMethod}
+	const hop, interfaces, inherited, children = "SELECT source_id, target_id, kind", "WITH RECURSIVE above(impl", "WITH pair(method", "parent_id IN"
+	seed := func(s model.Symbol) func() error {
+		return func() error { _, err := seedFrontier(ctx, db, s, []int64{s.ID}); return err }
+	}
+	expand := func() error { _, err := expandFrontier(ctx, db, []int64{class.ID}); return err }
+	for name, tc := range map[string]struct {
+		query string
+		rows  blastRowsFaultMode
+		read  func() error
+	}{
+		"children of the subject":   {children, blastRowsNone, seed(class)},
+		"interfaces of the subject": {interfaces, blastRowsNone, seed(method)},
+		"an interface's row":        {interfaces, blastRowsScan, seed(method)},
+		"a caller's row":            {hop, blastRowsScan, expand},
+		"the next caller":           {hop, blastRowsNext, expand},
+		"inherited calls": {inherited, blastRowsNone, func() error {
+			return (&bfsState{overrides: overrides}).expandOneHop(ctx, db, 1, opts)
+		}},
+		"inherited calls through an interface": {inherited, blastRowsNone, func() error {
+			return (&bfsState{overrides: overrides}).walkThroughInterfaces(ctx, db, opts, false)
+		}},
+		"the callers' symbols": {"FROM sense_symbols", blastRowsNone, func() error {
+			_, err := (&bfsState{}).hydrate(ctx, db, class, []int64{class.ID}, nil)
+			return err
+		}},
+	} {
+		disarmBlastFaults()
+		if err := tc.read(); err != nil {
+			t.Fatalf("%s: a healthy read failed: %v", name, err)
+		}
+		if tc.rows == blastRowsNone {
+			armBlastQueryFault(tc.query)
+		} else {
+			armBlastRowsFault(tc.query, tc.rows)
+		}
+		if err := tc.read(); err == nil {
+			t.Errorf("%s: the failure was swallowed", name)
+		}
 	}
 }

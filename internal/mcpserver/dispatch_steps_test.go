@@ -11,6 +11,7 @@ import (
 	"github.com/luuuc/sense/internal/cli"
 	"github.com/luuuc/sense/internal/mcpio"
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/sqlite"
 )
 
 // layered is a write behind two interfaces and a parent class: each step up is
@@ -187,5 +188,53 @@ func TestGraphDoesNotWalkOnFromAGuess(t *testing.T) {
 	// callers show, as before, but nothing is inferred from it.
 	if got := layerCallers(ask(11), 2); !slices.Equal(got, []string{"Relay.pass", "far", "till"}) {
 		t.Errorf("step 2 of the interface = %v, want pass, far and till", got)
+	}
+}
+
+// Shop.open reaches DiskRepo.find and CloudRepo.find through Repo.find. When a
+// read on the way fails, the answer is an error and not a shorter list.
+func TestGraphReportsAFailedStep(t *testing.T) {
+	files := map[string]string{
+		"Repo.java":      "package shop;\npublic interface Repo { void find(); }\n",
+		"DiskRepo.java":  "package shop;\npublic class DiskRepo implements Repo {\n  public void find() { Disk.read(); }\n}\n",
+		"CloudRepo.java": "package shop;\npublic class CloudRepo implements Repo {\n  public void find() { Disk.read(); }\n}\n",
+		"Disk.java":      "package shop;\npublic class Disk {\n  public static void read() { }\n}\n",
+		"Shop.java":      "package shop;\npublic class Shop {\n  private Repo repo;\n  void open() { repo.find(); }\n}\n",
+	}
+	ctx := context.Background()
+	reached := func(h *handlers) ([]model.EdgeRef, error) {
+		ids, err := sqlite.Column[int64](ctx, h.db, `SELECT id FROM sense_symbols WHERE qualified IN ('DiskRepo.find', 'CloudRepo.find')`)
+		if err != nil || len(ids) != 2 {
+			t.Fatalf("ids %v, err %v", ids, err)
+		}
+		return (&callersThrough{h: h}).find(ctx, ids)
+	}
+	damage := func(h *handlers, stmt string) {
+		if _, err := h.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := scannedHandlers(t, files)
+	if refs, err := reached(h); err != nil || len(refs) != 1 {
+		t.Fatalf("refs %+v, err %v; want Shop.open once", refs, err)
+	}
+	damage(h, `UPDATE sense_edges SET line = 'x' WHERE target_id = (SELECT id FROM sense_symbols WHERE qualified = 'Repo.find')`)
+	if _, err := reached(h); err == nil {
+		t.Error("an interface method that cannot be read was left out silently")
+	}
+	if _, err := h.handleGraph(ctx, toolReq(map[string]any{"symbol": "Disk.read", "direction": "callers"})); err == nil {
+		t.Error("sense_graph answered without the step it could not read")
+	}
+	damage(h, `DROP TABLE sense_call_types`)
+	if _, err := reached(h); err == nil {
+		t.Error("a failed lookup of the inherited calls was swallowed")
+	}
+	_ = h.db.Close()
+	if _, err := (&callersThrough{h: h}).find(ctx, []int64{1}); err == nil {
+		t.Error("a failed lookup of the interfaces was swallowed")
+	}
+	if _, err := h.resolveSymbol(ctx, "sense_graph", "Disk.read", "Disk.java"); err == nil {
+		t.Error("a failed lookup of the name was swallowed")
 	}
 }

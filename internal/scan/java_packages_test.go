@@ -21,6 +21,7 @@ var javaSameNames = map[string]string{
 	"src/main/java/shop/web/Star.java":      "package shop.web;\nimport shop.sql.*;\npublic class Star { void go(Owned o) { o.book().open(); o.tenant(); } }\n",
 	"src/main/java/shop/sql/Near.java":      "package shop.sql;\npublic class Near { void go(Owned o) { o.book().open(); } }\n",
 	"src/main/java/shop/web/Library.java":   "package shop.web;\nimport org.library.Owned;\npublic class Library { Owned held; void go(Owned o) { o.book(); } }\n",
+	"src/main/java/shop/web/Both.java":      "package shop.web;\nimport shop.data.*;\nimport shop.sql.*;\npublic class Both { void go(Owned o) { o.book(); } }\n",
 	"src/main/java/shop/web/Unknown.java":   "package shop.web;\npublic class Unknown { void go(Owned o) { o.book(); } }\n",
 	"src/main/java/shop/data/Watchers.java": "package shop.data;\npublic class Watchers { void go(Alarm a) { a.tenant(); a.book().open(); } }\n",
 }
@@ -61,6 +62,7 @@ func TestJavaSameNamedClassesBindThroughImports(t *testing.T) {
 		"Star.go":     {"Owned.book 1.0", "Row.tenant 1.0", "Shelf.open 1.0"},
 		"Near.go":     {"Owned.book 1.0", "Shelf.open 1.0"},
 		"Library.go":  nil, // the import says it is not ours
+		"Both.go":     nil, // either import may be the one
 		"Unknown.go":  nil, // nothing says which
 		"Watchers.go": {"Alarm.book 1.0", "Book.open 1.0"},
 	} {
