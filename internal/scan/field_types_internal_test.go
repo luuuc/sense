@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/resolve"
 )
 
 // A persisted composes edge points at its field's declaration line; the name is
@@ -73,7 +74,7 @@ func TestFieldTableNeedsTheStoredFields(t *testing.T) {
 			indexedFiles: []indexedFile{{ID: 1, Path: "a.swift", Language: "swift"}},
 			pendingEdges: []pendingEdge{{FieldChain: "Cart.repo"}},
 		}
-		if _, err := h.buildFieldTypes(nil); err == nil {
+		if _, err := h.buildFieldTypes(nil, resolve.NewIndex(nil)); err == nil {
 			t.Errorf("%s: the load failure was swallowed", kind)
 		}
 	}

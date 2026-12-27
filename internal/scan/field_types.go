@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/luuuc/sense/internal/extract/java"
 	"github.com/luuuc/sense/internal/model"
+	"github.com/luuuc/sense/internal/resolve"
 )
 
 // field_types.go builds the field table (type name → field name → held type)
@@ -55,8 +55,8 @@ func (t *fieldTable) add(holder, field, typ string) {
 }
 
 // buildFieldTypes returns the table, or nil when no pending edge walks one.
-func (h *harness) buildFieldTypes(refs []model.SymbolRef) (map[string]map[string]string, error) {
-	if !h.hasFieldChains() {
+func (h *harness) buildFieldTypes(refs []model.SymbolRef, ix *resolve.Index) (map[string]map[string]string, error) {
+	if !h.hasFieldChains(ix) {
 		return nil, nil
 	}
 	t := &fieldTable{fields: map[string]map[string]string{}, conflict: map[[2]string]bool{}}
@@ -74,9 +74,10 @@ func (h *harness) buildFieldTypes(refs []model.SymbolRef) (map[string]map[string
 	return t.fields, nil
 }
 
-func (h *harness) hasFieldChains() bool {
+// hasFieldChains leaves out Go and Java, which have their own tables.
+func (h *harness) hasFieldChains(ix *resolve.Index) bool {
 	for pe := range h.refsAtHand() {
-		if pe.FieldChain != "" && !strings.Contains(pe.FieldChain, java.ChainStep) {
+		if pe.FieldChain != "" && !ix.IsJavaFile(pe.FileID) && !ix.IsGoFile(pe.FileID) {
 			return true
 		}
 	}

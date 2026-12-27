@@ -85,6 +85,7 @@ type Index struct {
 	// FieldChain requests walk; see WithFieldTypes (rust.go).
 	fieldTypes map[string]map[string]string
 	java       javaIndex // see java.go
+	goFields   map[GoType]map[string]GoFieldType
 	// swiftSignatures maps a function a Swift extension declares to the
 	// argument labels of each of its overloads; see WithSwiftSignatures.
 	swiftSignatures map[string][]string
@@ -165,6 +166,9 @@ func (ix *Index) IsTSJSFile(fileID int64) bool { return isTSJSLanguage(ix.fileLa
 // IsRustFile reports whether an indexed file is Rust, so scan can route a Rust
 // use-path annotation to its lane (rust.go).
 func (ix *Index) IsRustFile(fileID int64) bool { return ix.fileLang[fileID] == "rust" }
+
+// IsGoFile reports whether an indexed file is Go.
+func (ix *Index) IsGoFile(fileID int64) bool { return ix.fileLang[fileID] == "go" }
 
 // WithInheritance attaches a class-ancestry map (child qualified name → direct
 // superclass qualified names, as written on `inherits` edges) and returns the
@@ -310,6 +314,9 @@ func (ix *Index) Resolve(req Request) (Result, bool) {
 // resolve runs the lanes in order; Resolve applies the per-language checks
 // on what they bind.
 func (ix *Index) resolve(req Request) (Result, bool) {
+	if r, ok, handled := ix.resolveGoChain(&req); handled {
+		return r, ok
+	}
 	// Import-path lanes (golang.go, typescript.go) run first; a terminal
 	// answer there never reaches the name-keyed lookups below.
 	if r, ok, handled := ix.resolveImportPath(&req); handled {
@@ -373,7 +380,7 @@ func (ix *Index) resolve(req Request) (Result, bool) {
 // looks names up. Each lane leaves another language's request alone. refused
 // reports a name its lane knows is not the repo's.
 func (ix *Index) applyLanguageLanes(req *Request) (refused bool) {
-	if lang := ix.fileLang[req.SourceFileID]; req.FieldChain != "" && lang != "swift" && lang != "java" {
+	if lang := ix.fileLang[req.SourceFileID]; req.FieldChain != "" && lang != "swift" && lang != "java" && lang != "go" {
 		if t := ix.rustChainTarget(*req); t != "" {
 			req.Target = t
 		}

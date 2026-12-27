@@ -312,7 +312,8 @@ func (w *walker) resolveSelector(sel *sitter.Node, types map[string]localType, l
 		return emitTarget{qualified: extract.Text(sel, w.source)}, extract.ConfidenceStatic
 	}
 	if operand.Kind() != "identifier" {
-		return emitTarget{qualified: extract.Text(sel, w.source)}, extract.ConfidenceStatic
+		chain, importPath := w.fieldChain(operand, types)
+		return emitTarget{qualified: extract.Text(sel, w.source), importPath: importPath, fieldChain: chain}, extract.ConfidenceStatic
 	}
 	varName := extract.Text(operand, w.source)
 	methodName := extract.Text(field, w.source)
