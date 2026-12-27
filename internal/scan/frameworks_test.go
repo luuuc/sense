@@ -130,3 +130,16 @@ func TestFrameworksJSON(t *testing.T) {
 		t.Errorf("got %q, want %q", got, "[]")
 	}
 }
+
+func TestDetectFrameworksComposer(t *testing.T) {
+	for require, want := range map[string]int{
+		`"symfony/framework-bundle": "^7.0"`: 1,
+		`"symfony/console": "^7.0"`:          0,
+	} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "composer.json"), `{"require": {`+require+`}}`)
+		if fw := detectFrameworks(dir); len(fw) != want || (want == 1 && fw[0] != "Symfony") {
+			t.Errorf("%s: detected %v, want %d", require, fw, want)
+		}
+	}
+}
