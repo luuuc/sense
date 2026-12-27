@@ -224,6 +224,14 @@ const (
 	// notification has several handlers). Plumbing, filtered like
 	// laravel-listen:*.
 	PrefixMediator = "mediator:"
+	// PrefixSymfonyDispatch qualifies a synthetic Symfony message or event
+	// symbol, keyed by the full class name (e.g.
+	// "symfony-dispatch:App\Event\OrderPlaced"). A message handler or an event
+	// listener emits the symbol plus a calls edge to the method that receives
+	// the class; `->dispatch(new OrderPlaced())` emits a calls edge to the
+	// prefixed name. Like mediator:*, every receiving file emits its own copy
+	// and a dispatch binds to each. Plumbing, filtered like laravel-listen:*.
+	PrefixSymfonyDispatch = "symfony-dispatch:"
 )
 
 // syntheticPrefixes is the canonical set of reserved qualified-name prefixes for
@@ -255,6 +263,7 @@ var syntheticPrefixes = []string{
 	PrefixLaravelMiddleware,
 	PrefixNestProvider,
 	PrefixMediator,
+	PrefixSymfonyDispatch,
 }
 
 // IsSyntheticQualified reports whether a fully-qualified name belongs to a

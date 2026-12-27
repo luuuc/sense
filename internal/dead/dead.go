@@ -58,6 +58,10 @@ const nestProviderPrefixPattern = extract.PrefixNestProvider + "%"
 // mediatorPrefixPattern matches the synthetic mediator:* message symbols.
 const mediatorPrefixPattern = extract.PrefixMediator + "%"
 
+// symfonyDispatchPrefixPattern matches the synthetic symfony-dispatch:*
+// message and event symbols.
+const symfonyDispatchPrefixPattern = extract.PrefixSymfonyDispatch + "%"
+
 type Options struct {
 	Language        string
 	Domain          string

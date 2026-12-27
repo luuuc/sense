@@ -60,6 +60,7 @@ func (Extractor) Extract(tree *sitter.Tree, source []byte, _ string, emit extrac
 		propTypes:  map[string]map[string]string{},
 		parents:    map[string]string{},
 		synthetics: map[string]bool{},
+		created:    map[string]string{},
 	}
 	if err := w.program(tree.RootNode()); err != nil {
 		return err
@@ -87,6 +88,9 @@ type walker struct {
 	// synthetics dedupes the laravel-binding:* symbols per file (a provider
 	// re-registering the same key must not emit the symbol twice).
 	synthetics map[string]bool
+	// created maps a local of the method being walked to the class last
+	// assigned to it with `new` (symfony.go).
+	created map[string]string
 }
 
 // typeKinds maps a type-declaration node kind to the emitted symbol kind.
@@ -271,6 +275,9 @@ func (w *walker) handleType(n *sitter.Node) error {
 		return err
 	}
 	if err := w.emitObservedBy(n, qualified); err != nil {
+		return err
+	}
+	if err := w.emitSymfonyReceivers(n, qualified); err != nil {
 		return err
 	}
 	return w.walkBody(n, qualified)
@@ -514,6 +521,7 @@ func (w *walker) handleMethod(n *sitter.Node, classQualified string, declared ma
 		return err
 	}
 	env := w.paramTypes(n, classQualified)
+	w.created = map[string]string{}
 	// `__construct(Gateway $g) { $this->gateway = $g; }` is how php declares a holder:
 	// the type is on the parameter and the link is the assignment. Measured on
 	// laravel-framework/src, that shape outnumbers typed properties 235 to 52, so
@@ -544,6 +552,7 @@ func (w *walker) handleFunction(n *sitter.Node) error {
 		return err
 	}
 	env := w.paramTypes(n, "")
+	w.created = map[string]string{}
 	return w.walkCalls(n.ChildByFieldName("body"), qualified, env, "")
 }
 

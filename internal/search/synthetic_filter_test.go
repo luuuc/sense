@@ -119,3 +119,37 @@ func TestRouteSymbolsFilteredFromSearch(t *testing.T) {
 		t.Error("ordinary Billing#orders_path missing from search results (filter is over-broad)")
 	}
 }
+
+// TestSymfonyDispatchSymbolsFilteredFromSearch proves the symbol a Symfony
+// event meets its listeners at never surfaces, while the event's class does.
+func TestSymfonyDispatchSymbolsFilteredFromSearch(t *testing.T) {
+	t.Setenv("SENSE_EMBEDDINGS", "false")
+	dir := t.TempDir()
+	ctx := context.Background()
+	a, err := sqlite.Open(ctx, filepath.Join(dir, "index.db"))
+	if err != nil {
+		t.Fatalf("open adapter: %v", err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	fid, err := a.WriteFile(ctx, &model.File{Path: "src/App.php", Language: "php", Hash: "h", Symbols: 2, IndexedAt: time.Now()})
+	if err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	for _, s := range []model.Symbol{
+		{FileID: fid, Name: "OrderPlaced", Qualified: `symfony-dispatch:App\OrderPlaced`, Kind: "constant", LineStart: 1, LineEnd: 1},
+		{FileID: fid, Name: "OrderPlaced", Qualified: `App\OrderPlaced`, Kind: "class", LineStart: 2, LineEnd: 3},
+	} {
+		if _, err := a.WriteSymbol(ctx, &s); err != nil {
+			t.Fatalf("write symbol %q: %v", s.Qualified, err)
+		}
+	}
+	engine := search.BuildEngine(a, dir)
+	defer func() { _ = engine.Close() }()
+	results, _, err := engine.Search(ctx, search.Options{Query: "OrderPlaced", Limit: 10})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(results) != 1 || results[0].Qualified != `App\OrderPlaced` {
+		t.Errorf("results %+v, want the event class alone", results)
+	}
+}
