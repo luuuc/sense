@@ -58,7 +58,9 @@ func isEntryPoint(s Symbol, f entryPointFilters) bool {
 	if isConstructor(s) || isSwiftEntryPoint(s) {
 		return true
 	}
-	if s.Kind != "constant" {
+	// A Java test is paired with its class by name alone. It says nothing of the
+	// members, and would hide every dead one of a tested class.
+	if s.Kind != "constant" && s.Language != "java" {
 		if _, ok := f.testsTargets[s.ID]; ok {
 			return true
 		}
@@ -135,8 +137,12 @@ func hasTestFileSuffix(file string) bool {
 // which the resolver rarely ties to an explicit call. Go's `func init()` is NOT
 // here: it is a runtime-invoked package initializer, not a constructor, and the
 // Go voice owns it (go_init) so it surfaces as possibly_dead with an accurate
-// "runtime-invoked, never remove" hint rather than being silently excluded.
+// "runtime-invoked, never remove" hint rather than being silently excluded. A
+// Java constructor has its class's name, and `new Cart()` is a call to Cart.
 func isConstructor(s Symbol) bool {
+	if s.Language == "java" && strings.HasSuffix("."+s.Qualified, "."+s.Name+"."+s.Name) {
+		return true
+	}
 	return s.Name == "initialize" || s.Name == "__init__" || s.Name == "constructor"
 }
 

@@ -87,6 +87,9 @@ const (
 	ReasonLangspecDynamic           = "ls_dynamic"
 	ReasonLangspecUnvalidated       = "ls_unvalidated"
 
+	// Java-voice reason code (voice_java.go owns its catalog spec).
+	ReasonJavaCalledByName = "java_called_by_name"
+
 	// Kotlin-voice reason code (voice_kotlin.go owns its catalog spec).
 	ReasonKotlinConvention = "kotlin_convention"
 

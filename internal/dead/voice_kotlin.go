@@ -29,8 +29,7 @@ func (kotlinVoice) Inspect(s Symbol, f Facts) *Reason {
 
 // kotlinConventionNames are the operator functions Kotlin calls from a
 // symbol, a keyword or a destructuring (kotlinlang.org, Operator
-// overloading), and the private methods the JVM serialization runtime calls
-// by name.
+// overloading).
 var kotlinConventionNames = map[string]bool{
 	"unaryPlus": true, "unaryMinus": true, "not": true, "inc": true, "dec": true,
 	"plus": true, "minus": true, "times": true, "div": true, "rem": true,
@@ -39,14 +38,12 @@ var kotlinConventionNames = map[string]bool{
 	"divAssign": true, "remAssign": true, "equals": true, "compareTo": true,
 	"iterator": true, "next": true, "hasNext": true,
 	"getValue": true, "setValue": true, "provideDelegate": true,
-	"readObject": true, "writeObject": true, "readObjectNoData": true,
-	"readResolve": true, "writeReplace": true,
 }
 
 // isKotlinConventionName reports whether name is one Kotlin or the JVM calls
 // without writing it, componentN included.
 func isKotlinConventionName(name string) bool {
-	if kotlinConventionNames[name] {
+	if kotlinConventionNames[name] || jvmSerialization[name] {
 		return true
 	}
 	n, ok := strings.CutPrefix(name, "component")
