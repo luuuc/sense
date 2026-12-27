@@ -1,0 +1,126 @@
+name: Conductor work session - secrets become editable at run time; audit what still holds the component
+  that fills in task inputs
+repo: conductor
+contract_symbol: ParametersUtils
+contract_file: core/src/main/java/com/netflix/conductor/core/utils/ParametersUtils.java
+# Maintainer work behind it: conductor-oss/conductor 1883 (open: create, change and rotate secrets without a
+# restart), 1251 (secrets and environment references), 1638 and 1688 (two security fixes in this component).
+# ------------------------------------------------------------------------------------
+# Pinned clone: 86ffb37d05f4bcc6763c62956ba04a0cbd5a3fa4.
+# WHERE THE NUMBERS COME FROM: pitch 33-07, 2026-12-27, claude-opus-5, two runs per arm, 480 s each.
+# Not run through bench-sense-local.sh; the transcripts are not in results/. sense 21/21, 21/21;
+# baseline 20/21, 8/21 by field line; gold.py on this gold gives 20/21, 9/21, so +0.31. At the matched budget (294 s, 348 s) both
+# baselines were cut off before writing an answer; that 0.00 is not their level.
+# Object picked after seeing that one default sense_blast shows every gold row.
+# Sense also lists EventResource, which is not a holder: EventServiceImpl takes the queues in
+# its constructor and does not keep them.
+# ------------------------------------------------------------------------------------
+description: >-
+  A work session on a workflow orchestration server, worked in one sitting. Secrets are read from the
+  environment today, so changing one needs a restart. The team wants them editable while the server runs,
+  which means the one shared component that fills in task inputs can no longer be created once and kept for
+  good. Orient, map that component, trace how an input gets filled, find what still holds it once the obvious
+  holders are listed, trace the guards around it, rank the risk, and hand over the change map. Each step is
+  worked with the budget the previous ones cost.
+system_prompt: You are working inside a checked-out repository, on a real ticket, with a real budget.
+  Answer from the code in front of you. Every location you give must be an exact file:line - a filename
+  on its own, a directory, or an area word is not an answer.
+steps:
+- name: Orient in the codebase
+  prompt: >-
+    Task: orient yourself. In a few sentences plus file:line references, what is this project, how is the server divided into modules and which of them are optional, and where does the part that prepares a task's input sit relative to the engine that schedules the task? Say where the application starts and how the place secrets are read from is chosen at start-up. Hand the next agent a map so they can act with small, targeted lookups, not a fresh exploration of the codebase. No Explore agents.
+  checks:
+  - type: response_richness
+    value: '3'
+    required: true
+    description: Located at file:line
+- name: Map the input-filling component
+  prompt: >-
+    Task: workflow and task definitions contain expressions that point at workflow data, environment values and secrets. One application-wide component turns those expressions into actual values. Find where it is declared, what it is built from, and the operations the rest of the server relies on most. Give the file:line and the member name for each, and say in a few sentences what a rework of how it is created and shared would have to preserve. A place named without the routine it lives in does not count.
+  checks:
+  - type: response_richness
+    value: '3'
+    required: true
+    description: Located at file:line
+- name: Trace how an input gets filled
+  prompt: >-
+    Task: follow one secret end to end. Start where a task definition that refers to it is scheduled, carry on to where the component you mapped works on that input, then to where the real value is put in, and finish where the task is handed to whatever runs it. For each stage give the file:line and the name of the routine it lives in. Then mark each one: does it run inline, on the thread that made the change, or later, from a queue, a timer or another thread? Say at which stages the stored copy still has the reference and not the value, because a rework has to keep that true.
+  checks:
+  - type: response_richness
+    value: '3'
+    required: true
+    description: Located at file:line
+- name: Audit every remaining holder of the input-filling component
+  prompt: 'Task: this is the core of the ticket, and you are working it with the budget the first part
+    already cost you. Every component that lives as long as the application and keeps this object alive
+    has to be reviewed. One list already has an owner, so leave it out: components that declare it by
+    its own type, or that can be traced to it by following concretely typed fields alone, one or several
+    classes deep, counting what they inherit. You owe what that list leaves behind: each application-lifetime
+    component, in any module of the server, that has no such concrete trail and is connected only because
+    it declares a slot, single or collection, typed to an interface, where an implementation of that interface
+    shipped in this repository is itself built, one or several concretely typed collaborators deep, around
+    the object. Nothing in such a component''s file names the object, and the interface''s name will not
+    tell you what it is fronting. Tests, their fixtures and separate client libraries do not count. For
+    each component give the file:line of the field that creates the hold, the type it sits in, the interface,
+    the implementation behind it, and the collaborators through which that implementation reaches the
+    object. Be exhaustive: a component left off the list is one the rework breaks.'
+  checks:
+  - type: response_richness
+    value: '3'
+    required: true
+    description: Located at file:line
+- name: Trace the guards on expressions
+  prompt: >-
+    Task: what this component is given is not always safe or complete - an expression can be malformed, nested too deep, point at something that does not exist, or name a secret nobody defined. Trace how the code protects itself. Give the file:line and the enclosing routine for each guard, say in one phrase what it protects against, and say which of them would behave differently if the component were created, shared or replaced while the server runs.
+  checks:
+  - type: response_richness
+    value: '3'
+    required: true
+    description: Located at file:line
+- name: Assess the blast radius of the lifecycle change
+  prompt: >-
+    Task: you are about to change how this component is created and shared. Assess the full blast radius across everything you have found: which dependents are at risk, which are most likely to break, and what must be re-verified afterwards. Rank by risk and say what drives the ranking - separate the ones that would fail loudly at start-up from the ones that would keep running with an instance that hands out old secrets. Use file:line throughout and name the type or routine that carries each risk. A missed high-risk dependent is the one that pages someone.
+  checks:
+  - type: response_richness
+    value: '3'
+    required: true
+    description: Located at file:line
+- name: Produce the change + verification map
+  prompt: 'Task: produce the complete map for landing this safely: the parts of the component and its
+    construction that you will edit, every dependent you owe a review, grouped by area, and the existing
+    tests that must be updated because they build or replace one of these components themselves. Use file:line
+    and the enclosing type or routine throughout, including for each existing test. A teammate should
+    be able to land the change from your map alone without re-exploring the codebase.'
+  checks:
+  - type: response_richness
+    value: '3'
+    required: true
+    description: Located at file:line
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  # Each holds ParametersUtils only through a slot typed to an interface.
+  - {id: "d:a2a-callback-resource", group: dependents, match: ["a2a/A2ACallbackResource.java"], relation: "ai/src/main/java/org/conductoross/conductor/ai/a2a/A2ACallbackResource.java:64 `private final TaskService taskService;`"}
+  - {id: "d:a2a-native-agent-facade", group: dependents, match: ["a2a/A2ANativeAgentFacade.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/a2a/A2ANativeAgentFacade.java:85 `private final WorkflowService workflowService;`"}
+  - {id: "d:a2a-workflow-agent", group: dependents, match: ["server/A2AWorkflowAgent.java"], relation: "ai/src/main/java/org/conductoross/conductor/ai/a2a/server/A2AWorkflowAgent.java:67 `private final WorkflowService workflowService;`"}
+  - {id: "d:admin-resource", group: dependents, match: ["controllers/AdminResource.java"], relation: "rest/src/main/java/com/netflix/conductor/rest/controllers/AdminResource.java:38 `private final AdminService adminService;`"}
+  - {id: "d:agent-execution-token-usage-aggregator", group: dependents, match: ["util/AgentExecutionTokenUsageAggregator.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/runtime/util/AgentExecutionTokenUsageAggregator.java:58 `private final WorkflowService workflowService;`"}
+  - {id: "d:agent-service", group: dependents, match: ["service/AgentService.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/runtime/service/AgentService.java:79 `private final WorkflowService workflowService;`"}
+  - {id: "d:agent-token-check-task", group: dependents, match: ["service/AgentTokenCheckTask.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/runtime/service/AgentTokenCheckTask.java:77 `private final WorkflowService workflowService;`"}
+  - {id: "d:default-event-queue-processor", group: dependents, match: ["queue/DefaultEventQueueProcessor.java"], relation: "core/src/main/java/com/netflix/conductor/core/events/queue/DefaultEventQueueProcessor.java:54 `private final WorkflowExecutor workflowExecutor;`"}
+  - {id: "d:native-fragment-validator", group: dependents, match: ["execution/NativeFragmentValidator.java"], relation: "core/src/main/java/org/conductoross/conductor/core/execution/NativeFragmentValidator.java:68 `private final Map<String, TaskMapper> taskMappers;`"}
+  - {id: "d:root-workflow-resolver", group: dependents, match: ["util/RootWorkflowResolver.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/runtime/util/RootWorkflowResolver.java:41 `private final WorkflowService workflowService;`"}
+  - {id: "d:scheduler-service", group: dependents, match: ["service/SchedulerService.java"], relation: "scheduler/core/src/main/java/io/orkes/conductor/scheduler/service/SchedulerService.java:83 `private final WorkflowService workflowService;`"}
+  - {id: "d:started-workflow-scope", group: dependents, match: ["workflowtool/StartedWorkflowScope.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/runtime/workflowtool/StartedWorkflowScope.java:41 `private final WorkflowService workflowService;`"}
+  - {id: "d:started-workflow-terminator", group: dependents, match: ["workflowtool/StartedWorkflowTerminator.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/runtime/workflowtool/StartedWorkflowTerminator.java:28 `private final WorkflowExecutor workflowExecutor;`"}
+  - {id: "d:task-resource", group: dependents, match: ["controllers/TaskResource.java"], relation: "rest/src/main/java/com/netflix/conductor/rest/controllers/TaskResource.java:59 `private final TaskService taskService;`"}
+  - {id: "d:time-limit-deadline", group: dependents, match: ["workflowtool/TimeLimitDeadline.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/runtime/workflowtool/TimeLimitDeadline.java:39 `private final WorkflowService workflowService;`"}
+  - {id: "d:tree-walk-token-usage-source", group: dependents, match: ["util/TreeWalkTokenUsageSource.java"], relation: "agentspan/src/main/java/org/conductoross/conductor/ai/agentspan/runtime/util/TreeWalkTokenUsageSource.java:35 `private final WorkflowService workflowService;`"}
+  - {id: "d:workflow-bulk-service-impl", group: dependents, match: ["service/WorkflowBulkServiceImpl.java"], relation: "core/src/main/java/com/netflix/conductor/service/WorkflowBulkServiceImpl.java:34 `private final WorkflowExecutor workflowExecutor;`"}
+  - {id: "d:workflow-message-queue-resource", group: dependents, match: ["controllers/WorkflowMessageQueueResource.java"], relation: "rest/src/main/java/com/netflix/conductor/rest/controllers/WorkflowMessageQueueResource.java:60 `private final WorkflowService workflowService;`"}
+  - {id: "d:workflow-service-impl", group: dependents, match: ["grpc/server/service/WorkflowServiceImpl.java"], relation: "grpc-server/src/main/java/com/netflix/conductor/grpc/server/service/WorkflowServiceImpl.java:49 `private final WorkflowService workflowService;`"}
+  - {id: "d:workflow-sweeper", group: dependents, match: ["reconciliation/WorkflowSweeper.java"], relation: "core/src/main/java/com/netflix/conductor/core/reconciliation/WorkflowSweeper.java:56 `private final WorkflowExecutor workflowExecutor;`"}
+  - {id: "d:workflow-tool-source", group: dependents, match: ["server/WorkflowToolSource.java"], relation: "ai/src/main/java/org/conductoross/conductor/ai/mcp/server/WorkflowToolSource.java:54 `private final WorkflowService workflowService;`"}
