@@ -1,6 +1,24 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.24.0] - 2026-12-27
+
+### Bug Fixes
+
+- compare types when matching Go interfaces
+- ignore test fakes when judging how wide an interface is
+- recognize Symfony applications
+
+### Features
+
+- follow Go calls through struct fields
+- link Go functions passed as values
+- link Gin routes to their handlers
+- link Symfony messages and events to their receivers
+
+### Refactoring
+
+- flatten the walk over embedded Go fields
 ## [1.23.0] - 2026-12-27
 
 ### Bug Fixes
