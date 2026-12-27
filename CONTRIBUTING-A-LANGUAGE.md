@@ -559,14 +559,16 @@ Python (`python/`, Django + FastAPI, ~380 + `framework.go` ~550); TypeScript/JS
 ~1790); C# (`csharp/`, a walker for namespaces, typed receivers, MediatR and DI
 registrations, ~840, run on top of its `langspec` config); Kotlin (`kotlin/`,
 a walker for packages, holders, typed receivers and the dead-code mention
-harvest, ~930, run on top of its `langspec` config); ERB (`erb/`, Stimulus/
+harvest, ~930, run on top of its `langspec` config); Java (`java/`, a walker for
+holders, typed receivers and call chains, ~1130, run on top of its `langspec`
+config); ERB (`erb/`, Stimulus/
 Turbo/Importmap cross-language, ~250).
 
-**Standard tier (langSpec configs):** Java, Kotlin (`ReceiverFn` and `KindFn`,
-plus the `kotlin/` walker above), C#
+**Standard tier (langSpec configs):** Java (plus the `java/` walker above), Kotlin
+(`ReceiverFn` and `KindFn`, plus the `kotlin/` walker above), C#
 (`InheritKinds` for `base_list`, plus the `csharp/` walker above), C++ (`::`
 separator), C (functions/structs only), Scala (field-based inheritance). Read the simplest
-(`c.go`) first to learn the pattern, then `java.go` for a fuller example with
+(`c.go`) first to learn the pattern, then `scala.go` for a fuller example with
 inheritance fields. Swift is standard tier too, with
 a dedicated extractor (`swift/`) instead of a config.
 
