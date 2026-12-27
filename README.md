@@ -201,7 +201,7 @@ Sense uses tree-sitter for parsing. It ships with extractors for 14 languages ac
 | **Go** | - |
 | **Rust** | Axum (route handlers, `State`/`Extension`); typed receivers, trait objects, `use` paths through the crate module tree and Cargo workspaces |
 | **C#** | ASP.NET Core: MediatR (`Send`/`Publish` to handlers), DI registrations; namespaces and `using` directives, typed receivers |
-| **PHP** | Laravel (Eloquent relations, container bindings) |
+| **PHP** | Laravel (Eloquent relations, container bindings), Symfony (Messenger handlers and event listeners reached from the code that dispatches to them) |
 | **Kotlin** | Spring-style DI read structurally (no Spring-specific model): constructor-injected holders, interface beans reach their callers, Spring Data repositories reach their entity; packages and imports, extension functions, typed receivers |
 | **Java** | Spring-style DI read structurally (no Spring-specific model): injected fields and constructor parameters, interface beans reach their callers, Spring Data repositories reach their entity; packages and imports, typed receivers, call chains |
 | **ERB** | Stimulus, Turbo (cross-language edges to JS controllers) |

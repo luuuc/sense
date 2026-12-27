@@ -555,8 +555,8 @@ the dead report. Start there rather than here once your language is full-tier.
 **Full tier (dedicated extractors):** Go (`golang/`, no framework, ~785 LOC);
 Ruby (`ruby/`, Rails associations/callbacks/routes/Stimulus/Turbo, ~910);
 Python (`python/`, Django + FastAPI, ~380 + `framework.go` ~550); TypeScript/JS
-(`tsjs/`, React JSX, ~1085); Rust (`rust/`, Axum, ~2125); PHP (`php/`, Laravel,
-~1790); C# (`csharp/`, a walker for namespaces, typed receivers, MediatR and DI
+(`tsjs/`, React JSX, ~1085); Rust (`rust/`, Axum, ~2125); PHP (`php/`, Laravel
+and Symfony, ~2040); C# (`csharp/`, a walker for namespaces, typed receivers, MediatR and DI
 registrations, ~840, run on top of its `langspec` config); Kotlin (`kotlin/`,
 a walker for packages, holders, typed receivers and the dead-code mention
 harvest, ~930, run on top of its `langspec` config); Java (`java/`, a walker for
