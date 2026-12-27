@@ -14,6 +14,9 @@ var frameworkPatterns = map[string][]frameworkRule{
 		{pattern: regexp.MustCompile(`gem\s+['"]sinatra['"]`), name: "Sinatra"},
 		{pattern: regexp.MustCompile(`gem\s+['"]hanami['"]`), name: "Hanami"},
 	},
+	"composer.json": {
+		{pattern: regexp.MustCompile(`"symfony/framework-bundle"`), name: "Symfony"},
+	},
 	"go.mod": {
 		{pattern: regexp.MustCompile(`(?m)^.*github\.com/gin-gonic/gin\b`), name: "Gin"},
 		{pattern: regexp.MustCompile(`(?m)^.*github\.com/labstack/echo\b`), name: "Echo"},

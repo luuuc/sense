@@ -152,13 +152,3 @@ func isCSharpType(k model.SymbolKind) bool {
 func (ix *Index) csharpLeafRefused(name, sep string, req Request) bool {
 	return sep != "" && ix.IsCSharpFile(req.SourceFileID) && csharp.IsCommonName(name)
 }
-
-// MediatorTargets returns every mediator:<Message> symbol a send site reaches:
-// each handler file declares its own, so a notification with two handlers
-// has two. Production never binds into a test file. nil for any other target.
-func (ix *Index) MediatorTargets(req Request) []model.SymbolRef {
-	if !strings.HasPrefix(req.Target, extract.PrefixMediator) {
-		return nil
-	}
-	return filterByTestDirection(ix.byQualified[req.Target], ix.fileIsTest[req.SourceFileID], ix.fileIsTest)
-}

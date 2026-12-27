@@ -1676,8 +1676,12 @@ func (h *harness) dbGoEmbeddings(qualByID map[int64]string) (map[string][]string
 // bound target symbol id (0 when the edge dropped).
 func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64, error) {
 	req := pe.request()
-	// A mediator send reaches every handler's copy of its message symbol.
-	if refs := st.resolver.MediatorTargets(req); len(refs) > 0 {
+	// A dispatch reaches every receiver's copy of its message symbol.
+	if refs, ok := st.resolver.DispatchTargets(req); ok {
+		if len(refs) == 0 {
+			st.drops.record(false)
+			return 0, nil
+		}
 		for _, ref := range refs {
 			if err := h.writeResolvedEdge(st, pe, ref.ID, pe.Confidence); err != nil {
 				return 0, err

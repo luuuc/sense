@@ -172,7 +172,7 @@ func (st *edgeResolveState) linksOf(f *storedFile) (map[linkRow]int, callTypes) 
 	}
 	for pe := range pointers(f.refs) {
 		req := pe.request()
-		if refs := st.resolver.MediatorTargets(req); len(refs) > 0 {
+		if refs, ok := st.resolver.DispatchTargets(req); ok {
 			for _, ref := range refs {
 				add(pe, ref.ID, pe.Confidence)
 			}

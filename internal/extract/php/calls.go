@@ -59,16 +59,18 @@ func (w *walker) recordAssignment(n *sitter.Node, env map[string]string) {
 	if left == nil || right == nil || left.Kind() != "variable_name" {
 		return
 	}
+	name := extract.Text(left.NamedChild(0), w.source)
+	delete(w.created, name)
 	var typ string
 	switch right.Kind() {
 	case "object_creation_expression":
 		typ = w.creationType(right, "")
+		w.created[name] = typ
 	case "function_call_expression":
 		typ = w.containerMadeType(right)
 	default:
 		return
 	}
-	name := extract.Text(left.NamedChild(0), w.source)
 	if name != "" && typ != "" {
 		env[name] = typ
 	}
@@ -79,6 +81,9 @@ func (w *walker) emitMemberCall(n *sitter.Node, src string, env map[string]strin
 	name := extract.Text(n.ChildByFieldName("name"), w.source)
 	if name == "" || name[0] == '$' {
 		return nil // dynamic `$obj->$method()` - no literal target
+	}
+	if err := w.emitSymfonyDispatch(n, src, name); err != nil {
+		return err
 	}
 	if handled, err := w.emitContainerBinding(n, name); handled || err != nil {
 		return err

@@ -32,7 +32,7 @@ func IndexCaveat(file string) string {
 		// importers and no callers, and blast's `complete` verdict is about the
 		// resolvable set only. Measured on filament: 33 inbound imports, 34 files
 		// calling FilamentAsset::, total_affected 12.
-		return "Static graph MISSES facade static calls (Foo::bar() routed by __callStatic to a container-bound singleton, so a facade shows importers but no callers); may also miss service-provider container bindings resolved by string key, and __get/__call magic-method dispatch."
+		return "Static graph MISSES facade static calls (Foo::bar() routed by __callStatic to a container-bound singleton, so a facade shows importers but no callers); may also miss service-provider container bindings resolved by string key, __get/__call magic-method dispatch, and Symfony listeners of a parent event class or of an event sent by name."
 	case "java", "kotlin":
 		return "Static graph may miss: reflection-based dispatch, ServiceLoader / @AutoService registration, Spring/CDI dependency injection, annotation-processor-generated handlers, and dynamic proxy classes."
 	}
