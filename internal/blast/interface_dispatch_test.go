@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"testing"
 
@@ -292,4 +294,26 @@ func TestBlastKeepsThePlainRouteOverAShorterInterfaceOne(t *testing.T) {
 		}
 	}
 	t.Errorf("Nightly.run is missing: %+v", res.IndirectCallers)
+}
+
+// A service with one implementation, called from many places, has a fake in the
+// tests of each. It is not an interface that everything implements.
+func TestBlastCrossesAnInterfaceThatOnlyTestsImplementWidely(t *testing.T) {
+	for _, dir := range []string{"src/test/java/shop/", "src/main/java/shop/"} {
+		files := maps.Clone(javaLayers)
+		for i := range 12 {
+			files[fmt.Sprintf("%sOther%d.java", dir, i)] = fmt.Sprintf("package shop;\npublic class Other%d implements AssetService {\n  public void save() { }\n}\n", i)
+			files[fmt.Sprintf("src/main/java/shop/User%d.java", i)] = fmt.Sprintf("package shop;\npublic class User%d {\n  private AssetService assets;\n  public void run() { assets.save(); }\n}\n", i)
+		}
+		db, a := scanTree(t, files)
+		pairs, err := blast.InterfaceMethods(context.Background(), db, []int64{idOf(t, a, "BaseAssets.save")})
+		if err != nil || len(pairs) == 0 {
+			t.Fatalf("%s: %v %v", dir, pairs, err)
+		}
+		for _, p := range pairs {
+			if want := dir == "src/main/java/shop/"; p.Wide != want {
+				t.Errorf("implementations in %s: wide %v, want %v", dir, p.Wide, want)
+			}
+		}
+	}
 }
