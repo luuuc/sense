@@ -61,6 +61,9 @@ func (Extractor) Extract(tree *sitter.Tree, source []byte, _ string, emit extrac
 		pkgBindings: map[string]string{},
 		imports:     collectImports(tree.RootNode(), source),
 	}
+	for _, path := range w.imports {
+		w.importsGin = w.importsGin || path == ginImportPath
+	}
 	if err := w.walkTopLevel(tree.RootNode()); err != nil {
 		return err
 	}
@@ -77,6 +80,7 @@ type walker struct {
 	pkg         string            // package name, used to prefix every qualified name
 	pkgBindings map[string]string // unqualified name → qualified name for package-level consts and vars
 	imports     map[string]string // file-block import table: in-file name → import path (imports.go)
+	importsGin  bool              // the file imports gin (gin.go)
 }
 
 // walkTopLevel iterates the direct named children of source_file in

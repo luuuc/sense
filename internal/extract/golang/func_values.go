@@ -14,7 +14,8 @@ import (
 )
 
 // emitFuncValues emits a references edge for each function used as a value
-// below node, once per function, unless source calls it too.
+// below node, or a calls edge when gin will call it, once per function, unless
+// source calls it itself.
 func (w *walker) emitFuncValues(node *sitter.Node, source string, types map[string]localType, locals map[string]bool) error {
 	seen := map[string]bool{}
 	_ = extract.WalkNamedDescendants(node, "call_expression", func(c *sitter.Node) error {
@@ -26,11 +27,14 @@ func (w *walker) emitFuncValues(node *sitter.Node, source string, types map[stri
 		if err != nil || !isValue(n) {
 			return
 		}
-		text := extract.Text(n, w.source)
-		if seen[text] {
+		text, kind := extract.Text(n, w.source), model.EdgeReferences
+		if w.isGinHandler(n) {
+			kind = model.EdgeCalls
+		}
+		if seen[text] || seen[string(kind)+" "+text] {
 			return
 		}
-		seen[text] = true
+		seen[string(kind)+" "+text] = true
 		target, ok := w.funcValue(n, types, locals)
 		if !ok {
 			return
@@ -39,7 +43,7 @@ func (w *walker) emitFuncValues(node *sitter.Node, source string, types map[stri
 		err = w.emit.Edge(extract.EmittedEdge{
 			SourceQualified:  source,
 			TargetQualified:  target.qualified,
-			Kind:             model.EdgeReferences,
+			Kind:             kind,
 			Line:             &line,
 			Confidence:       extract.ConfidenceStatic,
 			TargetImportPath: target.importPath,
