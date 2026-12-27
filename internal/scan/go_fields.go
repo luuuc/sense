@@ -75,19 +75,21 @@ func (h *harness) addGoFieldsOf(c *changedSet) {
 	for t := range c.types {
 		names[lastWord(t)] = true
 	}
+	var fields []extract.GoField
+	for _, byPath := range []map[string][]extract.GoField{h.goFieldsBefore, h.goFields} {
+		for _, of := range byPath {
+			fields = append(fields, of...)
+		}
+	}
 	for grew := true; grew; {
 		grew = false
-		for _, byPath := range []map[string][]extract.GoField{h.goFieldsBefore, h.goFields} {
-			for _, fields := range byPath {
-				for _, f := range fields {
-					if !names[f.Type] {
-						continue
-					}
-					c.names.add(f.Name)
-					if f.Embedded && !names[f.Struct] {
-						names[f.Struct], grew = true, true
-					}
-				}
+		for _, f := range fields {
+			if !names[f.Type] {
+				continue
+			}
+			c.names.add(f.Name)
+			if f.Embedded && !names[f.Struct] {
+				names[f.Struct], grew = true, true
 			}
 		}
 	}
