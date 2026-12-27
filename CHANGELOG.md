@@ -1,6 +1,28 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.23.0] - 2026-12-27
+
+### Bug Fixes
+
+- use an index when reading one file's symbols
+- keep the links of half-written Java files
+
+### Enhancements
+
+- find callers through interfaces and parent classes
+- follow callers through interfaces at every step
+- keep Java dead code reports honest
+- show more of the reach in sense_blast answers
+- cut tests first when a graph answer is too long
+- show interface callers in every sense_graph answer
+
+### Features
+
+- read Java fields, receivers and call chains
+- look up Java names the way the compiler does
+- link Java calls through types declared in other files
+- pair Java tests with the classes they test
 ## [1.22.0] - 2026-12-25
 
 ### Bug Fixes
