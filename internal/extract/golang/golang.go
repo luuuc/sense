@@ -247,9 +247,24 @@ func (w *walker) handleVarDeclaration(n *sitter.Node) error {
 			}); err != nil {
 				return err
 			}
+			if err := w.emitVarFuncValues(spec, name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// emitVarFuncValues emits the functions the initial value of a package-level
+// variable holds, as a table of handlers does.
+func (w *walker) emitVarFuncValues(spec *sitter.Node, name string) error {
+	value := spec.ChildByFieldName("value")
+	if value == nil {
+		return nil
+	}
+	types, locals := map[string]localType{}, map[string]bool{}
+	w.collectBodyTypes(value, types, locals)
+	return w.emitFuncValues(value, w.qualify(name), types, locals)
 }
 
 // handleTypeDeclaration walks type_spec / type_alias children. Both
@@ -491,7 +506,10 @@ func (w *walker) handleFunction(n *sitter.Node) error {
 	}); err != nil {
 		return err
 	}
-	return w.emitConstRefs(body, qualified, locals)
+	if err := w.emitConstRefs(body, qualified, locals); err != nil {
+		return err
+	}
+	return w.emitFuncValues(body, qualified, types, locals)
 }
 
 // handleMethod emits a method with receiver-type qualification and
@@ -535,7 +553,10 @@ func (w *walker) handleMethod(n *sitter.Node) error {
 	}); err != nil {
 		return err
 	}
-	return w.emitConstRefs(body, qualified, locals)
+	if err := w.emitConstRefs(body, qualified, locals); err != nil {
+		return err
+	}
+	return w.emitFuncValues(body, qualified, types, locals)
 }
 
 // emitConstRefs walks a function body for identifiers that resolve to

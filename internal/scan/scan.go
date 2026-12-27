@@ -1687,7 +1687,10 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 	}
 	r, ok := st.resolver.Resolve(req)
 	if !ok {
-		st.drops.record(r.External)
+		// A Go value that names no function was no link to begin with.
+		if pe.Kind != model.EdgeReferences || !st.resolver.IsGoFile(pe.FileID) {
+			st.drops.record(r.External)
+		}
 		return 0, nil
 	}
 	if r.Ambiguous {

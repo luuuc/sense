@@ -78,10 +78,15 @@ func (w *walker) buildTypeMap(funcNode *sitter.Node) (map[string]localType, map[
 	// an unnamed result list holds no parameter_declaration and no-ops.
 	w.collectParamTypes(funcNode.ChildByFieldName("result"), types, locals)
 
-	body := funcNode.ChildByFieldName("body")
-	if body == nil {
-		return types, locals
+	if body := funcNode.ChildByFieldName("body"); body != nil {
+		w.collectBodyTypes(body, types, locals)
 	}
+	return types, locals
+}
+
+// collectBodyTypes adds what is declared inside body, its function literals
+// included.
+func (w *walker) collectBodyTypes(body *sitter.Node, types map[string]localType, locals map[string]bool) {
 	// Func-literal parameters are function-scope bindings the walk below
 	// would otherwise miss entirely; an operand shadowing an import name
 	// (`func(log log.Logger) { log.Error() }`) must resolve as the local.
@@ -105,7 +110,6 @@ func (w *walker) buildTypeMap(funcNode *sitter.Node) (map[string]localType, map[
 		w.collectRangeVars(n, types, locals)
 		return nil
 	})
-	return types, locals
 }
 
 // collectReceiverTypes records the method receiver's name → type binding so a

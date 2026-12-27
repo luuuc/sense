@@ -208,7 +208,7 @@ type Result struct {
 	// relevant callers, not an arbitrary (ID-ordered) prefix.
 	DirectConfidence map[int64]float64
 
-	// DirectReferences marks the direct callers of a Swift or Java subject that
+	// DirectReferences marks the direct callers of a Swift, Java or Go subject that
 	// name it without calling it: a weak property, a property read, a method
 	// passed as a value, the entity of a repository. nil for other languages.
 	DirectReferences map[int64]bool

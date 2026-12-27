@@ -314,6 +314,9 @@ func (ix *Index) Resolve(req Request) (Result, bool) {
 // resolve runs the lanes in order; Resolve applies the per-language checks
 // on what they bind.
 func (ix *Index) resolve(req Request) (Result, bool) {
+	if r, ok, handled := ix.resolveGoFuncValue(req); handled {
+		return r, ok
+	}
 	if r, ok, handled := ix.resolveGoChain(&req); handled {
 		return r, ok
 	}

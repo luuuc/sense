@@ -71,6 +71,33 @@ func (ix *Index) resolveGoChain(req *Request) (r Result, ok, handled bool) {
 	return pickBest(found, req.SourceFileID, req.BaseConfidence), true, true
 }
 
+// resolveGoFuncValue resolves a name used as a value (extract/golang/
+// func_values.go) if it is a function. Most are fields, constants and variables,
+// and a function of the same name elsewhere is not meant: no guess is made.
+func (ix *Index) resolveGoFuncValue(req Request) (r Result, ok, handled bool) {
+	if req.Kind != model.EdgeReferences || !ix.IsGoFile(req.SourceFileID) || req.FieldChain == "" && req.TargetInPackage == "" {
+		return Result{}, false, false
+	}
+	if req.FieldChain != "" {
+		r, ok, _ = ix.resolveGoChain(&req)
+		return r, ok, true
+	}
+	dir, place := ix.fileDir[req.SourceFileID], goInRepo
+	if req.TargetImportPath != "" {
+		dir, place = ix.goPackageDir(req.TargetImportPath)
+	}
+	if place != goInRepo {
+		return Result{External: true}, false, true
+	}
+	found := slices.DeleteFunc(ix.dirScopedCandidates(dir, req), func(s model.SymbolRef) bool {
+		return s.Kind != model.KindFunction && s.Kind != model.KindMethod
+	})
+	if len(found) == 0 {
+		return Result{}, false, true
+	}
+	return pickBest(found, req.SourceFileID, req.BaseConfidence), true, true
+}
+
 // goFieldOf returns the type of a field of t, its own or that of a type it
 // embeds.
 func (ix *Index) goFieldOf(t GoType, name string) (typ GoType, place goPlace) {

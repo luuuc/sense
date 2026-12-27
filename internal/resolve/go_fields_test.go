@@ -95,3 +95,42 @@ func TestGoFieldChainStartsInTheImportedPackage(t *testing.T) {
 		t.Errorf("got %+v %v", r, ok)
 	}
 }
+
+// A name used as a value is only looked for where Go would, and only if it is a
+// function: `h.name` is a field far more often.
+func TestGoFunctionValueIsNeverAGuess(t *testing.T) {
+	refs := []model.SymbolRef{
+		{ID: 1, Qualified: "web.Routes", FileID: 1, Language: "go", Path: "web/r.go", Kind: model.KindFunction},
+		{ID: 2, Qualified: "web.create", FileID: 2, Language: "go", Path: "web/h.go", Kind: model.KindFunction},
+		{ID: 3, Qualified: "web.limit", FileID: 2, Language: "go", Path: "web/h.go", Kind: model.KindConstant},
+		{ID: 4, Qualified: "auth.Check", FileID: 3, Language: "go", Path: "auth/a.go", Kind: model.KindFunction},
+		{ID: 5, Qualified: "web.H.Go", FileID: 2, Language: "go", Path: "web/h.go", Kind: model.KindMethod},
+	}
+	mods := []resolve.GoModule{{Path: "example.com/m", Dir: "."}}
+	for _, c := range []struct {
+		name, inPackage, path, chain string
+		mods                         []resolve.GoModule
+		id                           int64
+	}{
+		{"in the package", "create", "", "", mods, 2},
+		{"a constant", "limit", "", "", mods, 0},
+		{"another package's", "Check", "example.com/m/auth", "", mods, 4},
+		{"only elsewhere", "Check", "", "", mods, 0},
+		{"a library's", "Check", "net/http", "", mods, 0},
+		{"no go.mod", "Check", "example.com/m/auth", "", nil, 0},
+		{"a method", "", "", "H", mods, 5},
+		{"a method of an unknown field", "", "", "H.svc", mods, 0},
+	} {
+		target := "h.Go"
+		if c.inPackage != "" {
+			target = "web." + c.inPackage
+		}
+		r, ok := resolve.NewIndex(refs).WithGoModules(c.mods).Resolve(resolve.Request{
+			Target: target, TargetInPackage: c.inPackage, TargetImportPath: c.path, FieldChain: c.chain,
+			Kind: model.EdgeReferences, SourceFileID: 1, SourceQualified: "web.Routes", BaseConfidence: 1,
+		})
+		if ok != (c.id != 0) || r.SymbolID != c.id {
+			t.Errorf("%s: got %+v %v, want %d", c.name, r, ok, c.id)
+		}
+	}
+}

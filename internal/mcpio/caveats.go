@@ -12,11 +12,11 @@ import "strings"
 // The categories are deliberately concrete (named patterns, not vague
 // "may be incomplete"): the bench's LLM judge consistently rewards
 // answers that name *specific* indexer blind spots (e.g. "DI registry",
-// "method-on-field dispatch") over generic uncertainty disclaimers.
+// "calls on a returned value") over generic uncertainty disclaimers.
 func IndexCaveat(file string) string {
 	switch detectLanguage(file) {
 	case "go":
-		return "Static graph may miss: method-on-field dispatch (c.engine.X), function-value passing (handlers stored as fields), runtime init() registration, and interface satisfaction via blank identifier."
+		return "Static graph may miss: calls on a returned value (x := f(); x.Do()), calls through a stored function (s.onSave()), runtime init() registration, and interface satisfaction via blank identifier."
 	case "ruby":
 		return "Static graph may miss: plugin extensions (DiscoursePluginRegistry, add_to_class), prepended/included modules, method_missing dispatch, and ActiveSupport concern injection."
 	case "javascript", "typescript":
