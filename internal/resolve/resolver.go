@@ -84,6 +84,7 @@ type Index struct {
 	// fieldTypes is the struct-field table (struct → field → held type) that
 	// FieldChain requests walk; see WithFieldTypes (rust.go).
 	fieldTypes map[string]map[string]string
+	java       javaIndex // see java.go
 	// swiftSignatures maps a function a Swift extension declares to the
 	// argument labels of each of its overloads; see WithSwiftSignatures.
 	swiftSignatures map[string][]string
@@ -113,6 +114,7 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		rustFiles:       make(map[string]int64),
 		rustFilePath:    make(map[int64]string),
 		rustSymbols:     make(map[int64]bool),
+		java:            javaIndex{classes: map[int64]model.SymbolRef{}, parents: map[int64][]int64{}},
 	}
 	for _, r := range refs {
 		ix.byQualified[r.Qualified] = append(ix.byQualified[r.Qualified], r)
@@ -138,6 +140,7 @@ func NewIndex(refs []model.SymbolRef) *Index {
 				ix.dirGoPackages[dir][pkg] = true
 			}
 		}
+		ix.java.add(r)
 		if isDjangoModelModuleRef(r) {
 			ix.fileModelModule[r.FileID] = true
 		}
@@ -231,6 +234,9 @@ type Result struct {
 	SymbolID   int64
 	Confidence float64
 	Ambiguous  bool
+	// MadeOn is the type a Java call is made on, when its method is one the type
+	// inherits. 0 is the method's own class, or not known.
+	MadeOn int64
 	// External marks an ok=false result where the path lane proved the target
 	// lives outside the indexed tree (stdlib / third-party import path). The
 	// scan summary counts these separately from unresolved: a jump in the
@@ -313,6 +319,9 @@ func (ix *Index) resolve(req Request) (Result, bool) {
 	if refused := ix.applyLanguageLanes(&req); refused {
 		return Result{}, false
 	}
+	if r, ok, handled := ix.resolveJava(req); handled {
+		return r, ok
+	}
 	target := rewriteReceiver(req.Target, req.SourceQualified, req.SourceParentQualified)
 	gatedKind := req.Kind == model.EdgeCalls || req.Kind == model.EdgeTests || req.Kind == model.EdgeReferences
 
@@ -364,7 +373,7 @@ func (ix *Index) resolve(req Request) (Result, bool) {
 // looks names up. Each lane leaves another language's request alone. refused
 // reports a name its lane knows is not the repo's.
 func (ix *Index) applyLanguageLanes(req *Request) (refused bool) {
-	if req.FieldChain != "" && !ix.IsSwiftFile(req.SourceFileID) {
+	if lang := ix.fileLang[req.SourceFileID]; req.FieldChain != "" && lang != "swift" && lang != "java" {
 		if t := ix.rustChainTarget(*req); t != "" {
 			req.Target = t
 		}
@@ -626,6 +635,7 @@ func (ix *Index) resolveQualified(target string, req Request, gatedKind bool) (R
 	if gatedKind {
 		matches = filterByTestDirection(matches, ix.fileIsTest[req.SourceFileID], ix.fileIsTest)
 	}
+	matches = ix.javaDeclaredType(matches, req)
 	if len(matches) > 0 {
 		matches = ix.preferDjangoModelComposes(matches, req)
 		if matches = ix.swiftCandidates(matches, req, req.swiftWritten); len(matches) == 0 {
@@ -740,6 +750,9 @@ func (ix *Index) isUnverifiedCrossScope(target, leaf, sep string, srcFileID int6
 	}
 	if ix.IsSwiftFile(srcFileID) {
 		return true // a member the type lacks is most often an enum case: see swift.go
+	}
+	if ix.fileLang[srcFileID] == "java" {
+		return true // a method the type neither has nor inherits is most often Lombok's
 	}
 	prefix := strings.TrimSuffix(target, sep+leaf)
 	return len(ix.byQualified[prefix]) == 0
