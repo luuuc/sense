@@ -99,7 +99,10 @@ type NextStep struct {
 // that do not compute it (the CLI in 01-04) omit the block entirely;
 // the MCP server in 01-05 always populates it.
 type GraphResponse struct {
-	Symbol            GraphSymbol           `json:"symbol"`
+	Symbol GraphSymbol `json:"symbol"`
+	// OtherMatches are the other symbols of the name asked for, which this
+	// answer is not about. The file parameter picks one.
+	OtherMatches      []string              `json:"other_matches,omitempty"`
 	Edges             GraphEdges            `json:"edges"`
 	DispatchInferred  []DispatchInferredRef `json:"dispatch_inferred,omitempty"`
 	Layers            []GraphLayer          `json:"layers,omitempty"`
@@ -118,6 +121,9 @@ type GraphResponse struct {
 	CoverageNote string `json:"coverage_note,omitempty"`
 	VerifyHint   string `json:"verify_hint,omitempty"`
 	IndexCaveat  string `json:"index_caveat,omitempty"`
+	// StoppedAt are the methods the later steps did not go through, kept off
+	// the wire: the verdict names them.
+	StoppedAt []string `json:"-"`
 	// Completeness is the consolidated stop/verify verdict.
 	Completeness *Completeness `json:"completeness,omitempty"`
 	// ViewEdges is the per-subject view-reachability signal: "present" when a
@@ -134,6 +140,8 @@ type GraphResponse struct {
 // the caller invokes a method on a type connected via inherits edges,
 // not the queried symbol directly.
 type DispatchInferredRef struct {
+	// ID is the caller's symbol id, kept off the wire like CallEdgeRef's.
+	ID         int64      `json:"-"`
 	Symbol     string     `json:"symbol"`
 	File       *string    `json:"file"`
 	LineStart  int        `json:"line_start,omitempty"`
@@ -318,7 +326,9 @@ type GraphMetrics struct {
 // by line range. Freshness follows the same CLI-omits / MCP-populates
 // convention as GraphResponse.
 type BlastResponse struct {
-	Symbol              string          `json:"symbol"`
+	Symbol string `json:"symbol"`
+	// OtherMatches is GraphResponse's.
+	OtherMatches        []string        `json:"other_matches,omitempty"`
 	Risk                string          `json:"risk"`
 	RiskFactors         []string        `json:"risk_factors"`
 	DirectCallers       []BlastCaller   `json:"direct_callers"`
