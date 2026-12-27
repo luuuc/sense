@@ -91,20 +91,29 @@ func TestMirrorImpl(t *testing.T) {
 		// Not a test file.
 		{"spec/models/user.rb", "ruby", nil},
 
-		// Kotlin's JVM layout: a test source set mirrors main, under the
-		// kotlin or the java directory (Android keeps .kt under java).
-		{"app/src/test/kotlin/org/shop/OrderServiceTest.kt", "kotlin",
-			[]string{"app/src/main/kotlin/org/shop/OrderService.kt", "app/src/main/java/org/shop/OrderService.kt"}},
-		{"src/test/java/org/shop/OrderTests.kt", "kotlin",
-			[]string{"src/main/kotlin/org/shop/Order.kt", "src/main/java/org/shop/Order.kt"}},
-		{"core/src/androidTest/kotlin/a/ReaderIT.kt", "kotlin",
-			[]string{"core/src/main/kotlin/a/Reader.kt", "core/src/main/java/a/Reader.kt"}},
-		{"src/integrationTest/kotlin/a/BookSpec.kt", "kotlin",
-			[]string{"src/main/kotlin/a/Book.kt", "src/main/java/a/Book.kt"}},
-		// A helper in a test source set, a test outside one, a bare `Test.kt`.
+		// The JVM layout: a test source set mirrors main, and the subject may be
+		// written in either language, under either directory.
+		{"app/src/test/kotlin/org/shop/OrderServiceTest.kt", "kotlin", jvmMain("app/", "org/shop/OrderService")},
+		{"src/test/java/org/shop/OrderTests.kt", "kotlin", jvmMain("", "org/shop/Order")},
+		{"core/src/androidTest/kotlin/a/ReaderIT.kt", "kotlin", jvmMain("core/", "a/Reader")},
+		{"src/integrationTest/kotlin/a/BookSpec.kt", "kotlin", jvmMain("", "a/Book")},
+		{"dao/src/test/java/org/shop/OrderDaoTest.java", "java", jvmMain("dao/", "org/shop/OrderDao")},
+		{"src/test/java/OrderTests.java", "java", jvmMain("", "Order")},
+		{"src/integrationTest/java/a/ReaderIT.java", "java", jvmMain("", "a/Reader")},
+		// An integration test names Order, or a class called OrderIntegration.
+		{"src/test/java/a/OrderIntegrationTest.java", "java",
+			append(jvmMain("", "a/OrderIntegration"), jvmMain("", "a/Order")...)},
+		// JUnit's older naming, which in Kotlin is a fake's.
+		{"src/test/java/a/TestOrder.java", "java", jvmMain("", "a/Order")},
+		{"src/test/kotlin/a/TestClock.kt", "kotlin", nil},
+		{"src/test/java/a/Testimonial.java", "java", nil},
+		// A helper in a test source set, a test outside one, a name with no subject.
 		{"src/test/kotlin/a/Fixtures.kt", "kotlin", nil},
+		{"src/test/java/a/Fixtures.java", "java", nil},
 		{"src/main/kotlin/a/OrderTest.kt", "kotlin", nil},
+		{"src/main/java/a/OrderTest.java", "java", nil},
 		{"src/test/kotlin/a/Test.kt", "kotlin", nil},
+		{"src/test/java/a/Test.java", "java", nil},
 		{"src/test/kotlin/OrderTest.kts", "kotlin", nil},
 	}
 
@@ -119,6 +128,14 @@ func TestMirrorImpl(t *testing.T) {
 				t.Errorf("mirrorImpl(%q, %q)[%d] = %q, want %q", c.path, c.language, i, got[i], c.want[i])
 			}
 		}
+	}
+}
+
+// jvmMain lists where the subject of a JVM test may be.
+func jvmMain(module, class string) []string {
+	return []string{
+		module + "src/main/kotlin/" + class + ".kt", module + "src/main/kotlin/" + class + ".java",
+		module + "src/main/java/" + class + ".kt", module + "src/main/java/" + class + ".java",
 	}
 }
 
