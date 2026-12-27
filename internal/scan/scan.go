@@ -708,6 +708,11 @@ type harness struct {
 	// swiftSignatures is the functions the Swift extensions of each file read
 	// declare, with their argument labels, for the resolver.
 	swiftSignatures map[string][]string
+	// javaMembers is the member types the Java files read declare, by path, for
+	// the resolver.
+	javaMembers map[string][]extract.JavaMember
+	// javaMembersBefore is those of the whole index when an update begins.
+	javaMembersBefore map[string][]extract.JavaMember
 
 	// harvestedLangs is the set of languages whose mention harvest RAN this
 	// scan — every indexed file whose extractor is an extract.MentionHarvester
@@ -1208,6 +1213,7 @@ type fileResult struct {
 	SwiftRuntime      []string
 	SwiftOpenTypes    []string
 	SwiftSignatures   []string
+	JavaMembers       []extract.JavaMember
 	// ParseErrors marks a best-effort extraction from a tree with syntax
 	// errors (often a half-written save). Its symbols are written but the
 	// file's missing ones are not pruned, so callers elsewhere keep their
@@ -1383,7 +1389,10 @@ func (h *harness) pruneRemovedSymbols(fr *fileResult, fileID int64, idByQualifie
 }
 
 // baseLink is one superclass of one class, and the file that says so.
-type baseLink struct{ child, base, path string }
+type baseLink struct {
+	child, base, path string
+	childID, baseID   int64
+}
 
 // buildAncestry derives the class-ancestry map (child qualified name → direct
 // superclass qualified names), so the resolver can bind an inherited-method call
@@ -1411,20 +1420,22 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 			if pe.Kind != model.EdgeInherits || pe.SourceQualified == "" || pe.TargetName == "" {
 				continue
 			}
+			var baseID int64
 			base := ix.BaseName(pe.FileID, pe.SourceQualified, pe.TargetName, pe.Usings)
 			if !ix.IsSwiftFile(pe.FileID) {
 				r, ok := ix.Resolve(pe.request())
 				if !ok {
 					continue // a base outside the repo has no methods to find
 				}
-				base = qualified[r.SymbolID]
+				base, baseID = qualified[r.SymbolID], r.SymbolID
 			}
-			links = append(links, baseLink{pe.SourceQualified, base, paths[pe.FileID]})
+			links = append(links, baseLink{pe.SourceQualified, base, paths[pe.FileID], pe.SourceID, baseID})
 		}
 	}
 	slices.SortStableFunc(links, func(a, b baseLink) int { return model.CompareWalk(a.path, b.path) })
 	ancestry := map[string][]string{}
 	for _, l := range links {
+		ix.AddJavaParent(l.childID, l.baseID)
 		ancestry[l.child] = append(ancestry[l.child], l.base)
 	}
 	return ancestry
@@ -1452,7 +1463,7 @@ func (h *harness) persistedBases(refs []model.SymbolRef) ([]baseLink, error) {
 		if child.Language == "go" || child.Language == "swift" {
 			continue
 		}
-		bases = append(bases, baseLink{child.Qualified, byID[e.TargetID].Qualified, child.Path})
+		bases = append(bases, baseLink{child.Qualified, byID[e.TargetID].Qualified, child.Path, child.ID, e.TargetID})
 	}
 	return bases, nil
 }
@@ -1486,6 +1497,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	// replace what is stored of it (file_table.go).
 	ts := h.syncTSTables()
 	swift := h.syncSwiftFacts()
+	java := h.syncJavaMembers()
 	if len(h.pendingEdges) == 0 && len(h.checked) == 0 {
 		if len(h.changedFileIDs) == 0 {
 			return nil
@@ -1508,7 +1520,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	if err != nil {
 		return err
 	}
-	resolver.WithFieldTypes(fields)
+	resolver.WithFieldTypes(fields).WithJavaMembers(java)
 
 	qualByID := make(map[int64]string, len(refs))
 	for _, ref := range refs {
@@ -1569,7 +1581,7 @@ func (h *harness) writeEdges(st *edgeResolveState) error {
 			return err
 		}
 	}
-	return nil
+	return h.idx.WriteCallTypes(h.ctx, st.callTypes.known())
 }
 
 // edgeResolveState bundles the resolve pass's per-edge loop state so the
@@ -1583,6 +1595,7 @@ type edgeResolveState struct {
 	// swiftWritten is the confidence each Swift edge was last written at; see
 	// writeResolvedEdge.
 	swiftWritten map[edgeKey]float64
+	callTypes    callTypes
 }
 
 // edgeKey is what makes a row of sense_edges unique.
@@ -1675,6 +1688,7 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 	if r.Ambiguous {
 		st.ambiguous++
 	}
+	st.callTypes.add(st.resolver, &pe, r)
 	return r.SymbolID, h.writeResolvedEdge(st, pe, r.SymbolID, r.Confidence)
 }
 

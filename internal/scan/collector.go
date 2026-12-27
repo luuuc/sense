@@ -27,6 +27,7 @@ type collector struct {
 	swiftRuntime     []string
 	swiftOpenTypes   []string
 	swiftSignatures  []string
+	javaMembers      []extract.JavaMember
 }
 
 func (c *collector) Symbol(s extract.EmittedSymbol) error {
@@ -187,6 +188,13 @@ func (c *collector) SwiftSignature(signature string) error {
 	return nil
 }
 
+// JavaMember implements extract.JavaHarvestEmitter: a member other files reach
+// and its type.
+func (c *collector) JavaMember(m extract.JavaMember) error {
+	c.javaMembers = append(c.javaMembers, m)
+	return nil
+}
+
 // ---- harvested-name partition ----
 
 // partitionHarvestedNames folds one parsed file's harvested name sets into the
@@ -230,6 +238,12 @@ func (h *harness) partitionHarvestedNames(fr *fileResult) {
 			h.swiftSignatures = map[string][]string{}
 		}
 		h.swiftSignatures[fr.Rel] = fr.SwiftSignatures
+	}
+	if len(fr.JavaMembers) > 0 {
+		if h.javaMembers == nil {
+			h.javaMembers = map[string][]extract.JavaMember{}
+		}
+		h.javaMembers[fr.Rel] = fr.JavaMembers
 	}
 }
 

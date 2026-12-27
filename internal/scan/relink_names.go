@@ -88,7 +88,7 @@ func (n nameSet) canChange(fr *fileResult) bool {
 		if members[around] {
 			around = strings.TrimSuffix(around, lastWord(around))
 		}
-		return n.holdsWordOf(e.TargetQualified) || n.holdsWordOf(around)
+		return n.holdsWordOf(e.TargetQualified) || n.holdsWordOf(around) || n.holdsWordOf(e.FieldChain)
 	})
 }
 
