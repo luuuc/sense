@@ -93,3 +93,14 @@ func TestWalkReportsEachFailedRead(t *testing.T) {
 		}
 	}
 }
+
+func TestWideInterfaceLookupReportsFailure(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := leaveOutFakes(context.Background(), db, []InterfaceMethod{{Impl: 1, Iface: 2}, {Impl: 1, Iface: 3, Wide: true}}); err == nil {
+		t.Error("a failed lookup of the implementations was swallowed")
+	}
+}

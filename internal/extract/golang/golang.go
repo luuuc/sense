@@ -61,6 +61,9 @@ func (Extractor) Extract(tree *sitter.Tree, source []byte, _ string, emit extrac
 		pkgBindings: map[string]string{},
 		imports:     collectImports(tree.RootNode(), source),
 	}
+	for _, path := range w.imports {
+		w.importsGin = w.importsGin || path == ginImportPath
+	}
 	if err := w.walkTopLevel(tree.RootNode()); err != nil {
 		return err
 	}
@@ -77,6 +80,7 @@ type walker struct {
 	pkg         string            // package name, used to prefix every qualified name
 	pkgBindings map[string]string // unqualified name → qualified name for package-level consts and vars
 	imports     map[string]string // file-block import table: in-file name → import path (imports.go)
+	importsGin  bool              // the file imports gin (gin.go)
 }
 
 // walkTopLevel iterates the direct named children of source_file in
@@ -247,9 +251,24 @@ func (w *walker) handleVarDeclaration(n *sitter.Node) error {
 			}); err != nil {
 				return err
 			}
+			if err := w.emitVarFuncValues(spec, name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// emitVarFuncValues emits the functions the initial value of a package-level
+// variable holds, as a table of handlers does.
+func (w *walker) emitVarFuncValues(spec *sitter.Node, name string) error {
+	value := spec.ChildByFieldName("value")
+	if value == nil {
+		return nil
+	}
+	types, locals := map[string]localType{}, map[string]bool{}
+	w.collectBodyTypes(value, types, locals)
+	return w.emitFuncValues(value, w.qualify(name), types, locals)
 }
 
 // handleTypeDeclaration walks type_spec / type_alias children. Both
@@ -312,23 +331,31 @@ func (w *walker) emitTypeSpec(spec *sitter.Node, isAlias bool, doc string) error
 		return err
 	}
 
-	if structNode != nil {
-		if err := w.emitEmbeddings(structNode, qualified); err != nil {
-			return err
-		}
-		if err := w.emitFieldCompositions(structNode, qualified, typeParamNames(spec, w.source)); err != nil {
-			return err
-		}
-	}
-	if ifaceNode != nil {
+	switch {
+	case structNode != nil:
+		return w.emitStructMembers(structNode, name, typeParamNames(spec, w.source))
+	case ifaceNode != nil:
 		if err := w.emitInterfaceMethods(ifaceNode, qualified); err != nil {
 			return err
 		}
-		if err := w.emitInterfaceEmbeddings(ifaceNode, qualified); err != nil {
-			return err
-		}
+		return w.emitInterfaceEmbeddings(ifaceNode, name)
+	case isAlias:
+		// An alias has the fields and methods of its type, as if it embedded it.
+		return w.emitField(name, nil, spec.ChildByFieldName("type"), nil)
 	}
 	return nil
+}
+
+// emitStructMembers emits what a struct embeds, holds and declares as fields.
+func (w *walker) emitStructMembers(structNode *sitter.Node, name string, typeParams map[string]bool) error {
+	qualified := w.qualify(name)
+	if err := w.emitEmbeddings(structNode, qualified); err != nil {
+		return err
+	}
+	if err := w.emitFieldCompositions(structNode, qualified, typeParams); err != nil {
+		return err
+	}
+	return w.emitFields(structNode, name, typeParams)
 }
 
 // emitInterfaceMethods walks an interface_type's method_elem children
@@ -368,7 +395,7 @@ func (w *walker) emitInterfaceMethods(ifaceNode *sitter.Node, ifaceQualified str
 // one term is a Go 1.18 union constraint (`A | B`), and approximation terms
 // (`~T`) are not named types — neither embeds a method set, so both are
 // skipped.
-func (w *walker) emitInterfaceEmbeddings(ifaceNode *sitter.Node, ifaceQualified string) error {
+func (w *walker) emitInterfaceEmbeddings(ifaceNode *sitter.Node, name string) error {
 	for i := uint(0); i < ifaceNode.NamedChildCount(); i++ {
 		te := ifaceNode.NamedChild(i)
 		if te == nil || te.Kind() != "type_elem" {
@@ -381,9 +408,12 @@ func (w *walker) emitInterfaceEmbeddings(ifaceNode *sitter.Node, ifaceQualified 
 		if target.qualified == "" {
 			continue
 		}
+		if err := w.emitField(name, nil, te.NamedChild(0), nil); err != nil {
+			return err
+		}
 		line := extract.Line(te.StartPosition())
 		if err := w.emit.Edge(extract.EmittedEdge{
-			SourceQualified:  ifaceQualified,
+			SourceQualified:  w.qualify(name),
 			TargetQualified:  target.qualified,
 			Kind:             model.EdgeIncludes,
 			Line:             &line,
@@ -480,7 +510,10 @@ func (w *walker) handleFunction(n *sitter.Node) error {
 	}); err != nil {
 		return err
 	}
-	return w.emitConstRefs(body, qualified, locals)
+	if err := w.emitConstRefs(body, qualified, locals); err != nil {
+		return err
+	}
+	return w.emitFuncValues(body, qualified, types, locals)
 }
 
 // handleMethod emits a method with receiver-type qualification and
@@ -524,7 +557,10 @@ func (w *walker) handleMethod(n *sitter.Node) error {
 	}); err != nil {
 		return err
 	}
-	return w.emitConstRefs(body, qualified, locals)
+	if err := w.emitConstRefs(body, qualified, locals); err != nil {
+		return err
+	}
+	return w.emitFuncValues(body, qualified, types, locals)
 }
 
 // emitConstRefs walks a function body for identifiers that resolve to
@@ -621,6 +657,7 @@ func (w *walker) emitCall(call *sitter.Node, source string, types map[string]loc
 		Confidence:       confidence,
 		TargetImportPath: target.importPath,
 		TargetInPackage:  target.inPackage,
+		FieldChain:       target.fieldChain,
 	})
 }
 

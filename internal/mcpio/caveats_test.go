@@ -13,7 +13,7 @@ func TestIndexCaveat(t *testing.T) {
 		file    string
 		wantSub string // substring expected in the caveat; "" means empty result
 	}{
-		{"main.go", "method-on-field dispatch"},
+		{"main.go", "calls on a returned value"},
 		{"app/models/user.rb", "DiscoursePluginRegistry"},
 		{"lib/tasks/cleanup.rake", "DiscoursePluginRegistry"},
 		{"src/index.js", "edge-runtime mirror"},
@@ -135,7 +135,7 @@ func TestExtensionsInsideCoveredLanguages(t *testing.T) {
 // precisely that claim, so it is asserted literally rather than by substring.
 func TestIndexCaveatUnchangedForOtherLanguages(t *testing.T) {
 	want := map[string]string{
-		"main.go": "Static graph may miss: method-on-field dispatch (c.engine.X), function-value passing (handlers stored as fields), runtime init() registration, and interface satisfaction via blank identifier.",
+		"main.go": "Static graph may miss: calls on a returned value (x := f(); x.Do()), calls through a stored function (s.onSave()), runtime init() registration, and interface satisfaction via blank identifier.",
 		"user.rb": "Static graph may miss: plugin extensions (DiscoursePluginRegistry, add_to_class), prepended/included modules, method_missing dispatch, and ActiveSupport concern injection.",
 		"i.ts":    "Static graph may miss: edge-runtime mirror files (.edge.*, route-modules/*), dynamic require / module.compiled wrappers, decorator-registered handlers, and build-template re-exports.",
 		"s.py":    "Static graph may miss: decorator-registered handlers (Flask/FastAPI routes), __init_subclass__ / metaclass registration, importlib dynamic imports, and pytest fixture discovery.",

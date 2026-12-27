@@ -9,13 +9,14 @@ import (
 	"github.com/luuuc/sense/internal/model"
 )
 
-// onlyReferences returns which of the direct callers reach a Swift or Java
-// subject, or a member of it, by `references` edges alone, so that a weak
-// property, or a repository of an entity, is not reported as a call.
+// onlyReferences returns which of the direct callers reach a Swift, Java
+// or Go subject, or a member of it, by `references` edges alone, so that a weak
+// property, a repository of an entity, or a function passed on, is not reported
+// as a call.
 // Best-effort, like the other advisory lookups: on a failed query it marks
 // nothing.
 func (s *bfsState) onlyReferences(ctx context.Context, db *sql.DB, subject model.Symbol, seedIDs, directIDs []int64) map[int64]bool {
-	if !inLanguage(ctx, db, subject, "swift", "java") {
+	if !inLanguage(ctx, db, subject, "swift", "java", "go") {
 		return nil
 	}
 	targets := maps.Clone(s.childSet)

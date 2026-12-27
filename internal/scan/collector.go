@@ -28,6 +28,7 @@ type collector struct {
 	swiftOpenTypes   []string
 	swiftSignatures  []string
 	javaMembers      []extract.JavaMember
+	goFields         []extract.GoField
 }
 
 func (c *collector) Symbol(s extract.EmittedSymbol) error {
@@ -195,6 +196,12 @@ func (c *collector) JavaMember(m extract.JavaMember) error {
 	return nil
 }
 
+// GoField implements extract.GoHarvestEmitter: a struct field and its type.
+func (c *collector) GoField(f extract.GoField) error {
+	c.goFields = append(c.goFields, f)
+	return nil
+}
+
 // ---- harvested-name partition ----
 
 // partitionHarvestedNames folds one parsed file's harvested name sets into the
@@ -244,6 +251,12 @@ func (h *harness) partitionHarvestedNames(fr *fileResult) {
 			h.javaMembers = map[string][]extract.JavaMember{}
 		}
 		h.javaMembers[fr.Rel] = fr.JavaMembers
+	}
+	if len(fr.GoFields) > 0 {
+		if h.goFields == nil {
+			h.goFields = map[string][]extract.GoField{}
+		}
+		h.goFields[fr.Rel] = fr.GoFields
 	}
 }
 

@@ -29,6 +29,7 @@ type emitTarget struct {
 	qualified  string
 	importPath string
 	inPackage  string
+	fieldChain string // the receiver, when it is a field (fields.go)
 }
 
 // qualifiedTypeTarget builds the emitTarget for a qualified_type node.

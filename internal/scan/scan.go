@@ -713,6 +713,9 @@ type harness struct {
 	javaMembers map[string][]extract.JavaMember
 	// javaMembersBefore is those of the whole index when an update begins.
 	javaMembersBefore map[string][]extract.JavaMember
+	// goFields and goFieldsBefore are the same for Go struct fields.
+	goFields       map[string][]extract.GoField
+	goFieldsBefore map[string][]extract.GoField
 
 	// harvestedLangs is the set of languages whose mention harvest RAN this
 	// scan — every indexed file whose extractor is an extract.MentionHarvester
@@ -1214,6 +1217,7 @@ type fileResult struct {
 	SwiftOpenTypes    []string
 	SwiftSignatures   []string
 	JavaMembers       []extract.JavaMember
+	GoFields          []extract.GoField
 	// ParseErrors marks a best-effort extraction from a tree with syntax
 	// errors (often a half-written save). Its symbols are written but the
 	// file's missing ones are not pruned, so callers elsewhere keep their
@@ -1498,6 +1502,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	ts := h.syncTSTables()
 	swift := h.syncSwiftFacts()
 	java := h.syncJavaMembers()
+	goFields := h.syncGoFields()
 	if len(h.pendingEdges) == 0 && len(h.checked) == 0 {
 		if len(h.changedFileIDs) == 0 {
 			return nil
@@ -1516,11 +1521,11 @@ func (h *harness) resolveAndWriteEdges() error {
 		return err
 	}
 	resolver := h.buildResolver(refs, ts, swift, bases)
-	fields, err := h.buildFieldTypes(refs)
+	fields, err := h.buildFieldTypes(refs, resolver)
 	if err != nil {
 		return err
 	}
-	resolver.WithFieldTypes(fields).WithJavaMembers(java)
+	resolver.WithFieldTypes(fields).WithJavaMembers(java).WithGoFields(goFields)
 
 	qualByID := make(map[int64]string, len(refs))
 	for _, ref := range refs {
@@ -1682,7 +1687,10 @@ func (h *harness) resolveOnePending(st *edgeResolveState, pe pendingEdge) (int64
 	}
 	r, ok := st.resolver.Resolve(req)
 	if !ok {
-		st.drops.record(r.External)
+		// A Go value that names no function was no link to begin with.
+		if pe.Kind != model.EdgeReferences || !st.resolver.IsGoFile(pe.FileID) {
+			st.drops.record(r.External)
+		}
 		return 0, nil
 	}
 	if r.Ambiguous {
@@ -1754,6 +1762,8 @@ func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swif
 	tsLane, rustLane := false, false
 	for pe := range h.refsAtHand() {
 		if pe.TargetImportPath == "" {
+			// The type of a field may be of another package.
+			h.goLaneActive = h.goLaneActive || pe.FieldChain != "" && resolver.IsGoFile(pe.FileID)
 			continue
 		}
 		switch {

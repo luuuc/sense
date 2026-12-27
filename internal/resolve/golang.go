@@ -94,27 +94,15 @@ func (ix *Index) WithGoEmbeddings(embeddings map[string][]string) *Index {
 // drop that must not leaf-fall-back); false diverts to the legacy lane (no
 // module table, or the path prefix-matches an ambiguous module).
 func (ix *Index) resolveGoImportPath(req Request) (Result, bool, bool) {
-	if len(ix.goModules) == 0 {
+	dir, place := ix.goPackageDir(req.TargetImportPath)
+	if place == goUnknown {
 		return Result{}, false, false
 	}
-	for p := range ix.goAmbiguousModules {
-		if importPathHasPrefix(req.TargetImportPath, p) {
-			return Result{}, false, false
-		}
-	}
-	var mod *GoModule
-	for i := range ix.goModules {
-		if importPathHasPrefix(req.TargetImportPath, ix.goModules[i].Path) {
-			mod = &ix.goModules[i]
-			break // longest-first order: first match is the winner
-		}
-	}
-	if mod == nil {
+	if place == goOutside {
 		// Stdlib or third-party: provably not in the indexed tree. A wrong
 		// edge misleads worse than a gap; the target does not exist here.
 		return Result{External: true}, false, true
 	}
-	dir := path.Clean(path.Join(mod.Dir, strings.TrimPrefix(req.TargetImportPath, mod.Path)))
 	matches := ix.dirScopedCandidates(dir, req)
 	if len(matches) == 0 {
 		// A Type.Method target whose method misses its own type may reach

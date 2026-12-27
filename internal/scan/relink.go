@@ -269,6 +269,7 @@ func (h *harness) changesOf(changed []*fileResult, gone []string, known map[stri
 		return c, err
 	}
 	h.addChangedJavaMembers(c, changed, gone)
+	h.addChangedGoFields(c, changed, gone)
 	return c, h.addTypeNames(c)
 }
 
@@ -395,6 +396,7 @@ func (h *harness) addTypeNames(c *changedSet) error {
 		c.names.add(t)
 	}
 	h.addJavaMembersOf(c)
+	h.addGoFieldsOf(c)
 	return nil
 }
 

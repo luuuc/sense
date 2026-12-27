@@ -198,7 +198,7 @@ Sense uses tree-sitter for parsing. It ships with extractors for 14 languages ac
 |---|---|
 | **Ruby** | Rails (associations, callbacks, routes), Stimulus, Turbo |
 | **TypeScript / JavaScript** | React (JSX component calls), NestJS (guards, interceptors, `useClass`/`@Inject` provider swaps); typed receivers, constructor injection, tsconfig paths, workspaces and barrels |
-| **Go** | - |
+| **Go** | Gin (route handlers and middleware); calls through struct fields, functions passed as values, typed receivers, imports through `go.mod` |
 | **Rust** | Axum (route handlers, `State`/`Extension`); typed receivers, trait objects, `use` paths through the crate module tree and Cargo workspaces |
 | **C#** | ASP.NET Core: MediatR (`Send`/`Publish` to handlers), DI registrations; namespaces and `using` directives, typed receivers |
 | **PHP** | Laravel (Eloquent relations, container bindings) |
