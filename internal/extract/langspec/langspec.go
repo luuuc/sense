@@ -76,7 +76,9 @@ type genericExtractor struct {
 	spec langSpec
 }
 
-func New(spec langSpec) extract.Extractor {
+func New(spec langSpec) extract.Extractor { return newGeneric(spec) }
+
+func newGeneric(spec langSpec) *genericExtractor {
 	if spec.Grammar == nil {
 		panic("langspec: Grammar must not be nil for language " + spec.Name)
 	}

@@ -50,6 +50,13 @@ func (e scopedEmitter) MentionName(name string) error {
 	return nil
 }
 
+func (e scopedEmitter) JavaMember(m JavaMember) error {
+	if he, ok := e.next.(JavaHarvestEmitter); ok {
+		return he.JavaMember(m)
+	}
+	return nil
+}
+
 func (e scopedEmitter) LangspecAnnotatedName(name string) error {
 	if he, ok := e.next.(LangspecHarvestEmitter); ok {
 		return he.LangspecAnnotatedName(name)

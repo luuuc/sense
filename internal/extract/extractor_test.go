@@ -119,7 +119,7 @@ func TestLanguageTier(t *testing.T) {
 		{"rust", "full"},
 		{"csharp", "full"},
 		{"php", "full"},
-		{"java", "standard"},
+		{"java", "full"},
 		{"kotlin", "full"},
 		{"cpp", "standard"},
 		{"swift", "standard"},
