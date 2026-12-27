@@ -20,6 +20,7 @@ func (w *walker) collectModuleConstants(root *sitter.Node) {
 	if root == nil {
 		return
 	}
+	w.moduleNames = map[string]bool{}
 	count := root.NamedChildCount()
 	for i := uint(0); i < count; i++ {
 		n := root.NamedChild(i)
@@ -33,6 +34,9 @@ func (w *walker) collectModuleConstants(root *sitter.Node) {
 			} else {
 				continue
 			}
+		}
+		if n.Kind() == "function_declaration" {
+			w.moduleNames[extract.Text(n.ChildByFieldName("name"), w.source)] = true
 		}
 		if n.Kind() != "lexical_declaration" || !isConstDeclaration(n, w.source) {
 			continue
@@ -59,6 +63,7 @@ func (w *walker) collectConstBindings(decl *sitter.Node) {
 		if name == "" {
 			continue
 		}
+		w.moduleNames[name] = true
 		// Only track value constants, not function/class expressions.
 		if isFunctionOrClassValue(d) {
 			continue

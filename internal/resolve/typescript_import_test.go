@@ -80,7 +80,7 @@ func TestTypeScriptImportPathSkipsBarrelStubs(t *testing.T) {
 		{ID: 2, Qualified: "updateField", FileID: 11, Language: "typescript", Path: "src/api/fields.ts", Kind: model.KindFunction},
 		{ID: 3, Qualified: "run", FileID: 40, Language: "typescript", Path: "src/cmd.ts", Kind: model.KindFunction},
 	}
-	ix := resolve.NewIndex(refs)
+	ix := resolve.NewIndex(refs).WithTSReexports([]resolve.TSReexport{{FileID: 10, Name: "updateField", Original: "updateField", Module: "./elsewhere"}})
 	got, gotOK := ix.Resolve(tsImportReq("updateField", "./src/api", "updateField"))
 	want, wantOK := ix.Resolve(tsImportReq("updateField", "", ""))
 	if got != want || gotOK != wantOK {

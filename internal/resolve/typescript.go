@@ -15,6 +15,7 @@ package resolve
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/luuuc/sense/internal/extract"
@@ -200,12 +201,13 @@ func forwardedName(r TSReexport, name string) (string, bool) {
 }
 
 // tsDefinitions returns the symbols named qualified that a file defines. A
-// constant can be a barrel's re-export stub (`export { X } from`), which names
-// X without defining it, so constants do not count.
+// constant the file re-exports (`export { X } from`) is a stub that names X
+// without defining it, so it does not count.
 func (ix *Index) tsDefinitions(fileID int64, qualified string) []model.SymbolRef {
+	forwards := func(r TSReexport) bool { return r.Name == qualified }
 	var out []model.SymbolRef
 	for _, m := range ix.byQualified[qualified] {
-		if m.FileID == fileID && m.Kind != model.KindConstant {
+		if m.FileID == fileID && (m.Kind != model.KindConstant || !slices.ContainsFunc(ix.tsReexports[fileID], forwards)) {
 			out = append(out, m)
 		}
 	}

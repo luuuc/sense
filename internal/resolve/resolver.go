@@ -81,6 +81,8 @@ type Index struct {
 	tsModules TSModules
 	// tsReexports is the barrel table by file id; see WithTSReexports.
 	tsReexports map[int64][]TSReexport
+	// nextRoutes is the Next.js route table by method; see nextjs.go.
+	nextRoutes map[string][]nextRoute
 	// fieldTypes is the struct-field table (struct → field → held type) that
 	// FieldChain requests walk; see WithFieldTypes (rust.go).
 	fieldTypes map[string]map[string]string
@@ -112,6 +114,7 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		fileDir:         make(map[int64]string),
 		dirGoPackages:   make(map[string]map[string]bool),
 		tsFiles:         make(map[string]int64),
+		nextRoutes:      make(map[string][]nextRoute),
 		rustFiles:       make(map[string]int64),
 		rustFilePath:    make(map[int64]string),
 		rustSymbols:     make(map[int64]bool),
@@ -147,6 +150,7 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		}
 		if isTSJSLanguage(r.Language) && r.Path != "" {
 			ix.tsFiles[filepath.ToSlash(r.Path)] = r.FileID
+			ix.addNextRoute(r)
 		}
 		if r.Language == "rust" && r.Path != "" {
 			ix.rustFiles[filepath.ToSlash(r.Path)] = r.FileID
@@ -314,10 +318,7 @@ func (ix *Index) Resolve(req Request) (Result, bool) {
 // resolve runs the lanes in order; Resolve applies the per-language checks
 // on what they bind.
 func (ix *Index) resolve(req Request) (Result, bool) {
-	if r, ok, handled := ix.resolveGoFuncValue(req); handled {
-		return r, ok
-	}
-	if r, ok, handled := ix.resolveGoChain(&req); handled {
+	if r, ok, handled := ix.resolveMarked(&req); handled {
 		return r, ok
 	}
 	// Import-path lanes (golang.go, typescript.go) run first; a terminal
@@ -377,6 +378,19 @@ func (ix *Index) resolve(req Request) (Result, bool) {
 	}
 
 	return Result{}, false
+}
+
+// resolveMarked runs the lanes for an edge its extractor marked as something
+// other than a plain name: a value that may be a function, a request, a chain
+// of fields.
+func (ix *Index) resolveMarked(req *Request) (r Result, ok, handled bool) {
+	if r, ok, handled = ix.resolveGoFuncValue(*req); handled {
+		return r, ok, true
+	}
+	if r, ok, handled = ix.resolveNextRoute(*req); handled {
+		return r, ok, true
+	}
+	return ix.resolveGoChain(req)
 }
 
 // applyLanguageLanes rewrites the target the way the source's own language

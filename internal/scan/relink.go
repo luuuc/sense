@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/luuuc/sense/internal/extract/tsjs"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/resolve"
 	"github.com/luuuc/sense/internal/sqlite"
@@ -305,9 +306,21 @@ func (c *changedSet) splitMoved() {
 			continue
 		}
 		c.addSymbol(s)
+		c.addRequests(s, from)
 	}
-	for s := range c.gained {
+	for s, to := range c.gained {
 		c.addSymbol(s)
+		c.addRequests(s, to)
+	}
+}
+
+// addRequests adds the words of a request when a Next.js route file gains or
+// loses a method: a page names the route's address, never its export.
+func (c *changedSet) addRequests(s sqlite.DeclaredSymbol, files []string) {
+	if resolve.NextRouteMethods[s.Qualified] && slices.ContainsFunc(files, resolve.IsNextRouteFile) {
+		for _, word := range tsjs.RequestNames() {
+			c.names.exact[word] = true
+		}
 	}
 }
 

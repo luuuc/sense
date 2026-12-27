@@ -232,6 +232,11 @@ const (
 	// prefixed name. Like mediator:*, every receiving file emits its own copy
 	// and a dispatch binds to each. Plumbing, filtered like laravel-listen:*.
 	PrefixSymfonyDispatch = "symfony-dispatch:"
+	// PrefixNextRoute marks the target of a Next.js request, e.g.
+	// "next-route:POST /api/orders". No symbol carries it, so it is not in
+	// syntheticPrefixes: the resolver binds it to the route file's own export
+	// (resolve/nextjs.go) or drops the edge.
+	PrefixNextRoute = "next-route:"
 )
 
 // syntheticPrefixes is the canonical set of reserved qualified-name prefixes for
