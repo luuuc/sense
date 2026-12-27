@@ -10,7 +10,7 @@ import (
 // A caller that both reads and calls is a caller, and so is one that calls a
 // member. Another language's references keep the wording they had.
 func TestReferencesAreToldFromCalls(t *testing.T) {
-	for _, language := range []string{"swift", "java", "go"} {
+	for _, language := range []string{"swift", "java", "go", "python"} {
 		t.Run(language, func(t *testing.T) {
 			fix := newFixtureDB(t)
 			store := fix.addSymbol(t, "Store")
@@ -28,7 +28,7 @@ func TestReferencesAreToldFromCalls(t *testing.T) {
 				t.Fatalf("%d direct callers, want 3", len(res.DirectCallers))
 			}
 			want := map[int64]bool{}
-			if language != "go" {
+			if language != "python" {
 				want[weak] = true
 			}
 			if !maps.Equal(res.DirectReferences, want) {

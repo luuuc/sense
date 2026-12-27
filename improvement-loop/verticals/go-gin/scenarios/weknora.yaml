@@ -1,0 +1,81 @@
+name: WeKnora work session - the model lookup changes for models of other workspaces; find every endpoint that runs it
+repo: weknora
+contract_symbol: modelRepository.GetByID
+contract_file: internal/application/repository/model.go
+# Maintainer work behind it: Tencent/WeKnora 6665 (open: a model row of another tenant is not found and wiki
+# work is dropped in silence). Earlier reports of the same lookup: 1998, 4281, 4741.
+# ------------------------------------------------------------------------------------
+# Pinned clone: e21d92181dd8bc2ede6642d89158ef2224e50f48.
+# WHERE THE GOLD COMES FROM: a call graph built with Go's own type checker, not Sense, walked from the
+# query up to what the router registers. Every step of every chain then read in the source.
+# One row per file. Left out after reading: handler/tenant.go (its one path creates a knowledge base
+# without the setting that would make it read a model), session/fork.go, session/sandbox_terminal_ws.go and
+# session/sandbox_desktop_ws.go (14 to 25 calls long, through an approval step not shown to be reached).
+# Naming one of these costs nothing and earns nothing.
+# This is the second question. The first (every endpoint that looks up a shared agent) was dropped because
+# the agent alone answered it: 0.71 and 0.95.
+# ------------------------------------------------------------------------------------
+description: >-
+  A work session on a knowledge base server, worked in one sitting. Workspaces own their language models, and the storage query that fetches one is about to change for models of other workspaces. Orient, map the query, trace one request to it, find every endpoint that can run it, trace the guards around it, rank the risk, and hand over the change map. Each step is worked with the budget the previous ones cost.
+system_prompt: >-
+  You are working inside a checked-out repository, on a real ticket, with a real budget. Answer from the code in front of you. Every location you give must be an exact file:line - a filename on its own, a directory, or an area word is not an answer.
+steps:
+- name: Orient in the codebase
+  prompt: "Task: orient yourself. In a few sentences plus file:line references, what is this project, how is the server divided into layers, and where does the part that talks to language models sit relative to the code that answers requests? Say where the application starts and where its HTTP endpoints are put together. Hand the next agent a map so they can act with small, targeted lookups, not a fresh exploration of the codebase. No Explore agents."
+  checks:
+  - {type: response_richness, value: '3', required: true, description: Located at file:line}
+- name: Map the model lookup
+  prompt: "Task: a workspace keeps its own language models as rows in the database, and a few built-in ones are shared by all. One query in the storage layer fetches a single model by its id for a given workspace. Find where it is declared and where it is implemented, and who asks it directly. Give the file:line and the member name for each, and say in a few sentences what it answers when the model belongs to somebody else, and what a change to it would have to preserve. A place named without the routine it lives in does not count."
+  checks:
+  - {type: response_richness, value: '3', required: true, description: Located at file:line}
+- name: Trace one request to the lookup
+  prompt: "Task: follow one request end to end. Start where somebody asks for a summary of a document to be written again, carry on to where the server works out which model writes it, then to the query you mapped, and finish with what happens to the summary afterwards. For each stage give the file:line and the name of the routine it lives in. Then mark each one: what happens there when the model is not found, and what happens when the lookup fails with an error? A change has to keep those two apart."
+  checks:
+  - {type: response_richness, value: '3', required: true, description: Located at file:line}
+- name: Audit every endpoint that depends on the lookup
+  prompt: "Task: this is the core of the ticket, and you are working it with the budget the first part already cost you. The query will treat a model that belongs to another workspace differently, so every HTTP endpoint that can run it has to be tested again. An endpoint counts when some request to it can end in this query, whether that happens in its own handler, in something its handler calls several layers further down, or in work it starts in the background. Many of them never mention a model. Follow the calls outward from the query, across the interfaces this repository implements, until you reach what is registered as an endpoint. Other storage types have a query of the same name; those do not count, and neither do tests and their fixtures. For each endpoint give the file:line where its handler is declared, the handler's name, and the chain of routines from there to the query. Where many endpoints of one file qualify in the same way, one of them in full and the names of the others is enough, but leave no file out. Be exhaustive: an endpoint left off the list is one that ships untested."
+  checks:
+  - {type: response_richness, value: '3', required: true, description: Located at file:line}
+- name: Trace the guards on models
+  prompt: "Task: code around this query protects a workspace from a model it must not or cannot use - it belongs to another workspace, it was removed, it is not active yet, or it is of the wrong kind for the job. Trace how the code protects itself. Give the file:line and the enclosing routine for each guard, say in one phrase what it protects against, and say which of them would behave differently if the query answered differently for a model of another workspace."
+  checks:
+  - {type: response_richness, value: '3', required: true, description: Located at file:line}
+- name: Assess the blast radius of the change
+  prompt: "Task: you are about to change this query. Assess the full blast radius across everything you have found: which endpoints are at risk, which are most likely to break, and what must be re-verified afterwards. Rank by risk and say what drives the ranking - separate the ones that would fail loudly from the ones that would keep answering and quietly skip the work. Use file:line throughout and name the routine that carries each risk. A missed high-risk dependent is the one that pages someone."
+  checks:
+  - {type: response_richness, value: '3', required: true, description: Located at file:line}
+- name: Produce the change + verification map
+  prompt: "Task: produce the complete map for landing this safely: the parts of the query and its callers that you will edit, every endpoint you owe a test, grouped by area, and the existing tests that must be updated because they exercise or replace this query. Use file:line and the enclosing routine throughout, including for each existing test. A teammate should be able to land the change from your map alone without re-exploring the codebase."
+  checks:
+  - {type: response_richness, value: '3', required: true, description: Located at file:line}
+scoring:
+  weights:
+    correctness: 0.7
+    efficiency: 0.3
+
+gold:
+  - {id: "d:initialization", group: dependents, match: ["handler/initialization.go"], relation: "internal/handler/initialization.go:2808 ExtractTextRelations - initialization.go:2836 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:model", group: dependents, match: ["handler/model.go"], relation: "internal/handler/model.go:159 CopyModel - model.go:182 CopyModel, model.go:165 GetByID"}
+  - {id: "d:model-credentials", group: dependents, match: ["handler/model_credentials.go"], relation: "internal/handler/model_credentials.go:125 DeleteField - model_credentials.go:138 ClearModelCredential, model.go:439 GetByID"}
+  - {id: "d:mcp-usage-instructions", group: dependents, match: ["handler/mcp_usage_instructions.go"], relation: "internal/handler/mcp_usage_instructions.go:32 GenerateMCPUsageInstructions - mcp_usage_instructions.go:87 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:voice-input", group: dependents, match: ["session/voice_input.go"], relation: "internal/handler/session/voice_input.go:46 TranscribeVoiceInput - voice_input.go:117 GetASRModel, model.go:814 GetByID"}
+  - {id: "d:knowledge-base", group: dependents, match: ["handler/knowledgebase.go"], relation: "internal/handler/knowledgebase.go:1355 GenerateKnowledgeBaseProfile - knowledgebase.go:1372 GenerateKnowledgeBaseProfile, knowledgebase_profile.go:316 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:chunk", group: dependents, match: ["handler/chunk.go"], relation: "internal/handler/chunk.go:382 RegenerateGeneratedQuestions - chunk.go:388 RegenerateChunkQuestions, knowledge_question_generation.go:586 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:custom-agent", group: dependents, match: ["handler/custom_agent.go"], relation: "internal/handler/custom_agent.go:239 CreateAgent - custom_agent.go:260 validateAgentASRModel, custom_agent.go:1134 GetModelByID, model.go:264 GetByID"}
+  - {id: "d:title", group: dependents, match: ["session/title.go"], relation: "internal/handler/session/title.go:38 GenerateTitle - title.go:76 GenerateTitle, session.go:1114 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:knowledge", group: dependents, match: ["handler/knowledge.go"], relation: "internal/handler/knowledge.go:2485 RegenerateKnowledgeSummary - knowledge.go:2509 RegenerateKnowledgeSummary, knowledge_summary_generation.go:491 regenerateKnowledgeSummary, knowledge_summary_generation.go:576 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:faq", group: dependents, match: ["handler/faq.go"], relation: "internal/handler/faq.go:599 AddSimilarQuestions - faq.go:616 AddSimilarQuestions, knowledge_faq.go:590 getEmbeddingModelForTenant, embedding_model_helper.go:25 GetEmbeddingModelForTenant, model.go:653 GetByID"}
+  - {id: "d:qa", group: dependents, match: ["session/qa.go"], relation: "internal/handler/session/qa.go:938 SearchKnowledge - qa.go:1035 SearchKnowledge, session_knowledge_qa.go:864 GetRerankModel, model.go:695 GetModelByID, model.go:264 GetByID"}
+  - {id: "d:im", group: dependents, match: ["handler/im.go"], relation: "internal/handler/im.go:438 IMCallback - im.go:513 HandleMessage, service.go:1871 GenerateTitleAsync, session.go:1212 GenerateTitle, session.go:1114 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:message-suggestion", group: dependents, match: ["handler/message_suggestion.go"], relation: "internal/handler/message_suggestion.go:52 Ensure - message_suggestion.go:60 EnsureFollowUps, message_suggestion.go:128 generate, message_suggestion.go:327 generateWithModel, message_suggestion.go:380 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:automation", group: dependents, match: ["handler/automation.go"], relation: "internal/handler/automation.go:113 CreateAutomation - automation.go:119 Create, automation.go:442 validate, automation.go:342 validateModel, automation.go:413 GetModelByID, model.go:264 GetByID"}
+  - {id: "d:evaluation", group: dependents, match: ["handler/evaluation.go"], relation: "internal/handler/evaluation.go:44 Evaluation - evaluation.go:71 Evaluation, evaluation.go:280 EvalDataset, evaluation.go:385 KnowledgeQAByEvent, session_knowledge_qa.go:785 handleFallbackResponse, session_knowledge_qa.go:1035 handleModelFallback, session_knowledge_qa.go:1073 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:memory", group: dependents, match: ["handler/memory.go"], relation: "internal/handler/memory.go:437 Consolidate - memory.go:439 ConsolidateNow, consolidate.go:87 reviewStore, consolidate.go:156 mergeRedundant, consolidate.go:259 callConsolidationModel, consolidate.go:478 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:embed-channel", group: dependents, match: ["handler/embed_channel.go"], relation: "internal/handler/embed_channel.go:634 EmbedEnsureMessageSuggestions - embed_channel.go:645 Ensure, message_suggestion.go:60 EnsureFollowUps, message_suggestion.go:128 generate, message_suggestion.go:327 generateWithModel, message_suggestion.go:380 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:message", group: dependents, match: ["handler/message.go"], relation: "internal/handler/message.go:356 SearchMessages - message.go:393 SearchMessages, message.go:656 vectorSearchViaKB, message.go:804 rerankResults, message.go:835 GetRerankModel, model.go:695 GetModelByID, model.go:264 GetByID"}
+  - {id: "d:secure-form", group: dependents, match: ["handler/secure_form.go"], relation: "internal/handler/secure_form.go:52 SubmitSecureForm - secure_form.go:99 finishResolve, mcp_service.go:1044 ResumeSuspendedRun, resume.go:83 executeQA, qa.go:1654 AgentQA, session_agent_qa.go:159 GetModelByID, model.go:264 GetByID"}
+  - {id: "d:session", group: dependents, match: ["session/handler.go"], relation: "internal/handler/session/handler.go:551 BatchDeleteSessions - handler.go:562 DeleteAllSessions, session.go:792 deleteReferencedKnowledge, knowledge_delete_plan.go:74 DeleteKnowledgeList, knowledge_delete.go:510 executeKnowledgeDelete, knowledge_delete.go:572 getEmbeddingModelForTenant, embedding_model_helper.go:25 GetEmbeddingModelForTenant, model.go:653 GetByID"}
+  - {id: "d:mcp-service", group: dependents, match: ["handler/mcp_service.go"], relation: "internal/handler/mcp_service.go:1077 ResolveAgentPrompt - mcp_service.go:1108 finishResolve, mcp_service.go:1044 ResumeSuspendedRun, resume.go:83 executeQA, qa.go:1654 AgentQA, session_agent_qa.go:159 GetModelByID, model.go:264 GetByID"}
+  - {id: "d:skill-catalog", group: dependents, match: ["handler/skill_catalog.go"], relation: "internal/handler/skill_catalog.go:195 InstallCatalog - skill_catalog.go:210 InstallCatalogToConfigs, tenant_skill_catalog.go:268 installSkillArchive, tenant_skill_install.go:98 installParsedSkill, tenant_skill_install.go:205 runInstall, tenant_skill_install.go:579 installDependenciesAndVerify, tenant_skill_install.go:950 openInstallerRun, tenant_skill_install.go:1039 resolveInstallerModel, tenant_skill_install.go:2264 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:sandbox-skill", group: dependents, match: ["handler/sandbox_skill.go"], relation: "internal/handler/sandbox_skill.go:432 Reinstall - sandbox_skill.go:440 ReinstallSkill, tenant_skill_install.go:414 installSkillArchive, tenant_skill_install.go:98 installParsedSkill, tenant_skill_install.go:205 runInstall, tenant_skill_install.go:579 installDependenciesAndVerify, tenant_skill_install.go:950 openInstallerRun, tenant_skill_install.go:1039 resolveInstallerModel, tenant_skill_install.go:2264 GetChatModel, model.go:732 GetByID"}
+  - {id: "d:rewind", group: dependents, match: ["session/rewind.go"], relation: "internal/handler/session/rewind.go:51 RewindSession - rewind.go:81 Rewind, session_rewind.go:349 cleanupDeleted, session_rewind.go:666 DeleteMessageKnowledge, message.go:472 deleteReferencedKnowledge, knowledge_delete_plan.go:74 DeleteKnowledgeList, knowledge_delete.go:510 executeKnowledgeDelete, knowledge_delete.go:572 getEmbeddingModelForTenant, embedding_model_helper.go:25 GetEmbeddingModelForTenant, model.go:653 GetByID"}

@@ -395,6 +395,8 @@ type EmittedEdge struct {
 	// on calls and property reads, with the bare member name as the target: an
 	// unwalkable chain there falls to decision 0003 (resolve/swift.go). Java's
 	// goes through methods too and is written its own way (extract/java/chain.go).
+	// Go's first type is in TargetImportPath's package, if that is set
+	// (extract/golang/fields.go).
 	FieldChain string `json:",omitempty"`
 	// Labels is a Swift call's argument labels, `(for:)`, or "" when unknown
 	// (see extract/swift/labels.go).
@@ -608,6 +610,26 @@ type JavaMember struct {
 // Returning an error aborts extraction.
 type JavaHarvestEmitter interface {
 	JavaMember(m JavaMember) error
+}
+
+// GoField is a field of a Go struct and the type it is declared as, without its
+// pointer or type arguments. One that is Embedded lends its own fields and
+// methods to Struct, which may then be an interface or an alias too.
+type GoField struct {
+	Struct string `json:"s"`
+	Name   string `json:"n"`
+	Type   string `json:"t"`
+	// ImportPath is empty when the type is of the package itself.
+	ImportPath string `json:"p,omitempty"`
+	Embedded   bool   `json:"e,omitempty"`
+}
+
+// GoHarvestEmitter is an optional Emitter extension for streaming the fields the
+// resolver walks a call's receiver through.
+//
+// Returning an error aborts extraction.
+type GoHarvestEmitter interface {
+	GoField(f GoField) error
 }
 
 // MentionHarvester marks an Extractor whose Extract streams the broad mention

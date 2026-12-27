@@ -552,7 +552,7 @@ the dead report. Start there rather than here once your language is full-tier.
 
 ## Reference: existing extractors
 
-**Full tier (dedicated extractors):** Go (`golang/`, no framework, ~785 LOC);
+**Full tier (dedicated extractors):** Go (`golang/`, Gin, ~2130 LOC);
 Ruby (`ruby/`, Rails associations/callbacks/routes/Stimulus/Turbo, ~910);
 Python (`python/`, Django + FastAPI, ~380 + `framework.go` ~550); TypeScript/JS
 (`tsjs/`, React JSX, ~1085); Rust (`rust/`, Axum, ~2125); PHP (`php/`, Laravel

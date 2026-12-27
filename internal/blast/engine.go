@@ -208,7 +208,7 @@ type Result struct {
 	// relevant callers, not an arbitrary (ID-ordered) prefix.
 	DirectConfidence map[int64]float64
 
-	// DirectReferences marks the direct callers of a Swift or Java subject that
+	// DirectReferences marks the direct callers of a Swift, Java or Go subject that
 	// name it without calling it: a weak property, a property read, a method
 	// passed as a value, the entity of a repository. nil for other languages.
 	DirectReferences map[int64]bool
@@ -1550,10 +1550,12 @@ type InterfaceMethod struct {
 	Impl, Iface int64
 	Class, Wide bool
 	direct      bool
+	ifaceType   int64
 }
 
 // wideInterface is how many types must extend or implement an interface, and
-// how many calls its method must have, for the method to be wide. With few
+// how many calls its method must have, for the method to be wide. The types of
+// tests do not count (see leaveOutFakes). With few
 // callers a method is worth following however many implement it (a strategy
 // with one dispatcher), and so is one with few implementations.
 const wideInterface = 10
@@ -1577,7 +1579,28 @@ func InterfaceMethods(ctx context.Context, db *sql.DB, methodIDs []int64) ([]Int
 			return nil, err
 		}
 	}
-	return out, nil
+	return out, leaveOutFakes(ctx, db, out)
+}
+
+// leaveOutFakes takes back Wide where few types outside tests implement the
+// interface: a service with one implementation and a fake in each test that
+// needs it is not implemented everywhere.
+func leaveOutFakes(ctx context.Context, db *sql.DB, pairs []InterfaceMethod) error {
+	wide := map[int64]bool{}
+	for i, p := range pairs {
+		if !p.Wide {
+			continue
+		}
+		if _, known := wide[p.ifaceType]; !known {
+			types, err := queryIDs(ctx, db, `SELECT DISTINCT source_id FROM sense_edges WHERE target_id = ? AND kind = 'inherits' AND source_id IS NOT NULL`, []any{p.ifaceType})
+			if err != nil {
+				return err
+			}
+			wide[p.ifaceType] = len(dropTestFileIDs(ctx, db, types, false)) > wideInterface
+		}
+		pairs[i].Wide = wide[p.ifaceType]
+	}
+	return nil
 }
 
 func appendInterfaceMethods(ctx context.Context, db *sql.DB, out []InterfaceMethod, methodIDs []any) ([]InterfaceMethod, error) {
@@ -1592,7 +1615,8 @@ func appendInterfaceMethods(ctx context.Context, db *sql.DB, out []InterfaceMeth
 		)
 		SELECT above.impl, m.id, iface.kind != 'interface', iface.kind = 'interface' AND min(above.height) = 1,
 			(SELECT count(*) FROM sense_edges WHERE target_id = iface.id AND kind = 'inherits') > @wide
-			AND (SELECT count(*) FROM sense_edges WHERE target_id = m.id AND kind = 'calls') > @wide
+			AND (SELECT count(*) FROM sense_edges WHERE target_id = m.id AND kind = 'calls') > @wide,
+			iface.id
 		FROM above
 		JOIN sense_symbols iface ON iface.id = above.type
 		JOIN sense_symbols m ON m.parent_id = iface.id AND m.name = above.name AND m.id != above.impl
@@ -1605,7 +1629,7 @@ func appendInterfaceMethods(ctx context.Context, db *sql.DB, out []InterfaceMeth
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var p InterfaceMethod
-		if err := rows.Scan(&p.Impl, &p.Iface, &p.Class, &p.direct, &p.Wide); err != nil {
+		if err := rows.Scan(&p.Impl, &p.Iface, &p.Class, &p.direct, &p.Wide, &p.ifaceType); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

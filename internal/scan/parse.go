@@ -109,6 +109,7 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 		SwiftOpenTypes:    collected.swiftOpenTypes,
 		SwiftSignatures:   collected.swiftSignatures,
 		JavaMembers:       collected.javaMembers,
+		GoFields:          collected.goFields,
 		ParseErrors:       parseErrors,
 	}
 }

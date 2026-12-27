@@ -18,12 +18,28 @@ import (
 type arity struct {
 	params, results int
 	known           bool
+	types           string // empty when they cannot be told (satisfy_types.go)
 }
 
 // compatible reports whether two parsed arities allow satisfaction: either
-// side UNKNOWN falls back to name-only matching; both known require equality.
+// side UNKNOWN falls back to name-only matching; both known require equality,
+// of the types too when both have them.
 func (a arity) compatible(b arity) bool {
-	return !a.known || !b.known || a == b
+	if !a.known || !b.known {
+		return true
+	}
+	return a.params == b.params && a.results == b.results && (a.types == "" || b.types == "" || a.types == b.types)
+}
+
+// either is what is certain of a method that is one or the other.
+func (a arity) either(b arity) arity {
+	if a.types != b.types {
+		a.types, b.types = "", ""
+	}
+	if a != b {
+		return arity{}
+	}
+	return a
 }
 
 type ifaceInfo struct {
@@ -67,7 +83,7 @@ func (h *harness) satisfyInterfaces() error {
 		return nil
 	}
 
-	collectMethodSets(syms, interfaces, structs)
+	collectMethodSets(syms, interfaces, structs, goAliases(syms, goFiles))
 	embeddings, err := h.loadEmbeddings()
 	if err != nil {
 		return err
@@ -116,7 +132,7 @@ func classifyGoSymbols(syms []model.Symbol, goFiles map[int64]bool) (map[int64]*
 
 // collectMethodSets fills each interface's method list and each struct's method
 // set from the method symbols whose parent is in the respective map.
-func collectMethodSets(syms []model.Symbol, interfaces map[int64]*ifaceInfo, structs map[int64]*structInfo) {
+func collectMethodSets(syms []model.Symbol, interfaces map[int64]*ifaceInfo, structs map[int64]*structInfo, aliases map[string]bool) {
 	for i := range syms {
 		s := &syms[i]
 		if s.Kind != model.KindMethod || s.ParentID == nil {
@@ -124,10 +140,14 @@ func collectMethodSets(syms []model.Symbol, interfaces map[int64]*ifaceInfo, str
 		}
 		parentID := *s.ParentID
 		if iface, ok := interfaces[parentID]; ok {
-			iface.methods[s.Name] = parseMethodArity(s.Snippet)
+			shape := methodShape(s.Snippet, aliases)
+			if isGenericGoType(iface.sym) {
+				shape.types = ""
+			}
+			iface.methods[s.Name] = shape
 		}
 		if st, ok := structs[parentID]; ok {
-			st.methods[s.Name] = parseMethodArity(s.Snippet)
+			st.methods[s.Name] = methodShape(s.Snippet, aliases)
 		}
 	}
 }
@@ -181,9 +201,7 @@ func expandInterfaceMethods(id int64, interfaces map[int64]*ifaceInfo, embedding
 				// Same name from two sources: arity agreement keeps it;
 				// disagreement collapses to UNKNOWN so map order never
 				// decides which declaration wins.
-				if have != ar {
-					iface.methods[m] = arity{}
-				}
+				iface.methods[m] = have.either(ar)
 				continue
 			}
 			iface.methods[m] = ar
@@ -228,8 +246,8 @@ func promoteEmbeddedMethods(st *structInfo, id int64, own map[int64]map[string]a
 			}
 			seen[embedded] = true
 			for m, ar := range own[embedded] {
-				if have, ok := found[m]; ok && have != ar {
-					ar = arity{}
+				if have, ok := found[m]; ok {
+					ar = have.either(ar)
 				}
 				found[m] = ar
 			}
