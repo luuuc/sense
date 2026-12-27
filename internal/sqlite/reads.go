@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/luuuc/sense/internal/index"
@@ -130,29 +131,8 @@ func (a *Adapter) ReadSymbol(ctx context.Context, id int64) (*model.SymbolContex
 }
 
 func (a *Adapter) Query(ctx context.Context, f index.Filter) ([]model.Symbol, error) {
-	limit := int64(f.Limit)
-	if limit <= 0 {
-		limit = -1 // SQLite convention for "no limit".
-	}
-
-	// Each optional filter is expressed as "(sentinel OR column = value)"
-	// so a zero Filter matches everything in one prepared statement.
-	const q = `
-		SELECT id, file_id, name, qualified, kind, visibility, parent_id,
-		       line_start, line_end, docstring, complexity, snippet
-		FROM sense_symbols
-		WHERE (?  = ''  OR name    = ?)
-		  AND (?  = ''  OR kind    = ?)
-		  AND (?  = 0   OR file_id = ?)
-		ORDER BY id
-		LIMIT ?`
-
-	rows, err := a.db.QueryContext(ctx, q,
-		f.Name, f.Name,
-		string(f.Kind), string(f.Kind),
-		f.FileID, f.FileID,
-		limit,
-	)
+	q, args := symbolQuery(f)
+	rows, err := a.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite Query: %w", err)
 	}
@@ -181,6 +161,34 @@ func (a *Adapter) Query(ctx context.Context, f index.Filter) ([]model.Symbol, er
 		return nil, fmt.Errorf("sqlite Query iterate: %w", err)
 	}
 	return out, nil
+}
+
+// symbolQuery writes only the filters in use. "(? = 0 OR file_id = ?)" would
+// say the same in one statement, and make SQLite read every symbol of the index
+// to find one file's.
+func symbolQuery(f index.Filter) (string, []any) {
+	var where []string
+	var args []any
+	if f.Name != "" {
+		where, args = append(where, "name = ?"), append(args, f.Name)
+	}
+	if f.Kind != "" {
+		where, args = append(where, "kind = ?"), append(args, string(f.Kind))
+	}
+	if f.FileID != 0 {
+		where, args = append(where, "file_id = ?"), append(args, f.FileID)
+	}
+	q := `SELECT id, file_id, name, qualified, kind, visibility, parent_id,
+		       line_start, line_end, docstring, complexity, snippet
+		FROM sense_symbols`
+	if len(where) > 0 {
+		q += " WHERE " + strings.Join(where, " AND ")
+	}
+	q += " ORDER BY id"
+	if f.Limit > 0 {
+		q, args = q+" LIMIT ?", append(args, f.Limit)
+	}
+	return q, args
 }
 
 // ContainerRef is one container-kind symbol (class, module, interface,
