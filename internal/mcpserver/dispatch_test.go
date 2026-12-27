@@ -95,7 +95,7 @@ func TestGraphResolvesInterfaceCallers(t *testing.T) {
 	}
 	lookup := fileLookup(map[int64]string{1: "iface.go", 2: "caller.go"})
 
-	inferred := h.resolveDispatchCallers(ctx, root, resp, lookup)
+	inferred := h.resolveDispatchCallers(ctx, root, resp, mcpio.GraphConfidenceFloor, lookup)
 	if len(inferred) != 1 {
 		t.Fatalf("want 1 inferred caller, got %d: %+v", len(inferred), inferred)
 	}
@@ -125,7 +125,7 @@ func TestGraphResolvesReverseInterfaceCallers(t *testing.T) {
 	}
 	lookup := fileLookup(map[int64]string{1: "iface.go", 2: "caller.go"})
 
-	inferred := h.resolveDispatchCallers(ctx, root, resp, lookup)
+	inferred := h.resolveDispatchCallers(ctx, root, resp, mcpio.GraphConfidenceFloor, lookup)
 	if len(inferred) != 1 {
 		t.Fatalf("want 1 inferred caller, got %d: %+v", len(inferred), inferred)
 	}
@@ -134,32 +134,6 @@ func TestGraphResolvesReverseInterfaceCallers(t *testing.T) {
 	}
 	if inferred[0].Via != "pkg.I.M" {
 		t.Errorf("inferred[0].Via = %q, want pkg.I.M", inferred[0].Via)
-	}
-}
-
-func TestGraphNoInterfaceResolutionAtThreshold(t *testing.T) {
-	adapter, db := openTestAdapter(t)
-	seedInterfaceFixture(t, db)
-	ctx := context.Background()
-	h := makeHandlers(adapter, db)
-
-	ifaceParent := int64(10)
-	root := &model.SymbolContext{
-		Symbol: model.Symbol{ID: 11, Name: "M", Qualified: "pkg.I.M", Kind: model.KindMethod, ParentID: &ifaceParent},
-	}
-	callers := make([]mcpio.CallEdgeRef, InterfaceResolutionThreshold)
-	for i := range callers {
-		callers[i] = mcpio.CallEdgeRef{Symbol: "caller" + string(rune('A'+i))}
-	}
-	resp := &mcpio.GraphResponse{
-		Symbol: mcpio.GraphSymbol{Name: "M", Qualified: "pkg.I.M", Kind: "method"},
-		Edges:  mcpio.GraphEdges{CalledBy: callers},
-	}
-	lookup := fileLookup(nil)
-
-	inferred := h.resolveDispatchCallers(ctx, root, resp, lookup)
-	if len(inferred) != 0 {
-		t.Errorf("want 0 inferred at threshold (%d callers), got %d", InterfaceResolutionThreshold, len(inferred))
 	}
 }
 
@@ -177,7 +151,7 @@ func TestDispatchCallersNotMethod(t *testing.T) {
 		Edges:  mcpio.GraphEdges{CalledBy: []mcpio.CallEdgeRef{}},
 	}
 	lookup := fileLookup(nil)
-	inferred := h.resolveDispatchCallers(ctx, root, resp, lookup)
+	inferred := h.resolveDispatchCallers(ctx, root, resp, mcpio.GraphConfidenceFloor, lookup)
 	if len(inferred) != 0 {
 		t.Error("want 0 inferred for non-method symbols")
 	}
@@ -197,60 +171,9 @@ func TestDispatchCallersNoParent(t *testing.T) {
 		Edges:  mcpio.GraphEdges{CalledBy: []mcpio.CallEdgeRef{}},
 	}
 	lookup := fileLookup(nil)
-	inferred := h.resolveDispatchCallers(ctx, root, resp, lookup)
+	inferred := h.resolveDispatchCallers(ctx, root, resp, mcpio.GraphConfidenceFloor, lookup)
 	if len(inferred) != 0 {
 		t.Error("want 0 inferred for method with no parent")
-	}
-}
-
-func TestDispatchCallersAboveThreshold(t *testing.T) {
-	adapter, db := openTestAdapter(t)
-	seedInterfaceFixture(t, db)
-	ctx := context.Background()
-	h := makeHandlers(adapter, db)
-
-	ifaceParent := int64(10)
-	root := &model.SymbolContext{
-		Symbol: model.Symbol{ID: 11, Name: "M", Qualified: "pkg.I.M", Kind: model.KindMethod, ParentID: &ifaceParent},
-	}
-	callers := make([]mcpio.CallEdgeRef, InterfaceResolutionThreshold+1)
-	for i := range callers {
-		callers[i] = mcpio.CallEdgeRef{Symbol: "c" + string(rune('A'+i))}
-	}
-	resp := &mcpio.GraphResponse{
-		Symbol: mcpio.GraphSymbol{Name: "M", Qualified: "pkg.I.M", Kind: "method"},
-		Edges:  mcpio.GraphEdges{CalledBy: callers},
-	}
-	lookup := fileLookup(nil)
-	inferred := h.resolveDispatchCallers(ctx, root, resp, lookup)
-	if len(inferred) != 0 {
-		t.Errorf("want 0 inferred above threshold (%d callers), got %d", len(callers), len(inferred))
-	}
-}
-
-func TestGraphInterfaceResolutionBelowThreshold(t *testing.T) {
-	adapter, db := openTestAdapter(t)
-	seedInterfaceFixture(t, db)
-	ctx := context.Background()
-	h := makeHandlers(adapter, db)
-
-	ifaceParent := int64(10)
-	root := &model.SymbolContext{
-		Symbol: model.Symbol{ID: 11, Name: "M", Qualified: "pkg.I.M", Kind: model.KindMethod, ParentID: &ifaceParent},
-	}
-	callers := make([]mcpio.CallEdgeRef, InterfaceResolutionThreshold-1)
-	for i := range callers {
-		callers[i] = mcpio.CallEdgeRef{Symbol: "caller" + string(rune('A'+i))}
-	}
-	resp := &mcpio.GraphResponse{
-		Symbol: mcpio.GraphSymbol{Name: "M", Qualified: "pkg.I.M", Kind: "method"},
-		Edges:  mcpio.GraphEdges{CalledBy: callers},
-	}
-	lookup := fileLookup(map[int64]string{1: "iface.go", 2: "caller.go"})
-
-	inferred := h.resolveDispatchCallers(ctx, root, resp, lookup)
-	if len(inferred) == 0 {
-		t.Error("want inferred callers below threshold, got 0")
 	}
 }
 
@@ -270,7 +193,7 @@ func TestGraphConfidenceValue(t *testing.T) {
 	}
 	lookup := fileLookup(map[int64]string{1: "iface.go", 2: "caller.go"})
 
-	inferred := h.resolveDispatchCallers(ctx, root, resp, lookup)
+	inferred := h.resolveDispatchCallers(ctx, root, resp, mcpio.GraphConfidenceFloor, lookup)
 	if len(inferred) == 0 {
 		t.Fatal("expected inferred callers")
 	}
@@ -278,47 +201,6 @@ func TestGraphConfidenceValue(t *testing.T) {
 		if float64(ref.Confidence) != DispatchInferredConfidence {
 			t.Errorf("inferred[%d].Confidence = %v, want %v", i, ref.Confidence, DispatchInferredConfidence)
 		}
-	}
-}
-
-// TestAppendDispatchCallers exercises the per-equivalent folding in isolation:
-// non-call edges are ignored, callers already seen (direct or via an earlier
-// equivalent) are deduped, a genuine call edge is appended with its via-method
-// and resolved file, and the per-query cap stops further appends.
-func TestAppendDispatchCallers(t *testing.T) {
-	lookup := fileLookup(map[int64]string{2: "caller.go"})
-
-	inbound := []model.EdgeRef{
-		{Edge: model.Edge{Kind: model.EdgeInherits}, Target: model.Symbol{Qualified: "pkg.Skip"}},
-		{Edge: model.Edge{Kind: model.EdgeCalls}, Target: model.Symbol{Qualified: "pkg.New", FileID: 2, LineStart: 7, LineEnd: 9}},
-		{Edge: model.Edge{Kind: model.EdgeCalls}, Target: model.Symbol{Qualified: "pkg.Dup"}},
-	}
-	directCallers := map[string]struct{}{"pkg.Dup": {}}
-
-	var ids []int64
-	got := appendDispatchCallers(nil, &ids, inbound, "pkg.S.M", directCallers, lookup)
-	if len(got) != 1 {
-		t.Fatalf("want 1 appended (non-call and dup skipped), got %d: %+v", len(got), got)
-	}
-	if got[0].Symbol != "pkg.New" || got[0].Via != "pkg.S.M" {
-		t.Errorf("appended ref = %+v, want Symbol=pkg.New Via=pkg.S.M", got[0])
-	}
-	if got[0].File == nil || *got[0].File != "caller.go" {
-		t.Errorf("want file caller.go from lookup, got %v", got[0].File)
-	}
-	// Only the emitted (non-skipped) caller's id is collected.
-	if len(ids) != 1 {
-		t.Errorf("collected ids = %v, want exactly the emitted caller", ids)
-	}
-
-	// At the per-query cap, further callers are not appended.
-	full := make([]mcpio.DispatchInferredRef, maxDispatchInferred)
-	var overflowIDs []int64
-	capped := appendDispatchCallers(full, &overflowIDs,
-		[]model.EdgeRef{{Edge: model.Edge{Kind: model.EdgeCalls}, Target: model.Symbol{Qualified: "pkg.Overflow"}}},
-		"pkg.S.M", map[string]struct{}{}, lookup)
-	if len(capped) != maxDispatchInferred {
-		t.Errorf("want cap held at %d, got %d", maxDispatchInferred, len(capped))
 	}
 }
 

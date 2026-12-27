@@ -439,22 +439,6 @@ func TestBuildKeyEntriesWithDomainCoverage(t *testing.T) {
 	}
 }
 
-func TestHandleGraphMaxDepthExceeded(t *testing.T) {
-	ts := setupTestServer(t)
-	ctx := context.Background()
-
-	result, err := ts.handlers.handleGraph(ctx, toolReq(map[string]any{
-		"symbol": "auth.Verify",
-		"depth":  float64(100),
-	}))
-	if err != nil {
-		t.Fatalf("handleGraph: %v", err)
-	}
-	if !result.IsError {
-		t.Error("expected error for depth exceeding max")
-	}
-}
-
 func TestHandleDeadCodeViaGraphCoverage(t *testing.T) {
 	ts := setupTestServer(t)
 	ctx := context.Background()

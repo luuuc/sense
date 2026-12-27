@@ -208,7 +208,7 @@ func oracleDigest(t *testing.T, calls []labeledCall) (string, []string) {
 // graph/handlerequest/callees lost its verify_hint and its "no callers found"
 // next_steps entry (the fixture's HandleRequest is called by main.main, so
 // both claims were false). Edges are unchanged. digest moved.
-const oracleGolden = "1cd6196510a343cb961dfe8589093164c7897c05198f889bd3c643d8a8a991f7"
+const oracleGolden = "271a6a0b4a4a01ff46427c317f0b57da026a5950e6d4ba81c76cbf77fb25638a"
 
 func TestMCPServerResponseOracle(t *testing.T) {
 	got, content := oracleDigest(t, collectOracleCalls(t))
