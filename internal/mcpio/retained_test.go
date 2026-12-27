@@ -130,7 +130,7 @@ func TestBuildBlastResponseRendersRetainedGroup(t *testing.T) {
 }
 
 // TestApplyBlastBudgetTrimsRetainedBeforeDirect: under budget pressure the
-// retained entries shed before any direct caller, the count survives
+// retained entries but one shed before any direct caller, the count survives
 // untrimmed, and the response flags truncation.
 func TestApplyBlastBudgetTrimsRetainedBeforeDirect(t *testing.T) {
 	resp := BuildBlastResponse(context.Background(), retainedResult(true), retainedFiles, nil)
@@ -139,8 +139,8 @@ func TestApplyBlastBudgetTrimsRetainedBeforeDirect(t *testing.T) {
 	tiny := 1 // force every trim step to fire
 	ApplyBlastBudget(&resp, tiny)
 
-	if len(resp.RetainedViaInterfaces) != 0 {
-		t.Errorf("retained entries must shed under budget, got %d", len(resp.RetainedViaInterfaces))
+	if len(resp.RetainedViaInterfaces) != 1 {
+		t.Errorf("retained entries must shed to one under budget, got %d", len(resp.RetainedViaInterfaces))
 	}
 	if resp.RetainedCount != 2 {
 		t.Errorf("RetainedCount = %d, want 2 (never reduced by trimming)", resp.RetainedCount)
@@ -550,11 +550,11 @@ func TestBudgetShedReRendersPaging(t *testing.T) {
 
 	ApplyBlastBudget(&resp, 1) // force every trim step
 
-	if len(resp.RetainedViaInterfaces) != 0 {
-		t.Fatalf("expected the ring to shed entirely, got %d rows", len(resp.RetainedViaInterfaces))
+	if len(resp.RetainedViaInterfaces) != 1 {
+		t.Fatalf("expected the ring to shed to one row, got %d rows", len(resp.RetainedViaInterfaces))
 	}
-	if resp.RetainedNextOffset != 3 {
-		t.Errorf("retained_next_offset = %d, want 3: the shed page resumes where it started", resp.RetainedNextOffset)
+	if resp.RetainedNextOffset != 4 {
+		t.Errorf("retained_next_offset = %d, want 4: a page that starts at 3 has to move on", resp.RetainedNextOffset)
 	}
 	if resp.RetainedFingerprint == "" {
 		t.Error("a shed page still needs its fingerprint to be resumable")
@@ -842,8 +842,61 @@ func TestAnswerWithoutViewsKeepsFullRows(t *testing.T) {
 	if got := resp.AffectedViaComposition[0]; got != want || got.File == "" {
 		t.Errorf("row = %+v, want %+v", got, want)
 	}
-	if len(resp.RetainedViaInterfaces) != 0 {
-		t.Errorf("may-retain rows survived a budget of 1: %+v", resp.RetainedViaInterfaces)
+}
+
+// Direct callers that fill the budget on their own leave one holder and the
+// offset of the next. No caller goes for it: a caller cannot be paged back.
+func TestCallersFillingTheBudgetLeaveOneHolder(t *testing.T) {
+	r := retainedResult(true)
+	for i := range 60 {
+		r.DirectCallers = append(r.DirectCallers, model.Symbol{
+			ID: int64(1000 + i), Name: "Caller", Qualified: fmt.Sprintf("Caller%02d", i), FileID: 1, LineStart: 100 + i})
+	}
+	r.TotalAffected = len(r.DirectCallers)
+	resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+	resp.AffectedTests, resp.References.Examples = nil, nil
+	callers := len(resp.DirectCallers)
+	alone := resp
+	alone.RetainedViaInterfaces = nil
+	budget := estimateBlastWireTokens(&alone) + 16 // the two flags the shed sets
+
+	ApplyBlastBudget(&resp, budget)
+
+	if len(resp.RetainedViaInterfaces) != 1 || resp.RetainedNextOffset != 1 {
+		t.Errorf("%d holders, next offset %d, want one holder and 1", len(resp.RetainedViaInterfaces), resp.RetainedNextOffset)
+	}
+	if got := estimateBlastWireTokens(&resp); got > budget+100 {
+		t.Errorf("%d tokens, want no more than a row above %d", got, budget)
+	}
+	if len(resp.DirectCallers) != callers {
+		t.Errorf("%d of %d callers left", len(resp.DirectCallers), callers)
+	}
+}
+
+// The first page gave the holders by field. A later one, short of room, leaves
+// them out: repeated on every page they left room for one hidden holder each.
+func TestLaterPageGivesItsRoomToTheRing(t *testing.T) {
+	page := func(offset, budget int) BlastResponse {
+		r := retainedResult(true)
+		r.RetainedOffset, r.RetainedCount = offset, offset+len(r.RetainedViaInterfaces)
+		for i := range 200 {
+			r.AffectedViaComposition = append(r.AffectedViaComposition, model.Symbol{
+				ID: int64(1000 + i), Name: "Service", Qualified: fmt.Sprintf("Service%03d", i), FileID: 1, LineStart: 3})
+		}
+		resp := BuildBlastResponse(context.Background(), r, retainedFiles, nil)
+		ApplyBlastBudget(&resp, budget)
+		return resp
+	}
+	first, later, roomy := page(0, 2000), page(1, 2000), page(1, 100000)
+	if len(first.AffectedViaComposition) != 200 || len(first.RetainedViaInterfaces) != 1 {
+		t.Errorf("first page: %d by field, %d hidden, want 200 and 1", len(first.AffectedViaComposition), len(first.RetainedViaInterfaces))
+	}
+	if len(later.AffectedViaComposition) != 0 || len(later.RetainedViaInterfaces) != 2 || !later.Truncated {
+		t.Errorf("later page: %d by field, %d hidden, truncated %v, want 0, 2 and true",
+			len(later.AffectedViaComposition), len(later.RetainedViaInterfaces), later.Truncated)
+	}
+	if len(roomy.AffectedViaComposition) != 200 {
+		t.Errorf("later page with room: %d by field, want 200", len(roomy.AffectedViaComposition))
 	}
 }
 
@@ -886,5 +939,21 @@ func TestReferenceIsNotReportedAsACall(t *testing.T) {
 		if got := BuildBlastResponse(context.Background(), r, retainedFiles, nil).DirectCallers[0].Relation; got != want {
 			t.Errorf("relation = %q, want %q", got, want)
 		}
+	}
+}
+
+func TestTestPairedByNameIsNotReportedAsACall(t *testing.T) {
+	r := retainedResult(false)
+	r.SymbolTiers = map[int64]blast.Tier{2: blast.TierTests}
+	if got := BuildBlastResponse(context.Background(), r, retainedFiles, nil).References.Examples[0].Relation; got != "tests Widget" {
+		t.Errorf("relation = %q", got)
+	}
+}
+
+func TestCallerThroughAnInterfaceIsSaidToBe(t *testing.T) {
+	r := retainedResult(false)
+	r.DirectThroughInterface = map[int64]bool{2: true}
+	if got := BuildBlastResponse(context.Background(), r, retainedFiles, nil).DirectCallers[0].Relation; got != "calls Widget through an interface" {
+		t.Errorf("relation = %q", got)
 	}
 }

@@ -39,8 +39,14 @@ const (
 	// indirectEnumCap bounds the enumerated indirect_callers list. Indirect
 	// callers are the weakest "what breaks?" signal (reached via N hops);
 	// capping them keeps a high-fan-out blast small. total_affected still
-	// reports every indirect caller in the radius.
-	indirectEnumCap  = 20
+	// reports every indirect caller in the radius. Measured on eight repos: a
+	// large answer grows by some 450 to 1,250 tokens from 20 rows to 40, and by
+	// as much again to 60, for fewer new chains.
+	indirectEnumCap = 40
+	// indirectLead is how many of them come in the order of
+	// spanIndirectByFile. The rest are chosen by chainEndsNext, and are the
+	// first to go when the response is over its budget.
+	indirectLead     = 20
 	tier2ExamplesCap = 5
 	// blastTestExamplesCap bounds the affected-test sample kept when a
 	// response must be trimmed to fit a token budget. tests_affected_count
@@ -54,9 +60,9 @@ const (
 // file, because the enemy here is intra-file decomposition chains — the
 // engine's capResults analog keys on the call-site file, equivalent in
 // practice). Pass 1 keeps, in original order, each hop whose file is not
-// already represented (by ANY direct caller — a coarse seed: some of those
-// files may themselves fall past the direct enumeration cap — or an earlier
-// pick); pass 2 appends the deferred same-file hops in original order. On a
+// already shown (by ANY direct caller — a coarse seed: some of those files
+// may themselves fall past the direct enumeration cap — by affected_tests, or
+// by an earlier pick); pass 2 appends the deferred same-file hops in original order. On a
 // hub whose traversal yields 20+ intra-file decomposition chains (Foo.run
 // via Foo._helper, the direct caller's own file) before any cross-file
 // dependent, the cross-file hops are the only reach the indirect tier adds
@@ -67,9 +73,9 @@ const (
 // passes and claims no file: it sits in the same file as the real dependent
 // it leads to, and must not push that dependent past the cap.
 // Deterministic: every pass preserves the engine's order.
-func spanIndirectByFile(hops []blast.CallerHop, directCallers []model.Symbol) []blast.CallerHop {
-	seen := make(map[int64]bool, len(directCallers)+len(hops))
-	for _, d := range directCallers {
+func spanIndirectByFile(hops []blast.CallerHop, shown []model.Symbol) []blast.CallerHop {
+	seen := make(map[int64]bool, len(shown)+len(hops))
+	for _, d := range shown {
 		seen[d.FileID] = true
 	}
 	ordered := make([]blast.CallerHop, 0, len(hops))
@@ -87,6 +93,39 @@ func spanIndirectByFile(hops []blast.CallerHop, directCallers []model.Symbol) []
 		ordered = append(ordered, hop)
 	}
 	return append(append(ordered, deferred...), plumbing...)
+}
+
+// chainEndsNext reorders what comes after the lead: production before tests,
+// then callers that no production code in the list calls. Such a caller is
+// where a chain starts (a controller, a job, a command) or where the walk
+// stopped, and its row names the step below it as well: two callers for the
+// price of one.
+func chainEndsNext(hops []blast.CallerHop, files FileLookup) []blast.CallerHop {
+	if len(hops) <= indirectLead {
+		return hops
+	}
+	isTest := func(hop blast.CallerHop) bool {
+		path, _ := files(hop.Symbol.FileID)
+		return IsTestPath(path)
+	}
+	called := make(map[int64]bool, len(hops))
+	for _, hop := range hops {
+		if !isTest(hop) {
+			called[hop.Via.ID] = true
+		}
+	}
+	rank := func(hop blast.CallerHop) int {
+		n := 0
+		if isTest(hop) {
+			n = 2
+		}
+		if called[hop.Symbol.ID] || extract.IsSyntheticQualified(hop.Symbol.Qualified) {
+			n++
+		}
+		return n
+	}
+	slices.SortStableFunc(hops[indirectLead:], func(a, b blast.CallerHop) int { return rank(a) - rank(b) })
+	return hops
 }
 
 // clearRetainedString builds a shed step for one string enrichment field.
@@ -142,7 +181,8 @@ func shedRetainedField(resp *BlastResponse, budget int, strip func(*BlastRetaine
 // (total_affected, tests_affected_count, references.count) are never
 // reduced — only the enumerated lists shrink — so the headline answer
 // stays truthful and reachable even when the body is capped. Any trim
-// sets Truncated. A non-positive budget disables trimming.
+// sets Truncated. A non-positive budget disables trimming. The last hidden
+// holder may sit just past the budget: see keepOneHolder.
 //
 // Applied on the MCP path only — the token budget is an LLM-context
 // concern. The CLI emits the full (untrimmed) response for piping to
@@ -155,26 +195,27 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	if budget <= 0 {
 		return
 	}
+	// 0. A later page of the ring is asked for its hidden holders. The holders
+	// by field came with the first page and can fill the budget twice over.
+	if resp.RetainedOffset > 0 && !resp.hasViews && estimateBlastWireTokens(resp) > budget && len(resp.AffectedViaComposition) > 0 {
+		resp.AffectedViaComposition = nil
+		resp.Truncated = true
+	}
 	// 1. Affected-test sample: tests_affected_count carries the real total.
 	if estimateBlastWireTokens(resp) > budget && len(resp.AffectedTests) > blastTestExamplesCap {
 		resp.AffectedTests = resp.AffectedTests[:blastTestExamplesCap]
 		resp.Truncated = true
 	}
 	// 2. Call-site snippets are supporting detail; a caller's identity is
-	// the decision-relevant signal for "what breaks?". Shed snippets before
-	// dropping any caller, so more callers survive within the same budget.
-	if estimateBlastWireTokens(resp) > budget {
-		stripped := false
-		for i := range resp.DirectCallers {
-			if resp.DirectCallers[i].CallSite != nil {
-				resp.DirectCallers[i].CallSite = nil
-				stripped = true
-			}
-		}
-		if stripped {
-			resp.Truncated = true
-		}
+	// the decision-relevant signal for "what breaks?". Those of tests go before
+	// any caller does, the rest before any that is not an extra: the indirect
+	// callers past the lead only fill the room that is left.
+	shedCallSites(resp, budget, func(c BlastCaller) bool { return IsTestPath(c.File) })
+	for len(resp.IndirectCallers) > indirectLead && estimateBlastWireTokens(resp) > budget {
+		resp.IndirectCallers = resp.IndirectCallers[:len(resp.IndirectCallers)-1]
+		resp.Truncated = true
 	}
+	shedCallSites(resp, budget, func(BlastCaller) bool { return true })
 	// 3. Indirect callers are a weaker signal than direct callers.
 	for estimateBlastWireTokens(resp) > budget && len(resp.IndirectCallers) > 0 {
 		n := len(resp.IndirectCallers)
@@ -218,7 +259,8 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	// self-evident from count > len(entries): and the paging sentence is
 	// re-rendered over the survivors, so a shed page still names the offset
 	// that resumes it. Budget pressure moves the page boundary; it never
-	// makes the ring end silently.
+	// makes the ring end silently. One row stays, or the next page would
+	// start where this one did.
 	// The sentence is re-rendered INSIDE the loop so every estimate prices
 	// the disclosure it will actually ship with; deferring it to after the
 	// loop would grow the response past the fit the loop just found.
@@ -226,7 +268,7 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	if resp.hasViews {
 		limit = fitViews(resp, budget)
 	} else {
-		shedRetainedRows(resp, budget, 0)
+		limit += keepOneHolder(resp, budget)
 	}
 	// 8. Direct callers last; keep at least one. total_affected still
 	// reports how many exist beyond what is shown.
@@ -235,8 +277,7 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 		resp.DirectCallers = resp.DirectCallers[:n-trimStep(n-1)]
 		resp.Truncated = true
 	}
-	// 9. The certain views go last. One row stays, or the next page would
-	// start where this one did.
+	// 9. The certain views go last.
 	if resp.hasViews {
 		shedRetainedRows(resp, limit, 1)
 	}
@@ -244,6 +285,20 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	// "complete" never survives a trim that actually shed dependents.
 	if resp.Completeness != nil {
 		resp.Completeness = blastCompleteness(resp, resp.TotalAffected)
+	}
+}
+
+// shedCallSites drops the snippets of the direct callers that match, when the
+// response is over budget.
+func shedCallSites(resp *BlastResponse, budget int, match func(BlastCaller) bool) {
+	if estimateBlastWireTokens(resp) <= budget {
+		return
+	}
+	for i, c := range resp.DirectCallers {
+		if c.CallSite != nil && match(c) {
+			resp.DirectCallers[i].CallSite = nil
+			resp.Truncated = true
+		}
 	}
 }
 
@@ -392,7 +447,11 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 	// the response stays large for the weakest signal.
 	tier1Count = directTier1
 	tier1Hops := make([]blast.CallerHop, 0, len(r.IndirectCallers))
+	shown := slices.Clone(r.DirectCallers)
 	for _, hop := range r.IndirectCallers {
+		if r.SymbolTiers[hop.Symbol.ID] == blast.TierTests {
+			shown = append(shown, hop.Symbol) // affected_tests names its file
+		}
 		if !hasTiers || r.SymbolTiers[hop.Symbol.ID] == blast.TierBreaks {
 			tier1Hops = append(tier1Hops, hop)
 		} else {
@@ -409,7 +468,7 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 			})
 		}
 	}
-	for _, hop := range spanIndirectByFile(tier1Hops, r.DirectCallers) {
+	for _, hop := range chainEndsNext(spanIndirectByFile(tier1Hops, shown), files) {
 		if tier1Count >= tier1Cap || len(resp.IndirectCallers) >= indirectEnumCap {
 			break
 		}
@@ -622,6 +681,12 @@ func directRelation(r blast.Result, caller int64) string {
 	if r.DirectReferences[caller] {
 		return "references " + r.Symbol.Name
 	}
+	if r.DirectThroughInterface[caller] {
+		return "calls " + r.Symbol.Name + " through an interface"
+	}
+	if r.SymbolTiers[caller] == blast.TierTests {
+		return "tests " + r.Symbol.Name
+	}
 	return "calls " + r.Symbol.Name
 }
 
@@ -641,6 +706,21 @@ func shedRetainedRows(resp *BlastResponse, limit, keep int) {
 		}
 		resolveRetainedPage(resp)
 	}
+}
+
+// keepOneHolder sheds the ring down to its first row at most, and returns the
+// room that row needs beyond the budget. A caller dropped for it could not be
+// asked for again, a holder can.
+func keepOneHolder(resp *BlastResponse, budget int) int {
+	shedRetainedRows(resp, budget, 1)
+	if len(resp.RetainedViaInterfaces) != 1 {
+		return 0
+	}
+	with := estimateBlastWireTokens(resp)
+	bare := *resp
+	bare.RetainedViaInterfaces = nil
+	resolveRetainedPage(&bare)
+	return with - estimateBlastWireTokens(&bare)
 }
 
 // fitViews makes room for SwiftUI views and returns the limit the rest of the

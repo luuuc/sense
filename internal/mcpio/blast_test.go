@@ -845,8 +845,8 @@ func TestBuildBlastResponseIndirectSpansNewFiles(t *testing.T) {
 		DirectCallers: []model.Symbol{{ID: 1, Qualified: "Direct", FileID: 1}},
 		AffectedTests: []string{},
 	}
-	// 22 intra-file hops in the direct caller's file…
-	for i := int64(10); i < 32; i++ {
+	// More intra-file hops in the direct caller's file than the cap holds…
+	for i := int64(100); i < 142; i++ {
 		r.IndirectCallers = append(r.IndirectCallers, blast.CallerHop{
 			Symbol: model.Symbol{ID: i, Qualified: fmt.Sprintf("SameFile%d", i), FileID: 1},
 			Via:    model.Symbol{ID: 1, Qualified: "Direct"},
@@ -881,8 +881,8 @@ func TestBuildBlastResponseIndirectSpansNewFiles(t *testing.T) {
 			t.Errorf("cross-file dependent CrossFile%d must be enumerated (new file beats same-file duplicates)", i)
 		}
 	}
-	if len(resp.IndirectCallers) != 20 {
-		t.Errorf("enumerated indirect = %d, want the full cap of 20", len(resp.IndirectCallers))
+	if len(resp.IndirectCallers) != indirectEnumCap {
+		t.Errorf("enumerated indirect = %d, want the full cap of %d", len(resp.IndirectCallers), indirectEnumCap)
 	}
 }
 
