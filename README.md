@@ -190,7 +190,7 @@ macOS Intel still ships a binary and works, but it requires macOS 10.15 (Catalin
 
 ## Language Support
 
-Sense uses tree-sitter for parsing. It ships with extractors for 14 languages across two tiers:
+Sense uses tree-sitter for parsing. It ships with extractors for 15 languages across two tiers:
 
 **Full tier.** Symbols, calls, inheritance, imports, blast radius, semantic search, and framework-specific inference:
 
@@ -204,6 +204,7 @@ Sense uses tree-sitter for parsing. It ships with extractors for 14 languages ac
 | **PHP** | Laravel (Eloquent relations, container bindings), Symfony (Messenger handlers and event listeners reached from the code that dispatches to them) |
 | **Kotlin** | Spring-style DI read structurally (no Spring-specific model): constructor-injected holders, interface beans reach their callers, Spring Data repositories reach their entity; packages and imports, extension functions, typed receivers |
 | **Java** | Spring-style DI read structurally (no Spring-specific model): injected fields and constructor parameters, interface beans reach their callers, Spring Data repositories reach their entity; packages and imports, typed receivers, call chains |
+| **Svelte** | SvelteKit (route files, `$lib`): component tags, event handlers, stores and template expressions linked to the TypeScript they use |
 | **ERB** | Stimulus, Turbo (cross-language edges to JS controllers) |
 
 **Standard tier.** Symbols, calls, inheritance, imports, blast radius, and semantic search:
