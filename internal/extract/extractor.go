@@ -13,6 +13,8 @@ package extract
 import (
 	"fmt"
 	"maps"
+	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -55,6 +57,7 @@ var languageTiers = map[string]Tier{
 	"swift":      TierStandard,
 	"svelte":     TierFull,
 	"vue":        TierFull,
+	"angular":    TierFull,
 }
 
 // LanguageTier returns the support tier for a language name.
@@ -246,6 +249,17 @@ const (
 	// to the prefixed name, bound when one registration exists
 	// (resolve/component.go). Plumbing, filtered like laravel-binding:*.
 	PrefixVueComponent = "vue-component:"
+	// PrefixNgSelector qualifies a synthetic symbol for the selector of an
+	// Angular component (e.g. "ng-selector:app-row"), with its class as the
+	// receiver. A tag in a template emits a calls edge to the prefixed name, and
+	// the resolver binds it to the class. Plumbing, filtered like
+	// vue-component:*.
+	PrefixNgSelector = "ng-selector:"
+	// PrefixNgTemplate qualifies a synthetic symbol for a template in a file of
+	// its own (e.g. "ng-template:src/cart.component.html"). The component calls
+	// it, and it calls what the template uses (extract/angular,
+	// resolve/angular.go). Plumbing, filtered like vue-component:*.
+	PrefixNgTemplate = "ng-template:"
 )
 
 // syntheticPrefixes is the canonical set of reserved qualified-name prefixes for
@@ -279,6 +293,8 @@ var syntheticPrefixes = []string{
 	PrefixMediator,
 	PrefixSymfonyDispatch,
 	PrefixVueComponent,
+	PrefixNgSelector,
+	PrefixNgTemplate,
 }
 
 // IsSyntheticQualified reports whether a fully-qualified name belongs to a
@@ -738,6 +754,23 @@ func ForExtension(ext string) Extractor {
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	return byExt[strings.ToLower(ext)]
+}
+
+// ForFile returns the extractor of a file by its name: the longest extension
+// wins, so cart.component.html may be read where other HTML is not. Nil means
+// the file is skipped.
+func ForFile(name string) Extractor {
+	name = path.Base(filepath.ToSlash(name))
+	for {
+		dot := strings.IndexByte(name, '.')
+		if dot < 0 {
+			return nil
+		}
+		if e := ForExtension(name[dot:]); e != nil {
+			return e
+		}
+		name = name[dot+1:]
+	}
 }
 
 // Extensions returns every registered file extension, sorted.

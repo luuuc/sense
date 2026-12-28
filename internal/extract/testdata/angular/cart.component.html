@@ -1,0 +1,10 @@
+<app-header [title]="title"></app-header>
+@if (total$ | async; as total) {
+  <p>{{ total | currency: code }}</p>
+}
+@for (row of rows(); track row.id) {
+  <app-row [row]="row" (picked)="pick(row, $event)"></app-row>
+} @empty {
+  <p>{{ "empty" | i18n }}</p>
+}
+<form #f="ngForm" (ngSubmit)="submit(f.value)"></form>

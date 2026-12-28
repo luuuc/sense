@@ -120,6 +120,9 @@ func (w *walker) declaredType(annotation, value *sitter.Node) string {
 		}
 		return ""
 	}
+	if typ := w.injected(value); typ != "" {
+		return typ
+	}
 	return w.newTarget(value)
 }
 

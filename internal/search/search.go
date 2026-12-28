@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -389,10 +390,26 @@ func (e *Engine) enrichResults(ctx context.Context, opts Options, fused []Result
 	return fused, nil
 }
 
+// plumbing holds the prefixes finalizeResults drops.
+var plumbing = []string{
+	extract.PrefixRubyCore,
+	extract.PrefixRoute,
+	extract.PrefixDjangoRelated,
+	extract.PrefixLaravelBinding,
+	extract.PrefixLaravelListen,
+	extract.PrefixLaravelMiddleware,
+	extract.PrefixNestProvider,
+	extract.PrefixMediator,
+	extract.PrefixSymfonyDispatch,
+	extract.PrefixVueComponent,
+	extract.PrefixNgSelector,
+	extract.PrefixNgTemplate,
+}
+
 // finalizeResults applies the min_score filter and limit, dropping synthetic
 // plumbing symbols (ruby-core:Struct / ruby-core:Data, route helpers,
 // django-related:* accessors, laravel-binding:*, nest-provider:* and
-// mediator:*, symfony-dispatch:* and vue-component:* bindings,
+// mediator:*, symfony-dispatch:*, vue-component:*, ng-selector:* and ng-template:* bindings,
 // emitted only so edges resolve) here - the
 // single chokepoint every retrieval leg funnels through, so they are never
 // user-facing. Deliberately NOT the full IsSyntheticQualified set: i18n:*
@@ -403,16 +420,7 @@ func finalizeResults(opts Options, fused []Result) []Result {
 		if r.Score < opts.MinScore {
 			continue
 		}
-		if strings.HasPrefix(r.Qualified, extract.PrefixRubyCore) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixRoute) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixDjangoRelated) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixLaravelBinding) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixLaravelListen) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixLaravelMiddleware) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixNestProvider) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixMediator) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixSymfonyDispatch) ||
-			strings.HasPrefix(r.Qualified, extract.PrefixVueComponent) {
+		if slices.ContainsFunc(plumbing, func(prefix string) bool { return strings.HasPrefix(r.Qualified, prefix) }) {
 			continue
 		}
 		results = append(results, r)

@@ -76,6 +76,13 @@ type Index struct {
 	// tsFiles maps a TS/JS file's repo-relative path to its file id, for the
 	// import-path lane (typescript.go). Built in NewIndex from TS/JS symbols.
 	tsFiles map[string]int64
+	// tsClasses holds the TS/JS classes and interfaces by symbol id, and
+	// tsParents the ids of their direct parents; see AddTSParent.
+	tsClasses map[int64]model.SymbolRef
+	tsParents map[int64][]int64
+	// angularClasses names the classes of each Angular component file; see
+	// angular.go.
+	angularClasses map[int64][]string
 	// components holds the symbols of component files; see component.go.
 	components componentFiles
 	// tsModules is the bare-specifier module table (tsconfig aliases,
@@ -116,6 +123,9 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		fileDir:         make(map[int64]string),
 		dirGoPackages:   make(map[string]map[string]bool),
 		tsFiles:         make(map[string]int64),
+		angularClasses:  make(map[int64][]string),
+		tsClasses:       make(map[int64]model.SymbolRef),
+		tsParents:       make(map[int64][]int64),
 		components:      componentFiles{names: map[int64]string{}, byQualified: map[string][]model.SymbolRef{}},
 		nextRoutes:      make(map[string][]nextRoute),
 		rustFiles:       make(map[string]int64),
@@ -158,6 +168,7 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		if isTSJSLanguage(r.Language) && r.Path != "" {
 			ix.tsFiles[filepath.ToSlash(r.Path)] = r.FileID
 			ix.addNextRoute(r)
+			ix.addTSClass(r)
 		}
 		if r.Language == "rust" && r.Path != "" {
 			ix.rustFiles[filepath.ToSlash(r.Path)] = r.FileID
@@ -398,6 +409,9 @@ func (ix *Index) resolveMarked(req *Request) (r Result, ok, handled bool) {
 		return r, ok, true
 	}
 	if r, ok, handled = ix.resolveRegisteredComponent(*req); handled {
+		return r, ok, true
+	}
+	if r, ok, handled = ix.resolveAngular(*req); handled {
 		return r, ok, true
 	}
 	return ix.resolveGoChain(req)

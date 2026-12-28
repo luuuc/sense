@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	"golang.org/x/sync/errgroup"
@@ -32,8 +31,7 @@ type parseOpts struct {
 // previously-indexed generated file is still evicted rather than kept as a
 // cached row.
 func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) *fileResult {
-	ext := strings.ToLower(filepath.Ext(path))
-	ex := extract.ForExtension(ext)
+	ex := extract.ForFile(path)
 	if ex == nil {
 		return nil
 	}

@@ -117,6 +117,7 @@ func extractAll(tree *sitter.Tree, source []byte, filePath string, emit extract.
 	if len(w.imports) > 0 {
 		w.emit = importAnnotator{Emitter: emit, imports: w.imports}
 	}
+	w.angular = w.isAngularFile()
 	w.collectExports(tree.RootNode())
 	w.collectModuleConstants(tree.RootNode())
 	if err := w.walk(tree.RootNode(), nil); err != nil {
@@ -126,6 +127,9 @@ func extractAll(tree *sitter.Tree, source []byte, filePath string, emit extract.
 		return err
 	}
 	if err := w.emitProviderSwaps(tree.RootNode()); err != nil {
+		return err
+	}
+	if err := w.emitRoutes(tree.RootNode()); err != nil {
 		return err
 	}
 	if err := w.emitRegistrations(tree.RootNode()); err != nil {
@@ -160,6 +164,8 @@ type walker struct {
 	imports map[string]importBinding
 	// moduleNames holds the functions and constants declared at module level.
 	moduleNames map[string]bool
+	// angular says the file uses Angular; see angular.go.
+	angular bool
 }
 
 // walk dispatches one node to its symbol/edge handler by kind. The
@@ -712,6 +718,11 @@ func (w *walker) walkBodyEdges(body *sitter.Node, sourceQualified string) error 
 	}); err != nil {
 		return err
 	}
+	if w.angular {
+		if err := w.emitAngularUses(body, sourceQualified, locals); err != nil {
+			return err
+		}
+	}
 	return w.emitConstRefs(body, sourceQualified)
 }
 
@@ -949,9 +960,16 @@ func (w *walker) walkClassBody(n *sitter.Node, methodScope []string, classQualif
 			continue
 		}
 		switch child.Kind() {
-		case "method_definition":
+		case "method_definition", "abstract_method_signature":
 			if err := w.handleMethod(child, methodScope); err != nil {
 				return err
+			}
+		case "public_field_definition":
+			// `abstract flag$: (key: string) => Observable<boolean>` is a method too.
+			if n.Kind() == "abstract_class_declaration" && isFunctionSlot(child) {
+				if err := w.handleMethod(child, methodScope); err != nil {
+					return err
+				}
 			}
 		case "field_definition":
 			if w.stimulusName != "" {
@@ -961,7 +979,17 @@ func (w *walker) walkClassBody(n *sitter.Node, methodScope []string, classQualif
 			}
 		}
 	}
+	if w.angular {
+		return w.emitAngularClass(n, classQualified)
+	}
 	return nil
+}
+
+// isFunctionSlot reports whether a field has a function for its type and no
+// value.
+func isFunctionSlot(field *sitter.Node) bool {
+	typ := field.ChildByFieldName("type")
+	return typ != nil && field.ChildByFieldName("value") == nil && typ.NamedChildCount() > 0 && typ.NamedChild(0).Kind() == "function_type"
 }
 
 func snakeToPascal(s string) string {

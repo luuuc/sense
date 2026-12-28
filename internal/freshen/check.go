@@ -146,7 +146,7 @@ func (c *Checker) compare() (*tree.Diff, error) {
 	}
 	diff, err := tree.Check(c.root, c.state, tree.Options{
 		Key:     treeKey(c.config.Scan.MaxFileSizeKB),
-		Source:  func(rel string) bool { return extract.ForExtension(filepath.Ext(rel)) != nil },
+		Source:  func(rel string) bool { return extract.ForFile(rel) != nil },
 		Matcher: c.loadMatcher,
 	})
 	if err != nil {

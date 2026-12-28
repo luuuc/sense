@@ -50,6 +50,17 @@ func TestDetectFrameworksPackageJSON(t *testing.T) {
 	}
 }
 
+// "angular" is AngularJS, the framework before Angular.
+func TestDetectFrameworksAngular(t *testing.T) {
+	for pkg, want := range map[string]int{"@angular/core": 1, "angular": 0} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "package.json"), `{"dependencies": {"`+pkg+`": "20.0.0"}}`)
+		if fw := detectFrameworks(dir); len(fw) != want {
+			t.Errorf("%s: frameworks = %v, want %d", pkg, fw, want)
+		}
+	}
+}
+
 func TestDetectFrameworksGoMod(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "go.mod"), `

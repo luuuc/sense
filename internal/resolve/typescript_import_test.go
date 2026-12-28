@@ -249,3 +249,30 @@ func TestTypeScriptReexportEdgesAreDropped(t *testing.T) {
 		t.Errorf("imports edge bound to %+v, want dropped", r)
 	}
 }
+
+// An abstract I18n and the I18n that implements it have the same name. The one
+// that is imported says whose parents have the method, and a loop of parents
+// ends.
+func TestTypeScriptInheritedMethodIsTheImportedClasss(t *testing.T) {
+	ts := func(id int64, qualified string, kind model.SymbolKind, file int64, path string) model.SymbolRef {
+		return model.SymbolRef{ID: id, Qualified: qualified, Kind: kind, FileID: file, Path: path, Language: "typescript"}
+	}
+	ix := resolve.NewIndex([]model.SymbolRef{
+		ts(1, "I18n", model.KindClass, 10, "lib/i18n.ts"),
+		ts(2, "Translation", model.KindClass, 20, "lib/translation.ts"),
+		ts(3, "Translation.t", model.KindMethod, 20, "lib/translation.ts"),
+		ts(4, "I18n", model.KindClass, 30, "app/i18n.ts"),
+		ts(5, "I18n.t", model.KindMethod, 30, "app/i18n.ts"),
+		ts(6, "Page.render", model.KindMethod, 40, "app/page.ts"),
+	})
+	ix.AddTSParent(1, 2)
+	ix.AddTSParent(2, 1)
+	ix.AddTSParent(1, 99) // not a TypeScript class
+	r, ok := ix.Resolve(tsImportReq("I18n.t", "./lib/i18n", "I18n.t"))
+	if !ok || r.SymbolID != 3 || r.Confidence != 1.0 {
+		t.Errorf("I18n.t = %+v ok=%v, want Translation.t at 1.0", r, ok)
+	}
+	if r, ok := ix.Resolve(tsImportReq("I18n.gone", "./lib/i18n", "I18n.gone")); ok {
+		t.Errorf("a method no parent has is bound to %+v", r)
+	}
+}
