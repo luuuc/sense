@@ -155,7 +155,7 @@ func TestIndexCaveatUnchangedForOtherLanguages(t *testing.T) {
 // rule. Entries leave this list as their stack gets benched; nothing is added without
 // a decision, because TestCaveatCoversEveryRegisteredLanguage fails otherwise.
 var languagesWithoutCaveatYet = map[string]bool{
-	"c": true, "cpp": true, "csharp": true, "erb": true, "rust": true, "scala": true,
+	"c": true, "cpp": true, "csharp": true, "dart": true, "erb": true, "rust": true, "scala": true,
 	"swift":   true,
 	"angular": true, // its files hold templates, and no answer names a symbol of one
 }

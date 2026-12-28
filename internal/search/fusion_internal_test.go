@@ -274,7 +274,7 @@ func TestIsTestSymbol(t *testing.T) {
 }
 
 func TestIsTestPath(t *testing.T) {
-	for _, p := range []string{"internal/dead/dead_test.go", "spec/models/user_spec.rb", "test/foo.rb", "app/__tests__/x.js", "internal/scan/testdata/x.go"} {
+	for _, p := range []string{"internal/dead/dead_test.go", "spec/models/user_spec.rb", "test/foo.rb", "app/__tests__/x.js", "internal/scan/testdata/x.go", "integration_test/robots/home_robot.dart"} {
 		if !isTestPath(p) {
 			t.Errorf("isTestPath(%q) = false, want true", p)
 		}

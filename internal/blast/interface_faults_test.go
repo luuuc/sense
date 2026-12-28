@@ -44,6 +44,10 @@ func TestWalkThroughInterfacesReportsFailure(t *testing.T) {
 	if err := next.expandOneHop(context.Background(), db, 1, opts); err == nil {
 		t.Error("a failed hop was swallowed")
 	}
+	last := &bfsState{visited: map[int64]int{2: opts.MaxHops}, pathConf: map[int64]float64{2: 1}}
+	if err := last.countBeyond(context.Background(), db, opts); err == nil {
+		t.Error("a failed count past the hop limit was swallowed")
+	}
 }
 
 // The same for each read a walk makes, on a database that answers the others.
@@ -70,6 +74,9 @@ func TestWalkReportsEachFailedRead(t *testing.T) {
 		"the next caller":           {hop, blastRowsNext, expand},
 		"inherited calls": {inherited, blastRowsNone, func() error {
 			return (&bfsState{overrides: overrides}).expandOneHop(ctx, db, 1, opts)
+		}},
+		"interfaces during a whole walk": {interfaces, blastRowsNone, func() error {
+			return (&bfsState{visited: map[int64]int{class.ID: 0}}).walk(ctx, db, opts)
 		}},
 		"inherited calls through an interface": {inherited, blastRowsNone, func() error {
 			return (&bfsState{overrides: overrides}).walkThroughInterfaces(ctx, db, opts, false)

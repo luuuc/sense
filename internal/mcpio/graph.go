@@ -862,9 +862,11 @@ func IsTestPath(path string) bool {
 		strings.Contains(path, "/tests/") ||
 		strings.Contains(path, "/testdata/") ||
 		strings.Contains(path, "/spec/") ||
+		strings.Contains(path, "/integration_test/") ||
 		strings.HasPrefix(path, "test/") ||
 		strings.HasPrefix(path, "tests/") ||
-		strings.HasPrefix(path, "spec/") {
+		strings.HasPrefix(path, "spec/") ||
+		strings.HasPrefix(path, "integration_test/") {
 		return true
 	}
 	base := path

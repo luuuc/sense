@@ -328,16 +328,25 @@ type GraphMetrics struct {
 type BlastResponse struct {
 	Symbol string `json:"symbol"`
 	// OtherMatches is GraphResponse's.
-	OtherMatches        []string        `json:"other_matches,omitempty"`
-	Risk                string          `json:"risk"`
-	RiskFactors         []string        `json:"risk_factors"`
-	DirectCallers       []BlastCaller   `json:"direct_callers"`
-	IndirectCallers     []BlastIndirect `json:"indirect_callers"`
-	AffectedTests       []string        `json:"affected_tests"`
-	AffectedSymbols     int             `json:"affected_symbols"`
-	AffectedFiles       int             `json:"affected_files"`
-	GraphEdgesTraversed int             `json:"graph_edges_traversed"`
-	TotalAffected       int             `json:"total_affected"`
+	OtherMatches    []string        `json:"other_matches,omitempty"`
+	Risk            string          `json:"risk"`
+	RiskFactors     []string        `json:"risk_factors"`
+	DirectCallers   []BlastCaller   `json:"direct_callers"`
+	IndirectCallers []BlastIndirect `json:"indirect_callers"`
+	// IndirectRest names the indirect callers past the enumeration cap, as
+	// "Symbol:line" under their file. A response over its budget drops them
+	// first.
+	IndirectRest map[string][]string `json:"indirect_callers_rest,omitempty"`
+	// BeyondMaxHops counts the callers one hop past max_hops, where the walk
+	// stopped; maxHops is that limit.
+	BeyondMaxHops       int `json:"beyond_max_hops,omitempty"`
+	maxHops             int
+	capped              bool     // the walk reached more callers than one answer keeps
+	AffectedTests       []string `json:"affected_tests"`
+	AffectedSymbols     int      `json:"affected_symbols"`
+	AffectedFiles       int      `json:"affected_files"`
+	GraphEdgesTraversed int      `json:"graph_edges_traversed"`
+	TotalAffected       int      `json:"total_affected"`
 
 	// DirectCallersByArea groups EVERY direct caller by its file's
 	// directory, e.g. {"app/models": 40, "app/jobs": 18}. It is computed

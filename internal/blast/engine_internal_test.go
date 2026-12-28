@@ -375,6 +375,7 @@ func TestIsTestPathLocalCopy(t *testing.T) {
 		want bool
 	}{
 		{"internal/foo/foo_test.go", true},
+		{"integration_test/robots/home_robot.dart", true},
 		{"src/app.test.ts", true},
 		{"test/helpers.rb", true},
 		{"tests/unit/auth.py", true},

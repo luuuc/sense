@@ -36,11 +36,11 @@ func (h *harness) check(files []*storedFile) []int64 {
 }
 
 // canCompare reports whether the links of f can be told from its references
-// alone. Swift picks among several links to one symbol, and extensions find
+// alone. Swift and Dart pick among several links to one symbol, and extensions find
 // their type late; a Go embedding decides on the links of the whole update; and
 // a link without a line looks like one a later pass wrote.
 func canCompare(f *storedFile) bool {
-	return f.fr.Language != "swift" && !slices.ContainsFunc(f.refs, func(pe pendingEdge) bool {
+	return f.fr.Language != "swift" && f.fr.Language != "dart" && !slices.ContainsFunc(f.refs, func(pe pendingEdge) bool {
 		return pe.Line == nil || f.fr.Language == "go" && pe.Kind == model.EdgeIncludes
 	})
 }

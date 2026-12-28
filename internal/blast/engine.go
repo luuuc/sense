@@ -191,6 +191,13 @@ type Result struct {
 	IndirectCallers []CallerHop
 	AffectedTests   []string
 	TotalAffected   int
+	// BeyondMaxHops counts the callers one hop past MaxHops, where the walk
+	// stopped. Zero for a walk that ran out of callers by itself.
+	BeyondMaxHops int
+	MaxHops       int
+	// Capped says the walk reached more callers than MaxResults keeps: going
+	// further would trade the callers listed for others.
+	Capped bool
 	// DirectTemporalIDs tracks which direct callers were reached via
 	// a temporal edge. Keyed by symbol ID.
 	DirectTemporalIDs map[int64]bool
@@ -423,6 +430,9 @@ func Compute(ctx context.Context, db *sql.DB, symbolIDs []int64, opts Options) (
 		IndirectCallers:          indirectCallers,
 		AffectedTests:            affectedTests,
 		TotalAffected:            totalAffectedCount,
+		BeyondMaxHops:            state.beyond,
+		MaxHops:                  opts.MaxHops,
+		Capped:                   totalAffectedCount > opts.MaxResults,
 		EdgesTraversed:           state.edgesTraversed,
 		SubjectHasCallees:        hasCallees,
 		ViewReached:              viewReached,
@@ -618,6 +628,8 @@ type bfsState struct {
 	fanIn          map[int64]int
 	truncated      bool
 	edgesTraversed int
+	// beyond counts the callers the hop limit kept the walk from.
+	beyond int
 }
 
 // withDefaults fills the zero-value option fields with their defaults: MaxHops
@@ -759,10 +771,37 @@ func (s *bfsState) walk(ctx context.Context, db *sql.DB, opts Options) error {
 			break
 		}
 	}
-	if err := s.walkThroughInterfaces(ctx, db, opts, false); err != nil || s.reachedProduction(ctx, db) {
+	err := s.walkThroughInterfaces(ctx, db, opts, false)
+	if err == nil && !s.reachedProduction(ctx, db) {
+		err = s.walkThroughInterfaces(ctx, db, opts, true)
+	}
+	if err != nil {
 		return err
 	}
-	return s.walkThroughInterfaces(ctx, db, opts, true)
+	return s.countBeyond(ctx, db, opts)
+}
+
+// countBeyond counts the callers of what the walk reached at its last hop:
+// the ones the hop limit kept it from.
+func (s *bfsState) countBeyond(ctx context.Context, db *sql.DB, opts Options) error {
+	var last []int64
+	for id, at := range s.visited {
+		// The walk never goes on from what a test or a co-change led to.
+		if kind := s.visitedKind[id]; at == opts.MaxHops && kind != "temporal" && kind != "tests" {
+			last = append(last, id)
+		}
+	}
+	if len(last) == 0 {
+		return nil
+	}
+	slices.Sort(last)
+	pairs, err := expandFrontier(ctx, db, last)
+	if err != nil {
+		return fmt.Errorf("blast: past hop %d: %w", opts.MaxHops, err)
+	}
+	_, order := s.groupBySource(pairs, opts)
+	s.beyond = len(dropTestFileIDs(ctx, db, order, opts.IncludeTests))
+	return nil
 }
 
 // reachedProduction reports whether the walk found anything outside tests.

@@ -55,6 +55,7 @@ var languageTiers = map[string]Tier{
 	"php":        TierFull,
 	"scala":      TierStandard,
 	"swift":      TierStandard,
+	"dart":       TierStandard,
 	"svelte":     TierFull,
 	"vue":        TierFull,
 	"angular":    TierFull,
@@ -641,6 +642,39 @@ type JavaMember struct {
 // Returning an error aborts extraction.
 type JavaHarvestEmitter interface {
 	JavaMember(m JavaMember) error
+}
+
+// DartFile is what other Dart files can reach through this one. A type is
+// written with its arguments, "Map<String,Order>"; the value of a member or
+// variable is a chain (extract/dart/code.go), "" when nothing tells its type.
+type DartFile struct {
+	Imports []string          `json:"i,omitempty"`
+	Exports []string          `json:"e,omitempty"`
+	Parts   []string          `json:"p,omitempty"`
+	PartOf  string            `json:"o,omitempty"`
+	Types   []DartType        `json:"t,omitempty"`
+	Vars    map[string]string `json:"v,omitempty"` // and what a function returns
+}
+
+// DartType is a type a file declares, or what an Extension adds to one.
+type DartType struct {
+	Name      string   `json:"n"`
+	Extension bool     `json:"x,omitempty"`
+	Params    []string `json:"a,omitempty"` // "T", or "T:Order" for one with a bound
+	Supers    []string `json:"s,omitempty"` // mixins and superclass, the one whose members win first
+	// Interfaces are the types it has the members of without their code: those
+	// it implements, and those a mixin is `on`.
+	Interfaces []string          `json:"i,omitempty"`
+	Members    map[string]string `json:"m,omitempty"`
+	Alias      string            `json:"l,omitempty"` // the type a typedef stands for
+}
+
+// DartHarvestEmitter is an optional Emitter extension for streaming what the
+// resolver follows a Dart chain over. It is called once per file.
+//
+// Returning an error aborts extraction.
+type DartHarvestEmitter interface {
+	DartFile(f DartFile) error
 }
 
 // GoField is a field of a Go struct and the type it is declared as, without its

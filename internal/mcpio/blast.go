@@ -3,6 +3,7 @@ package mcpio
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -211,6 +212,7 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	// any caller does, the rest before any that is not an extra: the indirect
 	// callers past the lead only fill the room that is left.
 	shedCallSites(resp, budget, func(c BlastCaller) bool { return IsTestPath(c.File) })
+	shedIndirectRest(resp, budget)
 	for len(resp.IndirectCallers) > indirectLead && estimateBlastWireTokens(resp) > budget {
 		resp.IndirectCallers = resp.IndirectCallers[:len(resp.IndirectCallers)-1]
 		resp.Truncated = true
@@ -285,6 +287,25 @@ func ApplyBlastBudget(resp *BlastResponse, budget int) {
 	// "complete" never survives a trim that actually shed dependents.
 	if resp.Completeness != nil {
 		resp.Completeness = blastCompleteness(resp, resp.TotalAffected)
+	}
+}
+
+// addIndirectRest names an indirect caller past the enumeration cap under its
+// file.
+func (resp *BlastResponse) addIndirectRest(file string, caller model.Symbol) {
+	if resp.IndirectRest == nil {
+		resp.IndirectRest = map[string][]string{}
+	}
+	resp.IndirectRest[file] = append(resp.IndirectRest[file], fmt.Sprintf("%s:%d", qualifiedOrName(caller), caller.LineStart))
+}
+
+// shedIndirectRest drops the callers named by file, the last file first, while
+// the response is over budget.
+func shedIndirectRest(resp *BlastResponse, budget int) {
+	files := slices.Sorted(maps.Keys(resp.IndirectRest))
+	for i := len(files) - 1; i >= 0 && estimateBlastWireTokens(resp) > budget; i-- {
+		delete(resp.IndirectRest, files[i])
+		resp.Truncated = true
 	}
 }
 
@@ -469,12 +490,13 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		}
 	}
 	for _, hop := range chainEndsNext(spanIndirectByFile(tier1Hops, shown), files) {
-		if tier1Count >= tier1Cap || len(resp.IndirectCallers) >= indirectEnumCap {
-			break
-		}
 		var file string
 		if path, ok := files(hop.Symbol.FileID); ok {
 			file = path
+		}
+		if tier1Count >= tier1Cap || len(resp.IndirectCallers) >= indirectEnumCap {
+			resp.addIndirectRest(file, hop.Symbol)
+			continue
 		}
 		resp.IndirectCallers = append(resp.IndirectCallers, BlastIndirect{
 			Symbol:      qualifiedOrName(hop.Symbol),
@@ -578,6 +600,7 @@ func BuildBlastResponseSeen(ctx context.Context, r blast.Result, files FileLooku
 		EstimatedFileReadsAvoided: uniqueFiles,
 		EstimatedTokensSaved:      uniqueFiles * AvgTokensPerFile,
 	}
+	resp.BeyondMaxHops, resp.maxHops, resp.capped = r.BeyondMaxHops, r.MaxHops, r.Capped
 	resp.Completeness = blastCompleteness(&resp, r.TotalAffected)
 	return resp
 }
@@ -896,6 +919,9 @@ func blastCompleteness(resp *BlastResponse, totalAffected int) *Completeness {
 	// than were enumerated (or collapsed as already-seen), the response is
 	// partial even when total_affected happens to match.
 	capped := sumAreas(resp.DirectCallersByArea) > len(resp.DirectCallers)+seenCollapsed
+	if resp.BeyondMaxHops > 0 {
+		return &Completeness{Verdict: "partial", Resolved: enumerated, Hidden: hidden, Advice: beyondAdvice(resp) + retainedAdvice(resp)}
+	}
 	if hidden > 0 || capped {
 		return &Completeness{
 			Verdict:  "partial",
@@ -940,7 +966,21 @@ func countDistinctEnumerated(resp *BlastResponse) int {
 	for _, c := range resp.AffectedViaComposition {
 		add(c.Symbol)
 	}
+	for _, names := range resp.IndirectRest {
+		unnamed += len(names)
+	}
 	return len(seen) + unnamed
+}
+
+// beyondAdvice says the hop limit stopped the walk, and how to go on. A higher
+// limit helps only while one answer keeps every caller: past that, the callers
+// further up would take the place of the ones listed.
+func beyondAdvice(resp *BlastResponse) string {
+	stopped := fmt.Sprintf("Stopped at %d hops: at least %d more callers are one hop further, and total_affected counts neither them nor what calls them.", resp.maxHops, resp.BeyondMaxHops)
+	if resp.capped {
+		return stopped + " One answer cannot hold more: run sense_blast on the callers listed last for what is above them."
+	}
+	return fmt.Sprintf("%s Call again with max_hops: %d.", stopped, 10*resp.maxHops)
 }
 
 // retainedAdvice states what the caller-union verdict structurally cannot: the

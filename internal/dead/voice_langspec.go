@@ -36,6 +36,7 @@ type langspecVoice struct{ lang string }
 var langspecDeadEligible = map[string]bool{
 	"java":   true,
 	"kotlin": true,
+	"dart":   true,
 }
 
 // langspecDynamic names the langspec languages whose privacy is not a sound
