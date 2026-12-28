@@ -650,3 +650,15 @@ func TestIsFunctionOrClassValue(t *testing.T) {
 		done()
 	}
 }
+
+// An arrow function without braces is its one expression.
+func TestArrowBodyThatIsACall(t *testing.T) {
+	r := parseTSX(t, `import { Card } from "./card";
+export const load = () => fetchItems();
+export const build = () => new Store();
+export const View = () => <Card />;
+`, "view.tsx")
+	wantCalls(t, r, "load", "fetchItems")
+	wantCalls(t, r, "build", "Store")
+	wantCalls(t, r, "View", "Card")
+}
