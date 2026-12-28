@@ -208,6 +208,9 @@ func (w *walker) handleExportStatement(n *sitter.Node, scope []string) error {
 		if err := w.walkDefaultExportChildren(n, scope); err != nil {
 			return err
 		}
+		if err := w.emitForwardedDefault(n); err != nil {
+			return err
+		}
 	}
 	if modulePath := reexportSource(n, w.source); modulePath != "" {
 		return w.handleReexport(n, modulePath)

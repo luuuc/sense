@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/luuuc/sense/internal/ignore"
@@ -126,4 +128,48 @@ func TestTSBarrelEditReplacesItsForwards(t *testing.T) {
 	if n != 0 {
 		t.Errorf("stale barrel forward still binds run -> Helper in %s at 1.0", helperFile)
 	}
+}
+
+// `import Button from './Button'; export default Button` passes a component on.
+// The folder's importer may call it anything, and so may a barrel above it.
+func TestDefaultExportOfAnImportIsForwarded(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"ui/button/Button.ts":  "export default function Button() {}\nexport const size = () => 1\n",
+		"ui/button/index.ts":   "import Button from './Button'\nexport default Button\n",
+		"ui/index.ts":          "export { default as UiButton } from './button'\nexport * from './button'\nexport * from './card'\nexport { default as UiCard } from './card'\n",
+		"ui/card/index.ts":     "export { default } from './Card'\n",
+		"ui/card/Card.ts":      "import { size } from '../button/Button'\nexport default function UiCard() { size() }\n",
+		"other/a.ts":           "export function Button() {}\nexport function UiButton() {}\nexport function UiCard() {}\nexport function Nothing() {}\n",
+		"other/b.ts":           "export function Nothing() {}\n",
+		"app/barrel.ts":        "import { UiButton } from '../ui'\nexport const viaBarrel = () => UiButton()\n",
+		"app/card.ts":          "import { UiCard } from '../ui'\nexport const viaDefault = () => UiCard()\n",
+		"app/folder.ts":        "import Button from '../ui/button'\nexport const viaFolder = () => Button()\n",
+		"app/not_a_default.ts": "import { Nothing } from '../ui'\nexport const star = () => Nothing()\n",
+	})
+	check := func() {
+		t.Helper()
+		for file, want := range map[string]string{
+			"app/barrel.ts": "viaBarrel calls ui/button/Button.ts Button 1.0",
+			"app/card.ts":   "viaDefault calls ui/card/Card.ts UiCard 1.0",
+			"app/folder.ts": "viaFolder calls ui/button/Button.ts Button 1.0",
+		} {
+			if got := fileLinks(t, root, file); !slices.Contains(got, want) {
+				t.Errorf("%s reaches %q, want %q", file, got, want)
+			}
+		}
+		for _, l := range fileLinks(t, root, "app/not_a_default.ts") {
+			if strings.Contains(l, "ui/button") {
+				t.Errorf("`export *` must leave the default out: %s", l)
+			}
+		}
+	}
+	mustScan(t, root)
+	check()
+
+	writeTree(t, root, map[string]string{"ui/button/index.ts": "export const other = 1\n"})
+	mustScan(t, root)
+	writeTree(t, root, map[string]string{"ui/button/index.ts": "import Button from './Button'\nexport default Button\n"})
+	mustScan(t, root)
+	check()
 }
