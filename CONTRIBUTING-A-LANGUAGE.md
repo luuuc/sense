@@ -563,7 +563,8 @@ harvest, ~930, run on top of its `langspec` config); Java (`java/`, a walker for
 holders, typed receivers and call chains, ~1130, run on top of its `langspec`
 config); Svelte (`svelte/` finds the scripts, tags and expressions with the shared
 `markup/` scanner, and `tsjs/component.go` reads them, ~470: the model for any
-file that holds script inside a template); Vue (`vue/`, the same way, ~110); ERB (`erb/`, Stimulus/
+file that holds script inside a template); Vue (`vue/`, the same way, ~110); Angular
+(`angular/` reads `*.component.html` files, `tsjs/angular.go` the classes, ~650); ERB (`erb/`, Stimulus/
 Turbo/Importmap cross-language, ~250).
 
 **Standard tier (langSpec configs):** Java (plus the `java/` walker above), Kotlin
