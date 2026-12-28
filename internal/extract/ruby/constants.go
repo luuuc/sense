@@ -77,10 +77,7 @@ var valueParents = map[string]bool{
 // parameters are discovered here.
 func (w *walker) emitBareIdentifierCalls(body *sitter.Node, sourceQualified string, confidence float64, params map[string]bool) error {
 	locals := collectLocalNames(body, w.source, params)
-	return extract.WalkNamedDescendants(body, "identifier", func(ident *sitter.Node) error {
-		if w.isInsideNestedTestBlock(ident, body) {
-			return nil
-		}
+	return w.walkOutsideNestedTests(body, "identifier", func(ident *sitter.Node) error {
 		parent := ident.Parent()
 		if parent == nil {
 			return nil
