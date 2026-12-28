@@ -1751,7 +1751,7 @@ func (h *harness) writeResolvedEdge(st *edgeResolveState, pe pendingEdge, target
 		st.swiftWritten[key] = confidence
 	}
 	if edge.SourceID != nil {
-		if _, werr := sqlite.ExecEdgeStmt(h.ctx, st.edgeStmt, edge); werr != nil {
+		if werr := sqlite.ExecEdgeStmt(h.ctx, st.edgeStmt, edge); werr != nil {
 			return fmt.Errorf("write edge source=%d target=%s: %w", pe.SourceID, pe.TargetName, werr)
 		}
 	} else {

@@ -151,7 +151,7 @@ func writeTemporalPair(ctx context.Context, edgeStmt *sql.Stmt, symA, symB model
 			Line:       &coChanges,
 			Confidence: strength,
 		}
-		if _, werr := sqlite.ExecEdgeStmt(ctx, edgeStmt, edge); werr != nil {
+		if werr := sqlite.ExecEdgeStmt(ctx, edgeStmt, edge); werr != nil {
 			return written, fmt.Errorf("write temporal edge: %w", werr)
 		}
 		written++

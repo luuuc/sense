@@ -280,24 +280,23 @@ func (a *Adapter) PrepareEdgeStmt(ctx context.Context) (*sql.Stmt, error) {
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source_id, target_id, kind, file_id) DO UPDATE SET
 			line       = excluded.line,
-			confidence = excluded.confidence
-		RETURNING id`
+			confidence = excluded.confidence`
 	return a.db.PrepareContext(ctx, q)
 }
 
-// ExecEdgeStmt writes an edge using a prepared statement and returns
-// the row id. The statement must have been created by PrepareEdgeStmt.
-// Only for edges with a non-nil SourceID.
-func ExecEdgeStmt(ctx context.Context, stmt *sql.Stmt, e *model.Edge) (int64, error) {
-	var id int64
-	err := stmt.QueryRowContext(ctx,
+// ExecEdgeStmt writes an edge using a prepared statement, which must have
+// been created by PrepareEdgeStmt. Only for edges with a non-nil SourceID.
+// It does not return the row id: no caller reads it, and asking for it makes
+// each of the hundreds of thousands of writes of a scan a query to read back.
+func ExecEdgeStmt(ctx context.Context, stmt *sql.Stmt, e *model.Edge) error {
+	_, err := stmt.ExecContext(ctx,
 		*e.SourceID, e.TargetID, string(e.Kind), e.FileID,
 		nullableInt(e.Line), e.Confidence,
-	).Scan(&id)
+	)
 	if err != nil {
-		return 0, fmt.Errorf("sqlite WriteEdge (prepared): %w", err)
+		return fmt.Errorf("sqlite WriteEdge (prepared): %w", err)
 	}
-	return id, nil
+	return nil
 }
 
 // UpdateSymbolParent sets a symbol's parent_id. Used by the scan layer's
