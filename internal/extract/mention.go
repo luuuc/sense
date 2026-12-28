@@ -38,17 +38,39 @@ type MentionWalkSpec struct {
 // set). An empty harvest returns nil so callers can cheaply test for "nothing".
 func HarvestMentions(root *sitter.Node, source []byte, spec MentionWalkSpec) []string {
 	seen := map[string]struct{}{}
+	_ = WalkNamed(root, func(n *sitter.Node, kind string) error {
+		if nameOf := spec.NameOf[kind]; nameOf != nil {
+			spec.mention(n, source, nameOf, seen)
+		}
+		return nil
+	})
+	return mentioned(seen)
+}
+
+// HarvestMentionsIn is HarvestMentions over a tree already read into an index.
+func HarvestMentionsIn(nodes *NodeIndex, source []byte, spec MentionWalkSpec) []string {
+	seen := map[string]struct{}{}
 	for kind, nameOf := range spec.NameOf {
-		_ = WalkNamedDescendants(root, kind, func(n *sitter.Node) error {
-			if spec.SkipDefinitionName != nil && spec.SkipDefinitionName(n) {
-				return nil
-			}
-			if name := nameOf(n, source); name != "" {
-				seen[name] = struct{}{}
-			}
+		_ = nodes.Walk(kind, func(n *sitter.Node) error {
+			spec.mention(n, source, nameOf, seen)
 			return nil
 		})
 	}
+	return mentioned(seen)
+}
+
+// mention adds the name of n to seen, unless n is a definition's own name.
+func (spec MentionWalkSpec) mention(n *sitter.Node, source []byte, nameOf func(*sitter.Node, []byte) string, seen map[string]struct{}) {
+	if spec.SkipDefinitionName != nil && spec.SkipDefinitionName(n) {
+		return
+	}
+	if name := nameOf(n, source); name != "" {
+		seen[name] = struct{}{}
+	}
+}
+
+// mentioned returns the names of a set, nil for none.
+func mentioned(seen map[string]struct{}) []string {
 	if len(seen) == 0 {
 		return nil
 	}

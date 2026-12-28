@@ -37,8 +37,8 @@ import (
 // `defaultExports` is streamed by the harvest so the TS voice can raise the more
 // specific ts_default_export reason. It also records whether the file is an ES
 // module at all (see fileIsModule).
-func (w *walker) collectExports(root *sitter.Node) {
-	w.exported, w.defaultExports = collectExportedNames(root, w.source, w.filePath)
+func (w *walker) collectExports(root *sitter.Node, nodes *extract.NodeIndex) {
+	w.exported, w.defaultExports = collectExportedNames(nodes, w.source, w.filePath)
 	w.isModule = fileIsModule(root)
 }
 
@@ -95,10 +95,10 @@ func (w *walker) methodVisibility(scope []string) string {
 // free function (not a walker method) so the harvest pass can reuse it without
 // the walker's mutable state. filePath supplies the file-based name an anonymous
 // default export is synthesized under (matching handleDefaultExport).
-func collectExportedNames(root *sitter.Node, source []byte, filePath string) (exported, defaultExports map[string]bool) {
+func collectExportedNames(nodes *extract.NodeIndex, source []byte, filePath string) (exported, defaultExports map[string]bool) {
 	exported = map[string]bool{}
 	defaultExports = map[string]bool{}
-	_ = extract.WalkNamedDescendants(root, "export_statement", func(es *sitter.Node) error {
+	_ = nodes.Walk("export_statement", func(es *sitter.Node) error {
 		collectStatementExports(es, source, filePath, exported, defaultExports)
 		return nil
 	})

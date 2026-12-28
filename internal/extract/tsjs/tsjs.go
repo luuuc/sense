@@ -113,29 +113,31 @@ func extractAll(tree *sitter.Tree, source []byte, filePath string, emit extract.
 		stimulusName: inferStimulusController(filePath),
 		pkgBindings:  map[string]string{},
 	}
+	// The passes below each ask the whole tree about one kind of node.
+	nodes := extract.IndexNamed(tree.RootNode())
 	w.imports = w.collectImports(tree.RootNode())
 	if len(w.imports) > 0 {
 		w.emit = importAnnotator{Emitter: emit, imports: w.imports}
 	}
 	w.angular = w.isAngularFile()
-	w.collectExports(tree.RootNode())
+	w.collectExports(tree.RootNode(), nodes)
 	w.collectModuleConstants(tree.RootNode())
 	if err := w.walk(tree.RootNode(), nil); err != nil {
 		return err
 	}
-	if err := w.walkDynamicImports(tree.RootNode()); err != nil {
+	if err := w.walkDynamicImports(nodes); err != nil {
 		return err
 	}
-	if err := w.emitProviderSwaps(tree.RootNode()); err != nil {
+	if err := w.emitProviderSwaps(nodes); err != nil {
 		return err
 	}
-	if err := w.emitRoutes(tree.RootNode()); err != nil {
+	if err := w.emitRoutes(nodes); err != nil {
 		return err
 	}
-	if err := w.emitRegistrations(tree.RootNode()); err != nil {
+	if err := w.emitRegistrations(nodes); err != nil {
 		return err
 	}
-	return emitHarvest(tree.RootNode(), source, filePath, emit)
+	return emitHarvest(nodes, source, filePath, emit)
 }
 
 // ---- walker ----

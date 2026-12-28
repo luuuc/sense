@@ -875,6 +875,46 @@ func Line(p sitter.Point) int { return int(p.Row) + 1 }
 // unchanged so extractors can bubble emitter failures out to the
 // scan harness.
 func WalkNamedDescendants(n *sitter.Node, kind string, visit func(*sitter.Node) error) error {
+	return WalkNamed(n, func(child *sitter.Node, childKind string) error {
+		if childKind != kind {
+			return nil
+		}
+		return visit(child)
+	})
+}
+
+// NodeIndex lists the named descendants of a node by kind, in the order of
+// the source. An extractor that asks a whole tree several questions, each
+// about one kind of node, reads the tree once and then these lists.
+type NodeIndex struct {
+	byKind map[string][]*sitter.Node
+}
+
+// IndexNamed reads the tree under root into a NodeIndex.
+func IndexNamed(root *sitter.Node) *NodeIndex {
+	ix := &NodeIndex{byKind: map[string][]*sitter.Node{}}
+	_ = WalkNamed(root, func(n *sitter.Node, kind string) error {
+		ix.byKind[kind] = append(ix.byKind[kind], n)
+		return nil
+	})
+	return ix
+}
+
+// Walk calls visit for every node of the given kind, as WalkNamedDescendants
+// does from the root the index was read from.
+func (ix *NodeIndex) Walk(kind string, visit func(*sitter.Node) error) error {
+	for _, n := range ix.byKind[kind] {
+		if err := visit(n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// WalkNamed calls visit for every named descendant of n, with its kind, in
+// the order of the source. One walk can serve several kinds, where a walk per
+// kind reads the tree as many times.
+func WalkNamed(n *sitter.Node, visit func(n *sitter.Node, kind string) error) error {
 	if n == nil {
 		return nil
 	}
@@ -884,12 +924,10 @@ func WalkNamedDescendants(n *sitter.Node, kind string, visit func(*sitter.Node) 
 		if child == nil {
 			continue
 		}
-		if child.Kind() == kind {
-			if err := visit(child); err != nil {
-				return err
-			}
+		if err := visit(child, child.Kind()); err != nil {
+			return err
 		}
-		if err := WalkNamedDescendants(child, kind, visit); err != nil {
+		if err := WalkNamed(child, visit); err != nil {
 			return err
 		}
 	}

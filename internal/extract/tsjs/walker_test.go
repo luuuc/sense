@@ -59,7 +59,7 @@ func newWalker(root *sitter.Node, source []byte, path string) (*walker, *recorde
 		stimulusName: inferStimulusController(path),
 		pkgBindings:  map[string]string{},
 	}
-	w.collectExports(root)
+	w.collectExports(root, extract.IndexNamed(root))
 	return w, r
 }
 
@@ -220,7 +220,7 @@ func drive(t *testing.T, w *walker, root *sitter.Node) error {
 	if err := w.walk(root, nil); err != nil {
 		return err
 	}
-	if err := w.walkDynamicImports(root); err != nil {
+	if err := w.walkDynamicImports(extract.IndexNamed(root)); err != nil {
 		return err
 	}
 	return nil
