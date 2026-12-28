@@ -1,6 +1,8 @@
 package ruby
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -165,4 +167,36 @@ func TestBuildSyntheticSourceClassOnly(t *testing.T) {
 		t.Error("expected class-scoped self.helper edge")
 	}
 	_ = extract.ConfidenceTests
+}
+
+// The walk of a test body stops at a nested test block, hands the first
+// error of a visit back, and takes a body that is not there.
+func TestWalkOutsideNestedTests(t *testing.T) {
+	source := []byte("describe Order do\n  [setup_order]\n  it 'pays' do\n    charge_card\n  end\nend\n")
+	p := sitter.NewParser()
+	defer p.Close()
+	if err := p.SetLanguage(Extractor{}.Grammar()); err != nil {
+		t.Fatalf("SetLanguage: %v", err)
+	}
+	tree := p.Parse(source, nil)
+	defer tree.Close()
+	w := &walker{source: source}
+	outer := getBlockBody(getBlockChild(tree.RootNode().NamedChild(0)))
+
+	var seen []string
+	err := w.walkOutsideNestedTests(outer, "identifier", func(n *sitter.Node) error {
+		seen = append(seen, extract.Text(n, source))
+		return nil
+	})
+	if err != nil || strings.Join(seen, " ") != "setup_order" {
+		t.Errorf("identifiers outside the nested block = %v, %v; want setup_order alone", seen, err)
+	}
+
+	stop := errors.New("stop")
+	if err := w.walkOutsideNestedTests(outer, "identifier", func(*sitter.Node) error { return stop }); !errors.Is(err, stop) {
+		t.Errorf("walk = %v, want the visit's error", err)
+	}
+	if err := w.walkOutsideNestedTests(nil, "identifier", func(*sitter.Node) error { return stop }); err != nil {
+		t.Errorf("walk of no body = %v, want nil", err)
+	}
 }

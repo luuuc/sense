@@ -196,9 +196,6 @@ func (w *walker) walkOutsideNestedTests(body *sitter.Node, kind string, visit fu
 	count := body.NamedChildCount()
 	for i := uint(0); i < count; i++ {
 		child := body.NamedChild(i)
-		if child == nil {
-			continue
-		}
 		childKind := child.Kind()
 		if childKind == kind {
 			if err := visit(child); err != nil {

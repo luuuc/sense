@@ -921,9 +921,6 @@ func WalkNamed(n *sitter.Node, visit func(n *sitter.Node, kind string) error) er
 	count := n.NamedChildCount()
 	for i := uint(0); i < count; i++ {
 		child := n.NamedChild(i)
-		if child == nil {
-			continue
-		}
 		if err := visit(child, child.Kind()); err != nil {
 			return err
 		}
