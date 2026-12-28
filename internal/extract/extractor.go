@@ -53,6 +53,7 @@ var languageTiers = map[string]Tier{
 	"php":        TierFull,
 	"scala":      TierStandard,
 	"swift":      TierStandard,
+	"svelte":     TierFull,
 }
 
 // LanguageTier returns the support tier for a language name.

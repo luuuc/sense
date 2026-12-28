@@ -778,6 +778,8 @@ func (w *walker) emitCall(call *sitter.Node, source string, locals receiverTypes
 		} else if w.unwitnessedCall(fn, conf) {
 			return nil
 		}
+	case "import":
+		return w.emitLazyComponent(call, source)
 	default:
 		return nil
 	}

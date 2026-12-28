@@ -76,6 +76,8 @@ type Index struct {
 	// tsFiles maps a TS/JS file's repo-relative path to its file id, for the
 	// import-path lane (typescript.go). Built in NewIndex from TS/JS symbols.
 	tsFiles map[string]int64
+	// components holds the symbols of component files; see component.go.
+	components componentFiles
 	// tsModules is the bare-specifier module table (tsconfig aliases,
 	// workspace packages, npm dependencies); see WithTSModules.
 	tsModules TSModules
@@ -114,6 +116,7 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		fileDir:         make(map[int64]string),
 		dirGoPackages:   make(map[string]map[string]bool),
 		tsFiles:         make(map[string]int64),
+		components:      componentFiles{names: map[int64]string{}, byQualified: map[string][]model.SymbolRef{}},
 		nextRoutes:      make(map[string][]nextRoute),
 		rustFiles:       make(map[string]int64),
 		rustFilePath:    make(map[int64]string),
@@ -121,9 +124,13 @@ func NewIndex(refs []model.SymbolRef) *Index {
 		java:            javaIndex{classes: map[int64]model.SymbolRef{}, parents: map[int64][]int64{}},
 	}
 	for _, r := range refs {
-		ix.byQualified[r.Qualified] = append(ix.byQualified[r.Qualified], r)
-		name := unqualifiedName(r.Qualified)
-		ix.byName[name] = append(ix.byName[name], r)
+		if isComponentLanguage(r.Language) {
+			ix.components.add(r)
+		} else {
+			ix.byQualified[r.Qualified] = append(ix.byQualified[r.Qualified], r)
+			name := unqualifiedName(r.Qualified)
+			ix.byName[name] = append(ix.byName[name], r)
+		}
 		if r.Language != "" {
 			ix.fileLang[r.FileID] = r.Language
 		}
@@ -646,6 +653,9 @@ func (ix *Index) resolveQualified(target string, req Request, gatedKind bool) (R
 	}
 
 	matches := ix.byQualified[target]
+	if own := ix.components.reachable(target, req); len(own) > 0 {
+		matches = own
+	}
 	if len(matches) == 0 {
 		return Result{}, false, false
 	}
@@ -1049,7 +1059,7 @@ func isViewLanguage(lang string) bool {
 // and the gate fails open.
 func bareCallBindsMethods(lang string, baseConfidence float64) bool {
 	switch lang {
-	case "go", "rust", "typescript", "tsx", "javascript":
+	case "go", "rust", "typescript", "tsx", "javascript", "svelte":
 		return false
 	case "php":
 		return baseConfidence <= extract.ConfidenceNameCollision

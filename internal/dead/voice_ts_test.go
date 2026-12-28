@@ -107,6 +107,21 @@ func TestTSVoiceFrameworkRoute(t *testing.T) {
 	assertReason(t, v, tsSym("formatDate", "formatDate", "function", "private", "tsx", "app/page.tsx"), Facts{}, "")
 }
 
+func TestTSVoiceSvelteKitFiles(t *testing.T) {
+	v := tsVoice{lang: "typescript"}
+	for _, file := range []string{
+		"src/routes/+page.svelte", "src/routes/blog/[slug]/+layout.server.ts", "src/routes/api/+server.ts", "src/routes/+error.svelte",
+		"src/hooks.server.ts", "web/src/hooks.ts", "src/service-worker.js", "src/params/integer.ts",
+	} {
+		assertReason(t, v, tsSym("load", "load", "function", "public", "typescript", file), Facts{}, ReasonTSFrameworkRoute)
+	}
+	// Only the exports: the framework never calls a private helper.
+	assertReason(t, v, tsSym("sort", "+page.sort", "function", "private", "svelte", "src/routes/+page.svelte"), Facts{}, "")
+	for _, file := range []string{"src/lib/Card.svelte", "src/lib/hooks.ts", "src/routes/page.ts"} {
+		assertReason(t, v, tsSym("load", "load", "function", "public", "typescript", file), Facts{}, ReasonTSExported)
+	}
+}
+
 func TestTSVoiceJavaScriptHeldConservative(t *testing.T) {
 	v := tsVoice{lang: "javascript"}
 	// A module-private JS symbol that would earn `dead` in TS is held open-world

@@ -164,6 +164,9 @@ func implSibling(path, language string) (string, bool) {
 	case "typescript":
 		// TSX files arrive with language "tsx" (separate extractor
 		// registration), so only .ts siblings belong here.
+		if impl, ok := siblingBySuffix(dir, base, []string{".svelte.test.ts", ".svelte.spec.ts"}, ".svelte"); ok {
+			return impl, true
+		}
 		return siblingBySuffix(dir, base, []string{".test.ts", ".spec.ts"}, ".ts")
 	case "tsx":
 		return siblingBySuffix(dir, base, []string{".test.tsx", ".spec.tsx"}, ".tsx")

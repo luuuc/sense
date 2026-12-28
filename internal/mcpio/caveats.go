@@ -21,6 +21,8 @@ func IndexCaveat(file string) string {
 		return "Static graph may miss: plugin extensions (DiscoursePluginRegistry, add_to_class), prepended/included modules, method_missing dispatch, and ActiveSupport concern injection."
 	case "javascript", "typescript":
 		return "Static graph may miss: edge-runtime mirror files (.edge.*, route-modules/*), dynamic require / module.compiled wrappers, decorator-registered handlers, and build-template re-exports."
+	case "svelte":
+		return "Static graph may miss: functions a component receives as a prop or takes from getContext, data a page gets from its load function, and components chosen at run time (this={...})."
 	case "python":
 		return "Static graph may miss: decorator-registered handlers (Flask/FastAPI routes), __init_subclass__ / metaclass registration, importlib dynamic imports, and pytest fixture discovery."
 	case "php":
@@ -58,6 +60,8 @@ func detectLanguage(file string) string {
 		return "javascript"
 	case ".ts", ".tsx":
 		return "typescript"
+	case ".svelte":
+		return "svelte"
 	case ".py", ".pyi":
 		return "python"
 	case ".php":

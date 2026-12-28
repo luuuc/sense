@@ -177,6 +177,7 @@ func FindDead(ctx context.Context, db *sql.DB, opts Options) (Result, error) {
 func defaultArbiter() *Arbiter {
 	return NewArbiter(coreVoice{}, rubyVoice{}, railsVoice{}, goVoice{}, rustVoice{},
 		tsVoice{lang: "typescript"}, tsVoice{lang: "tsx"}, tsVoice{lang: "javascript"},
+		tsVoice{lang: "svelte"},
 		pythonVoice{},
 		// One langspec voice per Standard-tier language the table-driven extractor
 		// emits. Each marks its language one Sense can prove closed-world for, but

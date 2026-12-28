@@ -26,7 +26,7 @@ import (
 // extractors.
 func isTSJSLanguage(lang string) bool {
 	switch lang {
-	case "typescript", "tsx", "javascript":
+	case "typescript", "tsx", "javascript", "svelte":
 		return true
 	}
 	return false
@@ -169,6 +169,9 @@ func (ix *Index) definingTSFile(fileID int64, name string, seen map[tsName]bool,
 	if len(ix.tsDefinitions(fileID, name)) > 0 {
 		return fileID, name, true
 	}
+	if name, ok := ix.inComponent(fileID, name); ok {
+		return fileID, name, true
+	}
 	for _, r := range ix.tsReexports[fileID] {
 		next, ok := forwardedName(r, name)
 		if !ok {
@@ -176,6 +179,9 @@ func (ix *Index) definingTSFile(fileID int64, name string, seen map[tsName]bool,
 		}
 		for _, stem := range ix.tsModuleStems(r.Module, ix.fileDir[fileID]) {
 			if f, found := ix.tsModuleFile(stem); found {
+				if r.Name == "*" && ix.components.names[f] != "" {
+					break // `*` leaves out the default export, which the component is
+				}
 				if def, n, ok := ix.definingTSFile(f, next, seen, depth+1); ok {
 					return def, n, true
 				}
@@ -206,7 +212,7 @@ func forwardedName(r TSReexport, name string) (string, bool) {
 func (ix *Index) tsDefinitions(fileID int64, qualified string) []model.SymbolRef {
 	forwards := func(r TSReexport) bool { return r.Name == qualified }
 	var out []model.SymbolRef
-	for _, m := range ix.byQualified[qualified] {
+	for _, m := range slices.Concat(ix.byQualified[qualified], ix.components.byQualified[qualified]) {
 		if m.FileID == fileID && (m.Kind != model.KindConstant || !slices.ContainsFunc(ix.tsReexports[fileID], forwards)) {
 			out = append(out, m)
 		}

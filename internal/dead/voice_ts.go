@@ -1,6 +1,7 @@
 package dead
 
 import (
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -46,10 +47,10 @@ func (v tsVoice) Inspect(s Symbol, f Facts) *Reason {
 	if _, ok := f.TSDecoratedNames[s.Name]; ok {
 		return reasonPtr(ReasonTSDecorator)
 	}
-	// Next.js file-system routing renders a page/layout/route export with no
+	// Next.js and SvelteKit file-system routing run a page/layout/route export with no
 	// import edge anywhere — recognized by path/name convention. A route entry is
 	// always an export, so this is gated on public.
-	if s.Visibility == "public" && isNextRouteSymbol(s) {
+	if s.Visibility == "public" && (isNextRouteSymbol(s) || isSvelteKitFile(s.File)) {
 		return reasonPtr(ReasonTSFrameworkRoute)
 	}
 	// A JSX component is used as `<Component/>`; the usage edge may live in a file
@@ -163,6 +164,20 @@ func isNextRouteFile(path string) bool {
 	return false
 }
 
+// isSvelteKitFile reports a file SvelteKit runs by its name: a route file
+// (`+page.svelte`, `+layout.server.ts`), the hooks, or a parameter matcher.
+func isSvelteKitFile(file string) bool {
+	p := filepath.ToSlash(file)
+	base, _, _ := strings.Cut(path.Base(p), ".")
+	switch base {
+	case "+page", "+layout", "+server", "+error":
+		return true
+	case "hooks", "service-worker", "instrumentation":
+		return path.Base(path.Dir(p)) == "src"
+	}
+	return strings.HasSuffix(path.Dir(p), "src/params")
+}
+
 // pathHasDir reports whether a forward-slash path contains dir as a path segment.
 func pathHasDir(path, dir string) bool {
 	return strings.HasPrefix(path, dir+"/") || strings.Contains(path, "/"+dir+"/")
@@ -197,8 +212,8 @@ func init() {
 		},
 		ReasonTSFrameworkRoute: {
 			priority: 25,
-			hint:     "Next.js route file export (page/layout/route in app/, or any file in pages/); file-system routing renders it with no import edge — do not remove unless deleting the route",
-			verify:   "This export lives in a Next.js route file and is rendered/invoked by the framework's file-system router with no import edge anywhere. It is a route entry point; remove it only if you are deleting the route itself.",
+			hint:     "route file export (Next.js page/layout/route in app/ or any file in pages/, SvelteKit +page/+layout/+server or hooks); file-system routing runs it with no import edge — do not remove unless deleting the route",
+			verify:   "This export lives in a Next.js or SvelteKit route file and is rendered/invoked by the framework's file-system router with no import edge anywhere. It is a route entry point; remove it only if you are deleting the route itself.",
 		},
 		ReasonTSMethod: {
 			priority: 30,
