@@ -1,6 +1,24 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.25.0] - 2026-12-28
+
+### Bug Fixes
+
+- keep the call an arrow function returns
+- read a file that ends inside a directive
+- follow a default export that passes an import on
+
+### Enhancements
+
+- tell a TypeScript reference from a call
+
+### Features
+
+- link Next.js routes, actions and requests
+- index Svelte components
+- index Vue single-file components
+- join Angular classes to their templates
 ## [1.24.0] - 2026-12-27
 
 ### Bug Fixes
