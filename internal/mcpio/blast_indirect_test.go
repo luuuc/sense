@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/luuuc/sense/internal/blast"
@@ -65,7 +66,7 @@ func TestAddedIndirectCallersYieldToProduction(t *testing.T) {
 	r, files := longChains(0)
 	build := func(tests, indirect int, testSnippet bool) BlastResponse {
 		resp := BuildBlastResponse(context.Background(), r, files, nil)
-		resp.IndirectCallers = resp.IndirectCallers[:indirect]
+		resp.IndirectCallers, resp.IndirectRest = resp.IndirectCallers[:indirect], nil
 		for i := range tests {
 			resp.AffectedTests = append(resp.AffectedTests, fmt.Sprintf("test/a_rather_long_name_%d_test.rb", i))
 		}
@@ -137,5 +138,51 @@ func TestTestsAndPlumbingDoNotChangeWhereAChainStarts(t *testing.T) {
 	}
 	if slices.Contains(got, "mediator:Saved") {
 		t.Errorf("plumbing listed before real callers: %q", got)
+	}
+}
+
+// The indirect callers past the cap are still named, by file: an answer that
+// holds every caller says so, and one over its budget drops these first.
+func TestIndirectCallersPastTheCapAreListedByFile(t *testing.T) {
+	r, files := longChains(0)
+	resp := BuildBlastResponse(context.Background(), r, files, nil)
+	rest := 0
+	for _, names := range resp.IndirectRest {
+		rest += len(names)
+	}
+	if len(resp.IndirectCallers) != indirectEnumCap || rest != 60-indirectEnumCap {
+		t.Fatalf("%d indirect callers and %d more by file, want %d and %d", len(resp.IndirectCallers), rest, indirectEnumCap, 60-indirectEnumCap)
+	}
+	if got := resp.IndirectRest["app/f129.rb"]; !slices.Equal(got, []string{"Step29.run:1"}) {
+		t.Errorf("app/f129.rb lists %q, want Step29.run:1", got)
+	}
+	if resp.Completeness.Verdict != "complete" || resp.Completeness.Hidden != 0 {
+		t.Errorf("verdict %+v, want complete: every caller is in the answer", resp.Completeness)
+	}
+
+	fit := BuildBlastResponse(context.Background(), r, files, nil)
+	fit.IndirectRest, fit.Truncated = map[string][]string{"app/f100.rb": {"x"}}, true
+	ApplyBlastBudget(&resp, estimateBlastWireTokens(&fit))
+	if len(resp.IndirectCallers) != indirectEnumCap || len(resp.IndirectRest) > 1 || !resp.Truncated {
+		t.Errorf("over budget: %d indirect callers, %d files of more, want the rows kept and the rest dropped", len(resp.IndirectCallers), len(resp.IndirectRest))
+	}
+	if resp.Completeness.Verdict != "partial" || resp.Completeness.Hidden < 19 {
+		t.Errorf("verdict %+v, want partial once callers were dropped", resp.Completeness)
+	}
+}
+
+// A walk that the hop limit stopped says so, and how to go on.
+func TestBlastSaysWhenTheHopLimitStoppedIt(t *testing.T) {
+	r, files := longChains(0)
+	r.BeyondMaxHops, r.MaxHops = 7, 5
+	resp := BuildBlastResponse(context.Background(), r, files, nil)
+	want := "Stopped at 5 hops: at least 7 more callers are one hop further, and total_affected counts neither them nor what calls them. Call again with max_hops: 50."
+	if resp.BeyondMaxHops != 7 || resp.Completeness.Verdict != "partial" || !strings.HasPrefix(resp.Completeness.Advice, want) {
+		t.Errorf("beyond %d, verdict %+v\nwant partial with %q", resp.BeyondMaxHops, resp.Completeness, want)
+	}
+	r.Capped = true
+	resp = BuildBlastResponse(context.Background(), r, files, nil)
+	if want := "run sense_blast on the callers listed last"; !strings.Contains(resp.Completeness.Advice, want) || strings.Contains(resp.Completeness.Advice, "max_hops:") {
+		t.Errorf("more callers than one answer keeps: advice %q, want %q and no higher limit", resp.Completeness.Advice, want)
 	}
 }

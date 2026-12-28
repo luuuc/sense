@@ -238,6 +238,23 @@ var javaLayers = map[string]string{
 	"src/main/java/shop/ImportEndpoint.java": "package shop;\npublic class ImportEndpoint {\n  private ImportService imports;\n  public void post() { imports.load(); }\n}\n",
 }
 
+// The hop limit can stop the walk after it crossed an interface: the callers one
+// hop further are counted there too.
+func TestBlastCountsCallersPastTheHopLimitBehindAnInterface(t *testing.T) {
+	tree := maps.Clone(javaLayers)
+	tree["src/main/java/shop/Nightly.java"] = "package shop;\npublic class Nightly {\n  private CsvImport csv;\n  public void run() { csv.load(); }\n}\n"
+	db, a := scanTree(t, tree)
+	for hops, want := range map[int]int{2: 1, 5: 0} {
+		res, err := blast.Compute(context.Background(), db, []int64{idOf(t, a, "AssetDao.write")}, blast.Options{MaxHops: hops})
+		if err != nil {
+			t.Fatalf("Compute: %v", err)
+		}
+		if res.BeyondMaxHops != want {
+			t.Errorf("MaxHops %d: BeyondMaxHops = %d, want %d (Nightly.run calls CsvImport.load, reached at hop 2)", hops, res.BeyondMaxHops, want)
+		}
+	}
+}
+
 func TestBlastCrossesAnInterfaceAtEveryStep(t *testing.T) {
 	db, a := scanTree(t, javaLayers)
 	assertReachesThroughInterface(t, db, a, "AssetDao.write", "AssetService.save", "CsvImport.load")

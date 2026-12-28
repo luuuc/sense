@@ -211,7 +211,7 @@ func (h *handlers) shapeGraphResponse(ctx context.Context, resp *mcpio.GraphResp
 	// and trims the longest edge list, recording the count in OmittedEdges.
 	mcpio.ApplyGraphBudget(resp, h.defaults.GraphTokenBudget)
 	if p.depth > 1 && len(resp.Layers) == p.depth-1 && p.direction != model.DirectionCallees {
-		resp.Completeness.Advice = fmt.Sprintf("Followed %d steps: what calls the last ones is not listed. %s", p.depth, resp.Completeness.Advice)
+		resp.Completeness.Advice = fmt.Sprintf("Followed %d steps: what calls the last ones is not listed, sense_blast goes on further up. %s", p.depth, resp.Completeness.Advice)
 	}
 	if len(resp.StoppedAt) > 0 {
 		mcpio.Partial(resp, stoppedAt(resp.StoppedAt)+cutNote(resp))
@@ -368,7 +368,7 @@ func graphHints(resp mcpio.GraphResponse, direction model.Direction) []mcpio.Nex
 		hints = append(hints, mcpio.NextStep{
 			Tool:   "sense_blast",
 			Args:   map[string]any{"symbol": resp.Symbol.Qualified},
-			Reason: fmt.Sprintf("%d callers reach this - run sense_blast for full change impact and what holds it (retained_via_interfaces, holders that keep it behind an interface and never name it)", reach),
+			Reason: fmt.Sprintf("%d callers reach this - run sense_blast for what calls them in turn, several steps up, and for what holds it (retained_via_interfaces, holders that keep it behind an interface and never name it)", reach),
 		})
 		if shownCallers == 0 && resp.LowConfidenceHidden > 0 && len(hints) < mcpio.MaxNextSteps {
 			hints = append(hints, lowConfidenceHint(resp, direction))

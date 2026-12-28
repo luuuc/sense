@@ -174,12 +174,22 @@ func TestComputeMaxHopsCaps(t *testing.T) {
 	db, adapter := setupGraph(t)
 	leafID := idOf(t, adapter, "C#leaf")
 
-	res, err := blast.Compute(context.Background(), db, []int64{leafID}, blast.Options{MaxHops: 1})
+	res, err := blast.Compute(context.Background(), db, []int64{leafID}, blast.Options{MaxHops: 1, MinConfidence: 0.4})
 	if err != nil {
 		t.Fatalf("Compute: %v", err)
 	}
 	if len(res.IndirectCallers) != 0 {
 		t.Errorf("IndirectCallers with MaxHops=1 = %+v, want []", res.IndirectCallers)
+	}
+	if res.BeyondMaxHops == 0 || res.MaxHops != 1 {
+		t.Errorf("BeyondMaxHops = %d at MaxHops %d, want the callers one hop further counted", res.BeyondMaxHops, res.MaxHops)
+	}
+	all, err := blast.Compute(context.Background(), db, []int64{leafID}, blast.Options{MaxHops: 9, MinConfidence: 0.4})
+	if err != nil {
+		t.Fatalf("Compute: %v", err)
+	}
+	if all.BeyondMaxHops != 0 || len(all.IndirectCallers) == 0 {
+		t.Errorf("BeyondMaxHops = %d with %d indirect callers, want a walk that ended by itself", all.BeyondMaxHops, len(all.IndirectCallers))
 	}
 }
 
