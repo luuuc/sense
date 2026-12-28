@@ -56,7 +56,8 @@ func TestDetectTestingNamingPatterns(t *testing.T) {
 	out := detectTesting(nil, edges, filePathByID, symbolByID)
 
 	// Every above-threshold family produces a Testing convention.
-	wantLabels := []string{"_test.go", ".test.ts", "test_*", "*Test.cs", "*Tests.kt"}
+	// Each pattern is written with exactly one star, wherever the family puts it.
+	wantLabels := []string{"use *_test.go naming", "use *.test.ts naming", "use test_* naming", "use *Test.cs naming", "use *Tests.kt naming"}
 	for _, label := range wantLabels {
 		found := false
 		for _, c := range out {
