@@ -177,3 +177,27 @@ func TestReexportOutsideTheRepoRecordsNothing(t *testing.T) {
 		}
 	}
 }
+
+// A failing emitter stops the read at every line that passes a default export
+// on or registers a component.
+func TestForwardedDefaultAndRegistrationErrorsStop(t *testing.T) {
+	for src, edges := range map[string]int{
+		"export { default } from './card';":                                       2,
+		"import Card from './card';\nexport default Card;":                        1,
+		"import Card from './card';\napp.component('my-card', Card);":             1,
+		"app.component('Card', defineAsyncComponent(() => import('./a.vue')));":   2,
+		"export default Unknown;\napp.component('Card');\napp.component(x, Card)": 0,
+	} {
+		if err := parseWithEmitter(t, src, &failAfter{symbolsLeft: 100, edgesLeft: 100}); err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		for left := range edges {
+			if err := parseWithEmitter(t, src, &failAfter{symbolsLeft: 100, edgesLeft: left}); err == nil {
+				t.Errorf("%s: no error after %d edges", src, left)
+			}
+		}
+	}
+	if err := parseWithEmitter(t, "import Card from './card';\napp.component('Card', Card);", &failAfter{edgesLeft: 100}); err == nil {
+		t.Error("no error from the registration's symbol")
+	}
+}

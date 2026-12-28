@@ -37,9 +37,10 @@ type Block struct {
 }
 
 // Document is what Scan finds, each list in source order. Text holds the spans
-// between tags.
+// between tags, Styles what each <style> holds.
 type Document struct {
 	Scripts []Block
+	Styles  []Span
 	Tags    []Tag
 	Text    []Span
 }
@@ -139,6 +140,8 @@ func (s *scanner) tag() {
 		s.skipPast(">")
 		if lower == "script" {
 			s.doc.Scripts = append(s.doc.Scripts, Block{Tag: tag, Body: body})
+		} else {
+			s.doc.Styles = append(s.doc.Styles, body)
 		}
 	}
 }

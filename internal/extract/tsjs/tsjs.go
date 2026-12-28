@@ -128,6 +128,9 @@ func extractAll(tree *sitter.Tree, source []byte, filePath string, emit extract.
 	if err := w.emitProviderSwaps(tree.RootNode()); err != nil {
 		return err
 	}
+	if err := w.emitRegistrations(tree.RootNode()); err != nil {
+		return err
+	}
 	return emitHarvest(tree.RootNode(), source, filePath, emit)
 }
 
@@ -206,6 +209,9 @@ func (w *walker) handleExportStatement(n *sitter.Node, scope []string) error {
 	}
 	if hasDefaultKeyword(n, w.source) {
 		if err := w.walkDefaultExportChildren(n, scope); err != nil {
+			return err
+		}
+		if err := w.emitForwardedDefault(n); err != nil {
 			return err
 		}
 	}

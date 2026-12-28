@@ -26,7 +26,7 @@ import (
 // extractors.
 func isTSJSLanguage(lang string) bool {
 	switch lang {
-	case "typescript", "tsx", "javascript", "svelte":
+	case "typescript", "tsx", "javascript", "svelte", "vue":
 		return true
 	}
 	return false
@@ -135,7 +135,7 @@ func (ix *Index) resolveTSImportPath(req Request) (Result, bool, bool) {
 // `Helper.make` in it.
 func (ix *Index) bindInTSFile(fileID int64, req Request) (Result, bool, bool) {
 	head, rest, dotted := strings.Cut(req.TargetInPackage, ".")
-	defFile, name, found := ix.definingTSFile(fileID, head, map[tsName]bool{}, 0)
+	defFile, name, found := ix.definingTSFile(fileID, head, false, map[tsName]bool{}, 0)
 	if !found {
 		return Result{}, false, false
 	}
@@ -154,14 +154,16 @@ func (ix *Index) bindInTSFile(fileID int64, req Request) (Result, bool, bool) {
 
 // tsName is one (file, name) step of a barrel walk, for its cycle guard.
 type tsName struct {
-	file int64
-	name string
+	file      int64
+	name      string
+	asDefault bool
 }
 
 // definingTSFile returns the file that defines name as seen from fileID, and
-// the name it has there, walking re-exports depth-first.
-func (ix *Index) definingTSFile(fileID int64, name string, seen map[tsName]bool, depth int) (int64, string, bool) {
-	step := tsName{fileID, name}
+// the name it has there, walking re-exports depth-first. asDefault says that the
+// name stands for the file's default export, whatever that is called.
+func (ix *Index) definingTSFile(fileID int64, name string, asDefault bool, seen map[tsName]bool, depth int) (int64, string, bool) {
+	step := tsName{fileID, name, asDefault}
 	if depth > maxBarrelDepth || seen[step] {
 		return 0, "", false
 	}
@@ -173,7 +175,7 @@ func (ix *Index) definingTSFile(fileID int64, name string, seen map[tsName]bool,
 		return fileID, name, true
 	}
 	for _, r := range ix.tsReexports[fileID] {
-		next, ok := forwardedName(r, name)
+		next, ok := forwardedName(r, name, asDefault)
 		if !ok {
 			continue
 		}
@@ -182,7 +184,7 @@ func (ix *Index) definingTSFile(fileID int64, name string, seen map[tsName]bool,
 				if r.Name == "*" && ix.components.names[f] != "" {
 					break // `*` leaves out the default export, which the component is
 				}
-				if def, n, ok := ix.definingTSFile(f, next, seen, depth+1); ok {
+				if def, n, ok := ix.definingTSFile(f, next, isDefault(r), seen, depth+1); ok {
 					return def, n, true
 				}
 				break
@@ -193,17 +195,27 @@ func (ix *Index) definingTSFile(fileID int64, name string, seen map[tsName]bool,
 }
 
 // forwardedName reports whether a re-export forwards name, and what the name
-// is called in the module it forwards to.
-func forwardedName(r TSReexport, name string) (string, bool) {
+// is called in the module it forwards to. A default import may use any name, so
+// one that is not known to be a default has to carry the name of what the file
+// passes on.
+func forwardedName(r TSReexport, name string, asDefault bool) (string, bool) {
 	switch {
+	case r.Name == "default" && isDefault(r):
+		return name, asDefault
+	case r.Name == "default":
+		return r.Original, asDefault || name == r.Original
 	case r.Name == "*":
 		return name, true
 	case r.Name != name:
 		return "", false
-	case r.Original == "default" || r.Original == "":
+	case isDefault(r):
 		return name, true
 	}
 	return r.Original, true
+}
+
+func isDefault(r TSReexport) bool {
+	return r.Original == "default" || r.Original == "" && r.Name != "*"
 }
 
 // tsDefinitions returns the symbols named qualified that a file defines. A

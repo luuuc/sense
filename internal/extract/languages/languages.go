@@ -16,4 +16,5 @@ import (
 	_ "github.com/luuuc/sense/internal/extract/svelte"
 	_ "github.com/luuuc/sense/internal/extract/swift"
 	_ "github.com/luuuc/sense/internal/extract/tsjs"
+	_ "github.com/luuuc/sense/internal/extract/vue"
 )

@@ -215,7 +215,13 @@ func (w *walker) handleReexport(n *sitter.Node, modulePath string) error {
 				continue
 			}
 			name := w.reexportName(spec)
-			if name == "" || name == "default" {
+			if name == "" {
+				continue
+			}
+			if name == "default" { // no symbol has that name, but a barrel passes it on
+				if err := w.emitNamedReexport(spec, name, module, line); err != nil {
+					return err
+				}
 				continue
 			}
 			// A re-exported name is definitionally an export of this module, so
@@ -266,6 +272,24 @@ func (w *walker) emitNamedReexport(spec *sitter.Node, name, module string, line 
 		Confidence:       extract.ConfidenceStatic,
 		TargetImportPath: module,
 		TargetInPackage:  extract.Text(spec.ChildByFieldName("name"), w.source),
+	})
+}
+
+// emitForwardedDefault records `export default Button` of an imported Button as
+// `export { default } from` its module would be.
+func (w *walker) emitForwardedDefault(n *sitter.Node) error {
+	value := n.ChildByFieldName("value")
+	if value == nil || value.Kind() != "identifier" {
+		return nil
+	}
+	from, imported := w.imports[extract.Text(value, w.source)]
+	if !imported || from.module == "" {
+		return nil
+	}
+	line := extract.Line(n.StartPosition())
+	return w.emit.Edge(extract.EmittedEdge{
+		TargetQualified: "default", Kind: model.EdgeImports, Line: &line, Confidence: extract.ConfidenceStatic,
+		TargetImportPath: from.module, TargetInPackage: from.name,
 	})
 }
 

@@ -38,6 +38,9 @@ func TestScanFindsScriptsTagsAndText(t *testing.T) {
 	if !slices.Equal(attrs, []string{"a=x>y", "b=1", "disabled="}) {
 		t.Errorf("attributes = %q", attrs)
 	}
+	if got := texts(src, doc.Styles); !slices.Equal(got, []string{"p { } <Gone/>"}) {
+		t.Errorf("styles = %q", got)
+	}
 	if got := strings.Join(texts(src, doc.Text), "|"); got != "\n|hi|\n|end" {
 		t.Errorf("text = %q", got)
 	}

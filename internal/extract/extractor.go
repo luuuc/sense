@@ -54,6 +54,7 @@ var languageTiers = map[string]Tier{
 	"scala":      TierStandard,
 	"swift":      TierStandard,
 	"svelte":     TierFull,
+	"vue":        TierFull,
 }
 
 // LanguageTier returns the support tier for a language name.
@@ -238,6 +239,13 @@ const (
 	// syntheticPrefixes: the resolver binds it to the route file's own export
 	// (resolve/nextjs.go) or drops the edge.
 	PrefixNextRoute = "next-route:"
+	// PrefixVueComponent qualifies a synthetic symbol for a component a Vue app
+	// registers by a literal name (e.g. "vue-component:MkButton").
+	// `app.component('MkButton', MkButton)` emits the symbol plus a calls edge
+	// to the component; a tag its own script does not import emits a calls edge
+	// to the prefixed name, bound when one registration exists
+	// (resolve/component.go). Plumbing, filtered like laravel-binding:*.
+	PrefixVueComponent = "vue-component:"
 )
 
 // syntheticPrefixes is the canonical set of reserved qualified-name prefixes for
@@ -270,6 +278,7 @@ var syntheticPrefixes = []string{
 	PrefixNestProvider,
 	PrefixMediator,
 	PrefixSymfonyDispatch,
+	PrefixVueComponent,
 }
 
 // IsSyntheticQualified reports whether a fully-qualified name belongs to a

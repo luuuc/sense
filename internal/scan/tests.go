@@ -77,6 +77,9 @@ func buildTestPairs(files []indexedFile, written map[int64]bool) (map[string]int
 	for _, f := range files {
 		if implPath, ok := implSibling(f.Path, f.Language); ok {
 			pair(implPath, f)
+			if f.Language == "typescript" { // Card.test.ts tests Card.vue as often as Card.ts
+				pair(strings.TrimSuffix(implPath, ".ts")+".vue", f)
+			}
 		}
 		for _, mp := range mirrorImpl(f.Path, f.Language) {
 			pair(mp, f)
