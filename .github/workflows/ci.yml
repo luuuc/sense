@@ -11,7 +11,30 @@ permissions:
   contents: read
 
 jobs:
+  # The maintainer's Mac when its runner is online and free, else GitHub's.
+  # GitHub's macOS queue often cancels a job before it starts. Fork PRs get
+  # no secret, so the lookup fails and they stay on GitHub's.
+  pick:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      mac: ${{ steps.check.outputs.mac }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        run: |
+          free=$(gh api repos/${{ github.repository }}/actions/runners \
+            --jq '[.runners[] | select(.status == "online" and (.busy | not) and any(.labels[]; .name == "sense-mac"))] | length' || echo 0)
+          if [ "$free" -gt 0 ]; then
+            echo 'mac=sense-mac' >> "$GITHUB_OUTPUT"
+          else
+            echo 'mac=macos-latest' >> "$GITHUB_OUTPUT"
+          fi
+          echo "Free Mac runners: $free"
+
   ci:
+    needs: pick
     strategy:
       fail-fast: false
       matrix:
@@ -19,9 +42,7 @@ jobs:
           - runner: ubuntu-latest
             os: linux
             arch: amd64
-          # GitHub's macOS queue cancels jobs before they start, so our own
-          # branches run on the maintainer's Mac. Fork PRs stay on GitHub's.
-          - runner: ${{ github.event.pull_request.head.repo.fork && 'macos-latest' || 'sense-mac' }}
+          - runner: ${{ needs.pick.outputs.mac }}
             os: darwin
             arch: arm64
     runs-on: ${{ matrix.runner }}
