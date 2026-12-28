@@ -25,18 +25,21 @@ func Walk(root *sitter.Node, source []byte, emit extract.Emitter) error {
 	if root == nil {
 		return nil
 	}
-	w := &walker{source: source, emit: emit, staticNames: staticImports(root, source), imports: Imports(root, source)}
+	w := &walker{source: source, emit: emit, imports: Imports(root, source)}
+	w.staticNames, w.staticStars = staticImports(root, source)
 	// A half-written class can leave its variables at the file's level.
 	file := &class{indexed: true, methods: w.methodNames(root), fields: &scope{}}
 	return w.walkMembers(root, code{class: file, vars: file.fields})
 }
 
 // walker carries the per-file state. staticNames holds the names the file imports
-// one by one from another class (`import static util.Texts.slug`).
+// one by one from another class (`import static util.Texts.slug`), each with
+// that class; staticStars the classes it imports whole (`import static util.Texts.*`).
 type walker struct {
 	source      []byte
 	emit        extract.Emitter
-	staticNames map[string]bool
+	staticNames map[string]string
+	staticStars []string
 	imports     []extract.Using
 }
 
@@ -255,18 +258,25 @@ func fieldDecls(decl, body *sitter.Node) []*sitter.Node {
 	return out
 }
 
-// staticImports reads the names `import static a.B.name;` brings in.
-func staticImports(root *sitter.Node, source []byte) map[string]bool {
-	out := map[string]bool{}
+// staticImports reads what `import static` brings in: each name of
+// `import static a.B.name;` with the class it comes from, and the classes of
+// `import static a.B.*;`.
+func staticImports(root *sitter.Node, source []byte) (names map[string]string, stars []string) {
+	names = map[string]string{}
 	for _, n := range children(root) {
-		if n.Kind() != "import_declaration" || n.ChildCount() < 2 || n.Child(1).Kind() != "static" || childOfKind(n, "asterisk") != nil {
+		if n.Kind() != "import_declaration" || n.ChildCount() < 2 || n.Child(1).Kind() != "static" {
 			continue
 		}
-		if id := childOfKind(n, "scoped_identifier"); id != nil {
-			out[extract.Text(id.ChildByFieldName("name"), source)] = true
+		id := childOfKind(n, "scoped_identifier")
+		switch {
+		case id == nil:
+		case childOfKind(n, "asterisk") != nil:
+			stars = append(stars, extract.Text(id, source))
+		default:
+			names[extract.Text(id.ChildByFieldName("name"), source)] = extract.Text(id.ChildByFieldName("scope"), source)
 		}
 	}
-	return out
+	return names, stars
 }
 
 func join(scope, name string) string {

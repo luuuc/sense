@@ -110,7 +110,7 @@ func (w *walker) callTarget(n *sitter.Node, c code) target {
 	case name == "":
 		return target{}
 	case recv == nil:
-		return static(w.ownMethod(name, c.class))
+		return w.ownMethod(name, c.class)
 	case recv.Kind() == "super":
 		return onType(c.class.super, name, "super")
 	case recv.Kind() == "this":
@@ -147,23 +147,30 @@ func (cl *class) member(name string) string {
 }
 
 // ownMethod names what a call with no receiver runs. The nearest class around
-// it that declares the method wins, then a static import, then the nearest
-// named class that may inherit it; otherwise only the name is known.
-func (w *walker) ownMethod(name string, from *class) string {
+// it that declares the method wins, then the class a static import names, then
+// the nearest named class that may inherit it, then the one class imported
+// whole. Several of those make it a guess; otherwise only the name is known.
+func (w *walker) ownMethod(name string, from *class) target {
 	for cl := from; cl != nil; cl = cl.outer {
 		if cl.methods[name] {
-			return cl.member(name)
+			return static(cl.member(name))
 		}
 	}
-	if w.staticNames[name] {
-		return name
+	if owner := w.staticNames[name]; owner != "" {
+		return static(owner + "." + name)
 	}
 	for cl := from; cl != nil; cl = cl.outer {
 		if cl.derived {
-			return cl.member(name)
+			return static(cl.member(name))
 		}
 	}
-	return name
+	switch len(w.staticStars) {
+	case 0:
+		return static(name)
+	case 1:
+		return static(w.staticStars[0] + "." + name)
+	}
+	return target{name: name, confidence: extract.ConfidenceNameCollision}
 }
 
 // memberTarget names what `recv.name` calls. A receiver whose type is known

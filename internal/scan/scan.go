@@ -1424,6 +1424,7 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 		paths[r.FileID] = r.Path
 	}
 	links := persisted
+	var late []*pendingEdge
 	for _, refs := range []iter.Seq[*pendingEdge]{h.refsAtHand(), pointers(unread)} {
 		for pe := range refs {
 			if pe.Kind != model.EdgeInherits || pe.SourceQualified == "" || pe.TargetName == "" {
@@ -1434,6 +1435,7 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 			if !ix.IsSwiftFile(pe.FileID) {
 				r, ok := ix.Resolve(pe.request())
 				if !ok {
+					late = append(late, pe)
 					continue // a base outside the repo has no methods to find
 				}
 				base, baseID = qualified[r.SymbolID], r.SymbolID
@@ -1447,6 +1449,18 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 		ix.AddJavaParent(l.childID, l.baseID)
 		ix.AddTSParent(l.childID, l.baseID)
 		ancestry[l.child] = append(ancestry[l.child], l.base)
+	}
+	// A Java class may extend one the class around it inherits
+	// (`class Nested extends Inner`, Inner declared in the parent of Outer):
+	// found only now that Outer has its parents.
+	for _, pe := range late {
+		if !ix.IsJavaFile(pe.FileID) {
+			continue
+		}
+		if r, ok := ix.Resolve(pe.request()); ok {
+			ix.AddJavaParent(pe.SourceID, r.SymbolID)
+			ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], qualified[r.SymbolID])
+		}
 	}
 	return ancestry
 }

@@ -230,7 +230,7 @@ class A extends Base {
   class In { void k() { own(); mine(); lost(); this.mine(); } void mine() {} }
 }
 class Plain { void m() { stray(); super.hashCode(); } }`)
-	for _, target := range []string{"A.own", "A.inherited", "Base.m", "slug"} {
+	for _, target := range []string{"A.own", "A.inherited", "Base.m", "util.Texts.slug"} {
 		em.edge(t, calls, "A.m", target)
 	}
 	em.edge(t, calls, "A.In.k", "A.own")
@@ -238,6 +238,25 @@ class Plain { void m() { stray(); super.hashCode(); } }`)
 	em.edge(t, calls, "A.In.k", "A.lost")
 	em.edge(t, calls, "Plain.m", "stray")
 	em.noTarget(t, "A.slug", "own", "Plain.hashCode", "super.hashCode")
+}
+
+// A class imported whole with `import static` owns the names no class around
+// the call has. Two such classes leave a guess: either may own the name.
+func TestStaticStarImportsOwnTheRest(t *testing.T) {
+	one := mustRun(t, `import static util.Texts.*;
+class A { void m() { slug(); own(); } void own() {} }
+class B extends Base { void m() { slug(); } }`)
+	one.edge(t, calls, "A.m", "util.Texts.slug")
+	one.edge(t, calls, "A.m", "A.own")
+	one.edge(t, calls, "B.m", "B.slug")
+
+	two := mustRun(t, `import static util.Texts.*;
+import static util.Numbers.*;
+class A { void m() { slug(); } }`)
+	two.noTarget(t, "util.Texts.slug", "util.Numbers.slug")
+	if got := two.edge(t, calls, "A.m", "slug").Confidence; got != extract.ConfidenceNameCollision {
+		t.Errorf("confidence = %v, want a guess", got)
+	}
 }
 
 // A static call keeps its written type; a call on an untyped value is a guess,

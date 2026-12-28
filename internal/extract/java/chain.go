@@ -77,7 +77,7 @@ func (w *walker) returnType(call *sitter.Node, c code) string {
 	if recv := call.ChildByFieldName("object"); recv != nil {
 		typ = w.receiverType(recv, c)
 	} else {
-		own := w.ownMethod(name, c.class)
+		own := w.ownMethod(name, c.class).name
 		typ = own[:max(strings.LastIndex(own, "."), 0)]
 	}
 	if typ == "" || langTypes[typ] {
