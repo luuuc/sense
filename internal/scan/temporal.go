@@ -56,7 +56,12 @@ func (h *harness) extractTemporalCoupling() error {
 		return nil
 	}
 
-	repSymbols, err := h.representativeSymbols(indexedFiles)
+	// Only the files of a pair get a link, so only they need a symbol.
+	paired := map[string]bool{}
+	for _, pk := range significant {
+		paired[pk.a], paired[pk.b] = true, true
+	}
+	repSymbols, err := h.representativeSymbols(paired)
 	if err != nil {
 		return err
 	}
