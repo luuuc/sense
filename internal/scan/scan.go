@@ -893,7 +893,11 @@ func (h *harness) walkTree(root string) error {
 		return err
 	}
 
-	return h.accountAndWrite(entries, results, hashMap)
+	write := func() error { return h.accountAndWrite(entries, results, hashMap) }
+	if len(hashMap) == 0 {
+		return h.idx.LoadSymbols(h.ctx, write) // nothing indexed yet: see sqlite/first_load.go
+	}
+	return write()
 }
 
 // collectPaths walks root depth-first and returns the regular files to parse.

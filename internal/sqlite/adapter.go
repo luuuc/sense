@@ -167,6 +167,9 @@ func applySchema(ctx context.Context, db *sql.DB) (ftsMigrated bool, err error) 
 		return false, fmt.Errorf("sqlite schema: %w", err)
 	}
 
+	// Before the migration below, which drops the triggers this looks for.
+	interrupted := loadInterrupted(ctx, db)
+
 	// Migration: if the FTS table exists but is missing the snippet column
 	// (added in the search-quality pitch), drop it and its triggers so the
 	// CREATE IF NOT EXISTS below picks up the new schema.
@@ -183,6 +186,9 @@ func applySchema(ctx context.Context, db *sql.DB) (ftsMigrated bool, err error) 
 
 	if _, err := db.ExecContext(ctx, schemaFTSSQL); err != nil {
 		return ftsMigrated, fmt.Errorf("sqlite fts schema: %w", err)
+	}
+	if interrupted {
+		return ftsMigrated, completeLoad(ctx, db)
 	}
 	for _, stmt := range ftsTriggerStatements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
