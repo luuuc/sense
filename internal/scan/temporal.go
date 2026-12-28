@@ -240,16 +240,27 @@ func makePairKey(a, b string) pairKey {
 // countCoChanges counts how many commits each file pair co-appeared in.
 // Only counts pairs where both files are indexed and in different directories.
 // Also returns per-file total change counts.
+//
+// A pair cannot reach minCoChanges unless each of its files changed that
+// often, so the rest are left out of the pairing: one commit that touches
+// every file of the repo (an import, a one-commit clone) would otherwise
+// pair them all.
 func countCoChanges(commits [][]string, indexed map[string]bool) (map[pairKey]int, map[string]int) {
 	pairs := map[pairKey]int{}
 	fileCounts := map[string]int{}
 
 	for _, files := range commits {
-		var relevant []string
 		for _, f := range files {
 			if indexed[f] {
-				relevant = append(relevant, f)
 				fileCounts[f]++
+			}
+		}
+	}
+	for _, files := range commits {
+		var relevant []string
+		for _, f := range files {
+			if fileCounts[f] >= minCoChanges {
+				relevant = append(relevant, f)
 			}
 		}
 		for i := 0; i < len(relevant); i++ {
