@@ -23,9 +23,12 @@ jobs:
       - id: check
         env:
           GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.repository }}
         run: |
           free=0
-          [ "${{ github.actor }}" = "${{ github.repository_owner }}" ] && free=$(gh api repos/${{ github.repository }}/actions/runners \
+          [ "$ACTOR" = "$OWNER" ] && free=$(gh api "repos/$REPO/actions/runners" \
             --jq '[.runners[] | select(.status == "online" and (.busy | not) and any(.labels[]; .name == "sense-mac"))] | length' || echo 0)
           if [ "$free" -gt 0 ]; then
             echo 'mac=sense-mac' >> "$GITHUB_OUTPUT"
