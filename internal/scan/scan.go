@@ -1765,7 +1765,11 @@ func (d *dropCounts) record(external bool) {
 // import-path annotation, the go.mod module table and/or the TS/JS module table
 // (each disk walk is skipped entirely when no edge of its language needs it).
 func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swiftFacts, bases []baseLink) *resolve.Index {
-	resolver := resolve.NewIndex(refs)
+	langs := make(map[int64]string, len(h.indexedFiles))
+	for _, f := range h.indexedFiles {
+		langs[f.ID] = f.Language
+	}
+	resolver := resolve.NewIndex(refs).WithFileLanguages(langs)
 	if files := h.swiftFiles(); len(files) > 0 {
 		resolver.WithSwift(files, h.collectSwiftPackages()).WithSwiftSignatures(swift.signatures)
 	}
