@@ -678,7 +678,7 @@ func (w *walker) walkBodyEdges(body *sitter.Node, sourceQualified string) error 
 		return nil
 	}
 	locals := w.bodyLocals(body)
-	if err := extract.WalkNamedDescendants(body, "call_expression", func(c *sitter.Node) error {
+	if err := walkFrom(body, "call_expression", func(c *sitter.Node) error {
 		if err := w.emitNextCall(c, sourceQualified); err != nil {
 			return err
 		}
@@ -686,27 +686,38 @@ func (w *walker) walkBodyEdges(body *sitter.Node, sourceQualified string) error 
 	}); err != nil {
 		return err
 	}
-	if err := extract.WalkNamedDescendants(body, "new_expression", func(c *sitter.Node) error {
+	if err := walkFrom(body, "new_expression", func(c *sitter.Node) error {
 		return w.emitNew(c, sourceQualified)
 	}); err != nil {
 		return err
 	}
-	if err := extract.WalkNamedDescendants(body, "jsx_opening_element", func(c *sitter.Node) error {
+	if err := walkFrom(body, "jsx_opening_element", func(c *sitter.Node) error {
 		return w.emitJSXComponent(c, sourceQualified)
 	}); err != nil {
 		return err
 	}
-	if err := extract.WalkNamedDescendants(body, "jsx_self_closing_element", func(c *sitter.Node) error {
+	if err := walkFrom(body, "jsx_self_closing_element", func(c *sitter.Node) error {
 		return w.emitJSXComponent(c, sourceQualified)
 	}); err != nil {
 		return err
 	}
-	if err := extract.WalkNamedDescendants(body, "jsx_attribute", func(c *sitter.Node) error {
+	if err := walkFrom(body, "jsx_attribute", func(c *sitter.Node) error {
 		return w.emitActionAttribute(c, sourceQualified)
 	}); err != nil {
 		return err
 	}
 	return w.emitConstRefs(body, sourceQualified)
+}
+
+// walkFrom visits every named node of a kind from n down, n included: the body
+// of `() => load()` is the call itself.
+func walkFrom(n *sitter.Node, kind string, visit func(*sitter.Node) error) error {
+	if n.Kind() == kind {
+		if err := visit(n); err != nil {
+			return err
+		}
+	}
+	return extract.WalkNamedDescendants(n, kind, visit)
 }
 
 // emitJSXComponent emits a calls edge for a PascalCase JSX element.
@@ -767,6 +778,8 @@ func (w *walker) emitCall(call *sitter.Node, source string, locals receiverTypes
 		} else if w.unwitnessedCall(fn, conf) {
 			return nil
 		}
+	case "import":
+		return w.emitLazyComponent(call, source)
 	default:
 		return nil
 	}

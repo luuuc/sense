@@ -48,14 +48,14 @@ STARS_FLOOR = 1_000
 # repo the C# extractor was proven on was rejected as too small to bench.
 SRC_EXT = (".php", ".py", ".rb", ".go", ".ts", ".js", ".java", ".rs", ".kt",
            ".cs", ".swift", ".ex", ".exs", ".dart", ".clj", ".cljs", ".cljc",
-           ".hs", ".zig", ".scala")
+           ".hs", ".zig", ".scala", ".svelte")
 
 # Size is a question about the vertical's OWN language. Counting every language
 # reads a monorepo's frontend as backend bulk: umbraco-cms was admitted as an
 # 8,228-file repo on its TypeScript. Keys are the `lang` column of verticals.txt.
 LANG_EXT = {
     "php": (".php",), "python": (".py",), "ruby": (".rb",), "golang": (".go",),
-    "tsjs": (".ts", ".js"), "java": (".java",), "rust": (".rs",),
+    "tsjs": (".ts", ".js", ".svelte"), "java": (".java",), "rust": (".rs",),
     "kotlin": (".kt",), "csharp": (".cs",), "swift": (".swift",),
     "elixir": (".ex", ".exs"), "dart": (".dart",),
     "clojure": (".clj", ".cljs", ".cljc"), "haskell": (".hs",), "zig": (".zig",),

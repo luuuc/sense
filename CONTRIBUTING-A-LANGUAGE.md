@@ -561,7 +561,9 @@ registrations, ~840, run on top of its `langspec` config); Kotlin (`kotlin/`,
 a walker for packages, holders, typed receivers and the dead-code mention
 harvest, ~930, run on top of its `langspec` config); Java (`java/`, a walker for
 holders, typed receivers and call chains, ~1130, run on top of its `langspec`
-config); ERB (`erb/`, Stimulus/
+config); Svelte (`svelte/` finds the scripts, tags and expressions with the shared
+`markup/` scanner, and `tsjs/component.go` reads them, ~470: the model for any
+file that holds script inside a template); ERB (`erb/`, Stimulus/
 Turbo/Importmap cross-language, ~250).
 
 **Standard tier (langSpec configs):** Java (plus the `java/` walker above), Kotlin

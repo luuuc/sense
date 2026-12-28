@@ -40,6 +40,7 @@ type packageJSONFile struct {
 func (h *harness) collectTSModules() resolve.TSModules {
 	m := resolve.TSModules{Packages: map[string]string{}, Dependencies: map[string]bool{}}
 	seen := map[[2]string]bool{}
+	var kits []string
 	for _, rel := range h.walkConfigFiles(isTSModuleFile) {
 		data, err := os.ReadFile(filepath.Join(h.root, rel))
 		if err != nil {
@@ -47,10 +48,16 @@ func (h *harness) collectTSModules() resolve.TSModules {
 		}
 		dir := filepath.ToSlash(filepath.Dir(rel))
 		if filepath.Base(rel) == "package.json" {
-			addPackage(&m, dir, data)
+			if addPackage(&m, dir, data) {
+				kits = append(kits, dir)
+			}
 		} else {
 			addTsconfig(&m, seen, dir, data)
 		}
+	}
+	for _, dir := range kits {
+		addAlias(&m, seen, dir, "$lib", dir, []string{"src/lib"})
+		addAlias(&m, seen, dir, "$lib/*", dir, []string{"src/lib/*"})
 	}
 	return m
 }
@@ -97,11 +104,13 @@ func addAlias(m *resolve.TSModules, seen map[[2]string]bool, dir, pattern, base 
 
 // addPackage records a package.json's name as a workspace package and its npm
 // dependencies. A workspace:, file: or link: dependency points inside the
-// repo, so it is no proof of an external module.
-func addPackage(m *resolve.TSModules, dir string, data []byte) {
+// repo, so it is no proof of an external module. kit reports a SvelteKit
+// app, whose `$lib` is src/lib unless a checked-in tsconfig says otherwise: the
+// one SvelteKit writes is generated.
+func addPackage(m *resolve.TSModules, dir string, data []byte) (kit bool) {
 	var pkg packageJSONFile
 	if json.Unmarshal(data, &pkg) != nil {
-		return
+		return false
 	}
 	if pkg.Name != "" {
 		m.Packages[pkg.Name] = dir
@@ -111,8 +120,10 @@ func addPackage(m *resolve.TSModules, dir string, data []byte) {
 			if !strings.HasPrefix(version, "workspace:") && !strings.HasPrefix(version, "file:") && !strings.HasPrefix(version, "link:") {
 				m.Dependencies[name] = true
 			}
+			kit = kit || name == "@sveltejs/kit"
 		}
 	}
+	return kit
 }
 
 // stripJSONC turns tsconfig's JSON-with-comments into JSON: it drops // and

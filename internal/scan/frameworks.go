@@ -26,6 +26,8 @@ var frameworkPatterns = map[string][]frameworkRule{
 		{pattern: regexp.MustCompile(`"next"`), name: "Next.js"},
 		{pattern: regexp.MustCompile(`"react"`), name: "React"},
 		{pattern: regexp.MustCompile(`"vue"`), name: "Vue"},
+		{pattern: regexp.MustCompile(`"svelte"`), name: "Svelte"},
+		{pattern: regexp.MustCompile(`"@sveltejs/kit"`), name: "SvelteKit"},
 		{pattern: regexp.MustCompile(`"angular"`), name: "Angular"},
 		{pattern: regexp.MustCompile(`"express"`), name: "Express"},
 	},

@@ -43,9 +43,6 @@ func (w *walker) emitWrapped(value *sitter.Node, qualified string) error {
 			return err
 		}
 	}
-	if err := w.emitCall(value, qualified, nil); err != nil {
-		return err
-	}
 	return w.walkBodyEdges(value, qualified)
 }
 
