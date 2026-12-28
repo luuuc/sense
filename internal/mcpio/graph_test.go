@@ -705,6 +705,7 @@ func TestIsTestPath(t *testing.T) {
 		want bool
 	}{
 		{"internal/foo/foo_test.go", true},
+		{"integration_test/robots/home_robot.dart", true},
 		{"src/app.test.ts", true},
 		{"src/orders/orders.service.spec.ts", true},
 		{"src/inspec.ts", false},

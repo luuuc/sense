@@ -2,6 +2,7 @@ package scan
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -135,6 +136,7 @@ func (h *harness) filesToRelink(changed []*fileResult, gone []string, touched ma
 	if err != nil {
 		return none, err
 	}
+	maps.Copy(linked, c.relink)
 	relinked, err := h.filesMentioning(c.names, linked, touched, known)
 	if err != nil {
 		return none, err
@@ -201,6 +203,8 @@ type changedSet struct {
 	lost, gained map[sqlite.DeclaredSymbol][]string
 	// moved are the symbols that only changed place.
 	moved []movedSymbol
+	// relink are the ids of files to link again whatever they name.
+	relink map[int64]bool
 	// swift says the repo has Swift files. An extension finds its type by the
 	// nearest folder, so there the place of a type matters.
 	swift bool
@@ -271,6 +275,7 @@ func (h *harness) changesOf(changed []*fileResult, gone []string, known map[stri
 	}
 	h.addChangedJavaMembers(c, changed, gone)
 	h.addChangedGoFields(c, changed, gone)
+	c.relink = h.addChangedDart(c, changed, gone, known)
 	return c, h.addTypeNames(c)
 }
 
@@ -343,7 +348,7 @@ func movesFreely(from, to string) bool {
 // place, not only through names, for this language.
 func bindsByImport(language string) bool {
 	switch language {
-	case "angular", "csharp", "go", "javascript", "kotlin", "rust", "svelte", "swift", "tsx", "typescript", "vue":
+	case "angular", "csharp", "dart", "go", "javascript", "kotlin", "rust", "svelte", "swift", "tsx", "typescript", "vue":
 		return true
 	}
 	return false

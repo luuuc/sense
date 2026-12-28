@@ -237,6 +237,15 @@ func newMoreLanguagesTree(t *testing.T, seed uint64) *randomTree {
 		"ng/sums.ts":              "export abstract class Sums {\n  abstract sum(n: number): number\n}\n",
 		"ng/pay.ts":               "import { Sums } from './sums'\n\nexport abstract class Pay extends Sums {}\n",
 		"ng/real/pay.ts":          "import { Pay as Base } from '../pay'\n\nexport class Pay extends Base {\n  sum(n: number) { return n }\n}\n",
+		// Dart follows a call through the types of several files, and sees a name
+		// through what the imported files export.
+		"dart/lib/box.dart":       "class Box<T> {\n  T item;\n  T open() => item;\n  void shut() {}\n}\n",
+		"dart/lib/coin.dart":      "import 'base.dart';\n\nclass Coin extends Base {\n  int spend() {\n    return save();\n  }\n}\n",
+		"dart/lib/base.dart":      "part 'base_part.dart';\n\nclass Base {\n  int save() {\n    return keep();\n  }\n}\n",
+		"dart/lib/base_part.dart": "part of 'base.dart';\n\nint keep() => 1;\n\nextension Kept on Base {\n  int again() => save();\n}\n",
+		"dart/lib/all.dart":       "export 'box.dart';\nexport 'coin.dart';\n",
+		"dart/lib/wallet.dart":    "import 'all.dart';\n\nclass Wallet extends Box<Coin> {\n  final Box<Coin> spare;\n  int pay() {\n    return open().spend();\n  }\n}\n",
+		"dart/lib/app.dart":       "import 'wallet.dart';\nimport 'base.dart' as b;\n\nclass App {\n  final Wallet wallet;\n  int run() {\n    wallet.spare.open().save();\n    b.keep();\n    return wallet.item.again();\n  }\n}\n",
 		"web/hook.ts":             "export function useThing() {\n  return 1\n}\n",
 		"web/button.tsx":          "import { useThing } from './hook'\n\nexport function Button() {\n  return useThing()\n}\n",
 		"web/old.js":              "import { useThing } from './hook'\n\nexport function legacy() {\n  return useThing()\n}\n",
@@ -556,6 +565,8 @@ func (r *randomTree) snippet(file string) string {
 		return fmt.Sprintf("\npub fn zed%d() { zed%d(); }\n", k, callee)
 	case ".java":
 		return fmt.Sprintf("\nclass Zed%d extends Zed%d {\n  int run%d() { return new Zed%d().run%d(); }\n}\n", k, callee, k, callee, callee)
+	case ".dart":
+		return fmt.Sprintf("\nclass Zed%d extends Zed%d {\n  final Zed%d next;\n  int run%d() {\n    return next.run%d();\n  }\n}\n", k, callee, callee, k, callee)
 	case ".php":
 		return fmt.Sprintf("\nclass Zed%d extends Zed%d {\n  public function run%d() { return (new Zed%d())->run%d(); }\n}\n", k, callee, k, callee, callee)
 	default:

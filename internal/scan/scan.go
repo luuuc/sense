@@ -713,6 +713,10 @@ type harness struct {
 	javaMembers map[string][]extract.JavaMember
 	// javaMembersBefore is those of the whole index when an update begins.
 	javaMembersBefore map[string][]extract.JavaMember
+	// dartFiles is what each Dart file read declares, and dartIDs the id of every
+	// Dart file of the index, both by path.
+	dartFiles map[string][]extract.DartFile
+	dartIDs   map[string]int64
 	// goFields and goFieldsBefore are the same for Go struct fields.
 	goFields       map[string][]extract.GoField
 	goFieldsBefore map[string][]extract.GoField
@@ -1217,6 +1221,7 @@ type fileResult struct {
 	SwiftOpenTypes    []string
 	SwiftSignatures   []string
 	JavaMembers       []extract.JavaMember
+	DartFile          *extract.DartFile
 	GoFields          []extract.GoField
 	// ParseErrors marks a best-effort extraction from a tree with syntax
 	// errors (often a half-written save). Its symbols are written but the
@@ -1503,6 +1508,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	ts := h.syncTSTables()
 	swift := h.syncSwiftFacts()
 	java := h.syncJavaMembers()
+	dart := h.syncDartFiles()
 	goFields := h.syncGoFields()
 	if len(h.pendingEdges) == 0 && len(h.checked) == 0 {
 		if len(h.changedFileIDs) == 0 {
@@ -1527,6 +1533,7 @@ func (h *harness) resolveAndWriteEdges() error {
 		return err
 	}
 	resolver.WithFieldTypes(fields).WithJavaMembers(java).WithGoFields(goFields)
+	h.attachDart(resolver, dart)
 
 	qualByID := make(map[int64]string, len(refs))
 	for _, ref := range refs {
@@ -1718,7 +1725,7 @@ func (h *harness) writeResolvedEdge(st *edgeResolveState, pe pendingEdge, target
 		Line:       pe.Line,
 		Confidence: confidence,
 	}
-	if st.resolver.IsSwiftFile(pe.FileID) {
+	if st.resolver.IsSwiftFile(pe.FileID) || st.resolver.IsDartFile(pe.FileID) {
 		key := edgeKey{pe.SourceID, targetID, pe.Kind, pe.FileID}
 		if confidence < st.swiftWritten[key] {
 			return nil

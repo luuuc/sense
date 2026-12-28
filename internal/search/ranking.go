@@ -178,11 +178,11 @@ const testRankPenalty = 0.2
 // testFilePathSegments identifies test/spec/mock paths across languages.
 var testFilePathSegments = []string{
 	"_test.", "_spec.", ".test.", ".spec.",
-	"/test/", "/tests/", "/spec/", "/specs/",
+	"/test/", "/tests/", "/spec/", "/specs/", "/integration_test/",
 	"/mock/", "/mocks/", "/__tests__/", "/testdata/",
 }
 
-var testFilePathPrefixes = []string{"test/", "spec/"}
+var testFilePathPrefixes = []string{"test/", "spec/", "integration_test/"}
 
 // applyTestDemotion multiplies test/mock symbols' scores by
 // testRankPenalty as the final ranking step, so implementations outrank

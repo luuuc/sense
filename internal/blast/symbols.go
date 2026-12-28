@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -280,23 +281,23 @@ func testFileFlags(ctx context.Context, db *sql.DB, ids []int64) map[int64]bool 
 	return out
 }
 
+// testPathInfixes and testPathPrefixes are the folders and names isTestPath
+// knows a test by.
+var (
+	testPathInfixes  = []string{"_test.", ".test.", "/test/", "/tests/", "/testdata/", "/spec/", "/integration_test/"}
+	testPathPrefixes = []string{"test/", "tests/", "spec/", "integration_test/"}
+)
+
 // isTestPath reports whether a file path matches common test directory or
-// filename conventions. A verbatim copy of mcpio.IsTestPath, which buckets the
-// SAME paths at presentation time (segmentBlastCallers), so the two MUST agree;
+// filename conventions. It knows the same ones as mcpio.IsTestPath, which buckets
+// the SAME paths at presentation time (segmentBlastCallers), so the two MUST agree;
 // the copy exists because mcpio imports blast (a cycle). This is the fourth
 // copy of the heuristic (mcpio, resolve, search each carry one, and they have
 // already drifted) — consolidation into a shared leaf package is tracked as a
 // follow-up, not done here.
 func isTestPath(path string) bool {
-	if strings.Contains(path, "_test.") ||
-		strings.Contains(path, ".test.") ||
-		strings.Contains(path, "/test/") ||
-		strings.Contains(path, "/tests/") ||
-		strings.Contains(path, "/testdata/") ||
-		strings.Contains(path, "/spec/") ||
-		strings.HasPrefix(path, "test/") ||
-		strings.HasPrefix(path, "tests/") ||
-		strings.HasPrefix(path, "spec/") {
+	if slices.ContainsFunc(testPathInfixes, func(infix string) bool { return strings.Contains(path, infix) }) ||
+		slices.ContainsFunc(testPathPrefixes, func(prefix string) bool { return strings.HasPrefix(path, prefix) }) {
 		return true
 	}
 	base := path

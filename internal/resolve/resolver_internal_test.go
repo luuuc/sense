@@ -70,6 +70,7 @@ func TestIsTestPath(t *testing.T) {
 		{"app/models/user.rb", false},
 		{"app/services/attestation_service.rb", false}, // "test" substring, not a test file
 		{"test/models/user_test.rb", true},
+		{"integration_test/robots/home_robot.dart", true},
 		{"spec/models/user_spec.rb", true},
 		{"app/foo_test.go", true},
 		{"src/components/Button.test.tsx", true},

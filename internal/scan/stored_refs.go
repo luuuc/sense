@@ -172,7 +172,7 @@ func pendingLinks(fileID int64, fr *fileResult, ids []int64) ([]pendingEdge, []p
 				ParentQualified: s.ParentQualified,
 				FileID:          fileID,
 				Dir:             filepath.Dir(fr.Rel),
-				AnyDir:          fr.Language == "swift",
+				AnyDir:          fr.Language == "swift" || fr.Language == "dart",
 			})
 		}
 		idOf[s.Qualified] = ids[i]

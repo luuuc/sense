@@ -7,6 +7,7 @@ package languages
 
 import (
 	_ "github.com/luuuc/sense/internal/extract/angular"
+	_ "github.com/luuuc/sense/internal/extract/dart"
 	_ "github.com/luuuc/sense/internal/extract/erb"
 	_ "github.com/luuuc/sense/internal/extract/golang"
 	_ "github.com/luuuc/sense/internal/extract/langspec"

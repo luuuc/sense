@@ -95,7 +95,8 @@ type Index struct {
 	// fieldTypes is the struct-field table (struct → field → held type) that
 	// FieldChain requests walk; see WithFieldTypes (rust.go).
 	fieldTypes map[string]map[string]string
-	java       javaIndex // see java.go
+	java       javaIndex  // see java.go
+	dart       *dartIndex // see dart.go
 	goFields   map[GoType]map[string]GoFieldType
 	// swiftSignatures maps a function a Swift extension declares to the
 	// argument labels of each of its overloads; see WithSwiftSignatures.
@@ -336,6 +337,9 @@ func (ix *Index) Resolve(req Request) (Result, bool) {
 // resolve runs the lanes in order; Resolve applies the per-language checks
 // on what they bind.
 func (ix *Index) resolve(req Request) (Result, bool) {
+	if r, ok, handled := ix.resolveDart(req); handled {
+		return r, ok
+	}
 	if r, ok, handled := ix.resolveMarked(&req); handled {
 		return r, ok
 	}
@@ -1160,8 +1164,8 @@ func filterByTestDirection(matches []model.SymbolRef, sourceIsTest bool, fileIsT
 // recognizes as a whole-path substring or a leading prefix, respectively. Held
 // as tables so the check is a pair of loops rather than a long `||` chain.
 var (
-	testPathInfixes  = []string{"_test.", ".test.", "_spec.", ".spec.", "/test/", "/tests/", "/testdata/", "/spec/"}
-	testPathPrefixes = []string{"test/", "tests/", "spec/"}
+	testPathInfixes  = []string{"_test.", ".test.", "_spec.", ".spec.", "/test/", "/tests/", "/testdata/", "/spec/", "/integration_test/"}
+	testPathPrefixes = []string{"test/", "tests/", "spec/", "integration_test/"}
 )
 
 func IsTestPath(path string) bool {
