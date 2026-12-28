@@ -73,9 +73,11 @@ test-hermetic:
 # somehow absent. The plain `go test ./...` / `make test` / `make test-hermetic`
 # paths carry NO tag, so unit tests stay ONNX-free; the tag lives only in the
 # coverage gate, which already requires the deps `make build` fetches.
+# -timeout: internal/scan alone takes 6 to 10 minutes on a CI runner under
+# -race, right at Go's default limit of 10 minutes for one package.
 COVER_FLOOR ?= 92
 cover: fetch-deps
-	go test -race -count=1 -tags onnx_integration -coverprofile=coverage.txt -coverpkg=./... ./...
+	go test -race -count=1 -timeout 20m -tags onnx_integration -coverprofile=coverage.txt -coverpkg=./... ./...
 	go run ./scripts/coveragegate -profile=coverage.txt
 	@# Backstop. Parse depends on `go tool cover`'s total line being last and
 	@# %-suffixed. If that format ever changes, t becomes 0 and the gate fails
