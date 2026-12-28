@@ -397,6 +397,9 @@ func (ix *Index) resolveMarked(req *Request) (r Result, ok, handled bool) {
 	if r, ok, handled = ix.resolveNextRoute(*req); handled {
 		return r, ok, true
 	}
+	if r, ok, handled = ix.resolveRegisteredComponent(*req); handled {
+		return r, ok, true
+	}
 	return ix.resolveGoChain(req)
 }
 
@@ -1059,7 +1062,7 @@ func isViewLanguage(lang string) bool {
 // and the gate fails open.
 func bareCallBindsMethods(lang string, baseConfidence float64) bool {
 	switch lang {
-	case "go", "rust", "typescript", "tsx", "javascript", "svelte":
+	case "go", "rust", "typescript", "tsx", "javascript", "svelte", "vue":
 		return false
 	case "php":
 		return baseConfidence <= extract.ConfidenceNameCollision

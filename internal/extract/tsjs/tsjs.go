@@ -128,6 +128,9 @@ func extractAll(tree *sitter.Tree, source []byte, filePath string, emit extract.
 	if err := w.emitProviderSwaps(tree.RootNode()); err != nil {
 		return err
 	}
+	if err := w.emitRegistrations(tree.RootNode()); err != nil {
+		return err
+	}
 	return emitHarvest(tree.RootNode(), source, filePath, emit)
 }
 

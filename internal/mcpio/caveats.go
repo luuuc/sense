@@ -23,6 +23,8 @@ func IndexCaveat(file string) string {
 		return "Static graph may miss: edge-runtime mirror files (.edge.*, route-modules/*), dynamic require / module.compiled wrappers, decorator-registered handlers, and build-template re-exports."
 	case "svelte":
 		return "Static graph may miss: functions a component receives as a prop or takes from getContext, data a page gets from its load function, and components chosen at run time (this={...})."
+	case "vue":
+		return "Static graph may miss: Options API methods (export default { methods }), functions a component receives as a prop or takes from inject, custom directives, components registered in a loop or by Nuxt auto-import, and components chosen at run time (<component :is>)."
 	case "python":
 		return "Static graph may miss: decorator-registered handlers (Flask/FastAPI routes), __init_subclass__ / metaclass registration, importlib dynamic imports, and pytest fixture discovery."
 	case "php":
@@ -62,6 +64,8 @@ func detectLanguage(file string) string {
 		return "typescript"
 	case ".svelte":
 		return "svelte"
+	case ".vue":
+		return "vue"
 	case ".py", ".pyi":
 		return "python"
 	case ".php":

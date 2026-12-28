@@ -16,7 +16,7 @@ import (
 // Best-effort, like the other advisory lookups: on a failed query it marks
 // nothing.
 func (s *bfsState) onlyReferences(ctx context.Context, db *sql.DB, subject model.Symbol, seedIDs, directIDs []int64) map[int64]bool {
-	if !inLanguage(ctx, db, subject, "swift", "java", "go", "typescript", "tsx", "javascript", "svelte") {
+	if !inLanguage(ctx, db, subject, "swift", "java", "go", "typescript", "tsx", "javascript", "svelte", "vue") {
 		return nil
 	}
 	targets := maps.Clone(s.childSet)

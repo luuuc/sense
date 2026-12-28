@@ -343,7 +343,7 @@ func movesFreely(from, to string) bool {
 // place, not only through names, for this language.
 func bindsByImport(language string) bool {
 	switch language {
-	case "csharp", "go", "javascript", "kotlin", "rust", "svelte", "swift", "tsx", "typescript":
+	case "csharp", "go", "javascript", "kotlin", "rust", "svelte", "swift", "tsx", "typescript", "vue":
 		return true
 	}
 	return false

@@ -26,7 +26,7 @@ import (
 // extractors.
 func isTSJSLanguage(lang string) bool {
 	switch lang {
-	case "typescript", "tsx", "javascript", "svelte":
+	case "typescript", "tsx", "javascript", "svelte", "vue":
 		return true
 	}
 	return false

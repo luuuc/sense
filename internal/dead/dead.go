@@ -62,6 +62,9 @@ const mediatorPrefixPattern = extract.PrefixMediator + "%"
 // message and event symbols.
 const symfonyDispatchPrefixPattern = extract.PrefixSymfonyDispatch + "%"
 
+// vueComponentPrefixPattern matches the synthetic vue-component:* symbols.
+const vueComponentPrefixPattern = extract.PrefixVueComponent + "%"
+
 type Options struct {
 	Language        string
 	Domain          string
@@ -178,6 +181,7 @@ func defaultArbiter() *Arbiter {
 	return NewArbiter(coreVoice{}, rubyVoice{}, railsVoice{}, goVoice{}, rustVoice{},
 		tsVoice{lang: "typescript"}, tsVoice{lang: "tsx"}, tsVoice{lang: "javascript"},
 		tsVoice{lang: "svelte"},
+		tsVoice{lang: "vue"},
 		pythonVoice{},
 		// One langspec voice per Standard-tier language the table-driven extractor
 		// emits. Each marks its language one Sense can prove closed-world for, but

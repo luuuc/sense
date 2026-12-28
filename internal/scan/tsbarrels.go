@@ -23,7 +23,7 @@ import (
 
 const tsReexportsMetaKey = "ts_reexports"
 
-var tsLanguages = []string{"typescript", "tsx", "javascript", "svelte"}
+var tsLanguages = []string{"typescript", "tsx", "javascript", "svelte", "vue"}
 
 // storedReexport is one barrel forward as persisted; the file is the map key.
 type storedReexport struct {

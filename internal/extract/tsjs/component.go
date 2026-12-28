@@ -33,6 +33,9 @@ type Component struct {
 	Tags []ComponentTag
 	// Dollar says that `$name` reads the value held by name.
 	Dollar bool
+	// Registered says that a tag the script does not name can be a component the
+	// app registered under that name.
+	Registered bool
 }
 
 // Expression is one script expression of a template. Handler marks one that
@@ -48,7 +51,7 @@ type ComponentTag struct {
 	At   int
 }
 
-var componentExtensions = []string{".svelte"}
+var componentExtensions = []string{".svelte", ".vue"}
 
 // ComponentName names the component of a file, or returns "" for a file that is
 // none.
@@ -127,11 +130,23 @@ func (c Component) template() []byte {
 	out := blank(c.Source)
 	for _, e := range c.Expressions {
 		copy(out[e.Start:e.End], c.Source[e.Start:e.End])
-		if e.End < len(out) && out[e.End] == ' ' {
-			out[e.End] = ';'
+		closing := e.End
+		if c.isObject(e) && string(out[e.Start-2:e.Start]) == "  " {
+			copy(out[e.Start-2:], ";(")
+			out[closing] = ')'
+			closing++
+		}
+		if closing < len(out) && out[closing] == ' ' {
+			out[closing] = ';'
 		}
 	}
 	return out
+}
+
+// isObject reports an expression that would read as a block if it stood alone:
+// `{ active: isActive(item) }`.
+func (c Component) isObject(e Expression) bool {
+	return !e.Handler && e.Start >= 2 && e.End < len(c.Source) && strings.HasPrefix(strings.TrimSpace(e.Text(c.Source)), "{")
 }
 
 func blank(src []byte) []byte {
@@ -261,9 +276,13 @@ func (w *walker) emitTags(c Component, name string) error {
 			continue
 		}
 		seen[tag.Name] = true
+		target := tag.Name
+		if c.Registered && !w.isModuleName(target) {
+			target = extract.PrefixVueComponent + target
+		}
 		line := 1 + strings.Count(string(c.Source[:tag.At]), "\n")
 		if err := w.emit.Edge(extract.EmittedEdge{
-			SourceQualified: name, TargetQualified: tag.Name, Kind: model.EdgeCalls, Line: &line, Confidence: extract.ConfidenceStatic,
+			SourceQualified: name, TargetQualified: target, Kind: model.EdgeCalls, Line: &line, Confidence: extract.ConfidenceStatic,
 		}); err != nil {
 			return err
 		}
@@ -274,11 +293,7 @@ func (w *walker) emitTags(c Component, name string) error {
 // emitLazyComponent references the component a literal `import("./Card.svelte")`
 // loads. The names given to what it returns are not followed.
 func (w *walker) emitLazyComponent(call *sitter.Node, source string) error {
-	args := call.ChildByFieldName("arguments")
-	if args == nil || args.NamedChildCount() == 0 || args.NamedChild(0).Kind() != "string" {
-		return nil
-	}
-	module := w.importModule(args.NamedChild(0))
+	module := w.loadedModule(call)
 	name := ComponentName(module)
 	if name == "" {
 		return nil
@@ -288,6 +303,15 @@ func (w *walker) emitLazyComponent(call *sitter.Node, source string) error {
 		SourceQualified: source, TargetQualified: name, Kind: model.EdgeReferences, Line: &line,
 		Confidence: extract.ConfidenceStatic, TargetImportPath: module, TargetInPackage: name,
 	})
+}
+
+// loadedModule returns the module a literal `import("./x")` names, or "".
+func (w *walker) loadedModule(call *sitter.Node) string {
+	args := call.ChildByFieldName("arguments")
+	if args == nil || args.NamedChildCount() == 0 || args.NamedChild(0).Kind() != "string" {
+		return ""
+	}
+	return w.importModule(args.NamedChild(0))
 }
 
 // memberEmitter puts what a script declares under its component. The edges wait
@@ -320,7 +344,7 @@ func (m *memberEmitter) flush() error {
 		e.SourceQualified, _ = m.member(e.SourceQualified)
 		if e.TargetImportPath == "" && e.Kind != model.EdgeImports {
 			target, known := m.member(e.TargetQualified)
-			if !known {
+			if !known && !extract.IsSyntheticQualified(target) {
 				continue // a browser global, a prop or a local: the script has no symbol for it
 			}
 			e.TargetQualified = target
