@@ -184,11 +184,11 @@ Each release ships a `checksums.txt`. Verify with `sha256sum -c` (Linux) or `sha
 
 ### Which languages are supported?
 
-16 across two tiers.
+17 across two tiers.
 
 **Full tier** (symbols, calls, inheritance, imports, blast radius, semantic search, framework inference): Ruby (Rails, Stimulus, Turbo), TypeScript / JavaScript (React, NestJS, Next.js, Angular), Python (Django, FastAPI), Go (Gin), Rust (Axum), C# (ASP.NET Core: MediatR, DI), PHP (Laravel, Symfony), Kotlin and Java (Spring-style DI, read structurally), Svelte (SvelteKit), Vue, ERB.
 
-**Standard tier** (symbols, calls, inheritance, imports, blast radius, semantic search): Swift (SwiftUI views, property wrappers, environment values), C++, C, Scala.
+**Standard tier** (symbols, calls, inheritance, imports, blast radius, semantic search): Swift (SwiftUI views, property wrappers, environment values), Dart (Flutter), C++, C, Scala.
 
 ### Can I add a language or framework?
 
