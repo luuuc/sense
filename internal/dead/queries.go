@@ -31,7 +31,9 @@ func countSymbols(ctx context.Context, db *sql.DB, opts Options) (int, error) {
 		AND s.qualified NOT LIKE '` + nestProviderPrefixPattern + `'
 		AND s.qualified NOT LIKE '` + mediatorPrefixPattern + `'
 		AND s.qualified NOT LIKE '` + symfonyDispatchPrefixPattern + `'
-		AND s.qualified NOT LIKE '` + vueComponentPrefixPattern + `'`
+		AND s.qualified NOT LIKE '` + vueComponentPrefixPattern + `'
+		AND s.qualified NOT LIKE '` + ngSelectorPrefixPattern + `'
+		AND s.qualified NOT LIKE '` + ngTemplatePrefixPattern + `'`
 	var args []any
 
 	if opts.Language != "" {
@@ -101,6 +103,8 @@ func queryCandidates(ctx context.Context, db *sql.DB, opts Options) ([]Symbol, e
 		AND s.qualified NOT LIKE '` + mediatorPrefixPattern + `'
 		AND s.qualified NOT LIKE '` + symfonyDispatchPrefixPattern + `'
 		AND s.qualified NOT LIKE '` + vueComponentPrefixPattern + `'
+		AND s.qualified NOT LIKE '` + ngSelectorPrefixPattern + `'
+		AND s.qualified NOT LIKE '` + ngTemplatePrefixPattern + `'
 		AND f.path NOT LIKE '%.d.ts'`
 	var args []any
 

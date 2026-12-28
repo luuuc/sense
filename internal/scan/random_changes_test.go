@@ -227,9 +227,19 @@ func newMoreLanguagesTree(t *testing.T, seed uint64) *randomTree {
 		"php/Signup.php":      "<?php\nnamespace App\\Services;\nuse App\\Models\\User;\nclass Signup {\n  public function run() { $u = new User(); $u->save(); return $u->orders(); }\n}\n",
 		"php/SendMail.php":    "<?php\nnamespace App\\Jobs;\nclass SendMail {\n  public function handle() { return 1; }\n}\n",
 		"php/Checkout.php":    "<?php\nnamespace App\\Services;\nuse App\\Jobs\\SendMail;\nclass Checkout {\n  public function run() { SendMail::dispatch(); }\n}\n",
-		"web/hook.ts":         "export function useThing() {\n  return 1\n}\n",
-		"web/button.tsx":      "import { useThing } from './hook'\n\nexport function Button() {\n  return useThing()\n}\n",
-		"web/old.js":          "import { useThing } from './hook'\n\nexport function legacy() {\n  return useThing()\n}\n",
+		// A template finds its members through the class beside it, and through what
+		// that one extends: an abstract Pay, and not the Pay that implements it.
+		"ng/cart.component.html":  "<app-row (picked)=\"save()\"></app-row>\n<b (click)=\"reload()\">{{ total }}</b>\n",
+		"ng/cart.component.ts":    "import { Component, inject } from '@angular/core'\nimport { Pay } from './pay'\nimport { ListComponent } from './list.component'\n\n@Component({ selector: 'app-cart', templateUrl: './cart.component.html' })\nexport class CartComponent extends ListComponent {\n  private pay = inject(Pay)\n  total = this.pay.sum(1)\n  save() {}\n}\n",
+		"ng/list.component.ts":    "import { Component } from '@angular/core'\n\nexport class ListComponent {\n  reload() {}\n}\n",
+		"ng/row.component.ts":     "import { Component } from '@angular/core'\n\n@Component({ selector: 'app-row' })\nexport class RowComponent {}\n",
+		"ng/old/row.component.ts": "import { Component } from '@angular/core'\n\n@Component({ selector: 'app-row' })\nexport class OldRowComponent {}\n",
+		"ng/sums.ts":              "export abstract class Sums {\n  abstract sum(n: number): number\n}\n",
+		"ng/pay.ts":               "import { Sums } from './sums'\n\nexport abstract class Pay extends Sums {}\n",
+		"ng/real/pay.ts":          "import { Pay as Base } from '../pay'\n\nexport class Pay extends Base {\n  sum(n: number) { return n }\n}\n",
+		"web/hook.ts":             "export function useThing() {\n  return 1\n}\n",
+		"web/button.tsx":          "import { useThing } from './hook'\n\nexport function Button() {\n  return useThing()\n}\n",
+		"web/old.js":              "import { useThing } from './hook'\n\nexport function legacy() {\n  return useThing()\n}\n",
 	})
 }
 
@@ -416,7 +426,7 @@ func (r *randomTree) sources(m *ignore.Matcher) map[string]string {
 			}
 			return nil
 		}
-		if extract.ForExtension(filepath.Ext(rel)) == nil || m != nil && m.Match(rel, false) {
+		if extract.ForFile(rel) == nil || m != nil && m.Match(rel, false) {
 			return nil
 		}
 		text, err := os.ReadFile(path)

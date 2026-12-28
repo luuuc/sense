@@ -73,11 +73,6 @@ func runLangFixtures(t *testing.T, lang string) {
 	// Classify entries into source files (by extension the extractor
 	// claims) and golden files. Anything else is left alone — a reader
 	// might drop a README in the directory.
-	extSet := make(map[string]struct{}, len(ex.Extensions()))
-	for _, e := range ex.Extensions() {
-		extSet[strings.ToLower(e)] = struct{}{}
-	}
-
 	type fixture struct {
 		src    string
 		golden string
@@ -99,8 +94,7 @@ func runLangFixtures(t *testing.T, lang string) {
 			fixtures[base] = f
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(name))
-		if _, ok := extSet[ext]; !ok {
+		if e := extract.ForFile(name); e == nil || e.Language() != lang {
 			continue
 		}
 		base := strings.TrimSuffix(name, filepath.Ext(name))

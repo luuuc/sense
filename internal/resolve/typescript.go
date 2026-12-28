@@ -143,6 +143,9 @@ func (ix *Index) bindInTSFile(fileID int64, req Request) (Result, bool, bool) {
 		name += "." + rest
 	}
 	matches := ix.tsDefinitions(defFile, name)
+	if len(matches) == 0 && dotted {
+		matches = ix.tsInherited(defFile, name)
+	}
 	if len(matches) == 0 {
 		return Result{}, false, false
 	}
@@ -150,6 +153,50 @@ func (ix *Index) bindInTSFile(fileID int64, req Request) (Result, bool, bool) {
 	// `import * as fmt` was emitted unresolved (lowercase receiver), but a hit
 	// in the imported file is as certain as a typed one.
 	return pickBest(matches, req.SourceFileID, extract.ConfidenceStatic), true, true
+}
+
+// addTSClass notes a TS/JS class or interface.
+func (ix *Index) addTSClass(r model.SymbolRef) {
+	if isTypeRef(r) {
+		ix.tsClasses[r.ID] = r
+		ix.addAngularClass(r)
+	}
+}
+
+// AddTSParent records a direct parent of a TS/JS class, by symbol id. Other
+// languages' classes are left out.
+func (ix *Index) AddTSParent(child, parent int64) {
+	if ix.tsClasses[child].ID != 0 && ix.tsClasses[parent].ID != 0 {
+		ix.tsParents[child] = append(ix.tsParents[child], parent)
+	}
+}
+
+// tsInherited returns the method that a class of a file has from its nearest
+// parent, for `Class.method`. It goes by the class and not by its name: an
+// abstract I18nService and the I18nService that implements it have different
+// parents.
+func (ix *Index) tsInherited(fileID int64, qualified string) []model.SymbolRef {
+	class, method, _ := strings.Cut(qualified, ".")
+	seen := map[int64]bool{}
+	level := ix.tsDefinitions(fileID, class)
+	for len(level) > 0 {
+		var found, above []model.SymbolRef
+		for _, c := range level {
+			if seen[c.ID] {
+				continue
+			}
+			seen[c.ID] = true
+			found = append(found, ix.tsDefinitions(c.FileID, c.Qualified+"."+method)...)
+			for _, p := range ix.tsParents[c.ID] {
+				above = append(above, ix.tsClasses[p])
+			}
+		}
+		if len(found) > 0 {
+			return found
+		}
+		level = above
+	}
+	return nil
 }
 
 // tsName is one (file, name) step of a barrel walk, for its cycle guard.

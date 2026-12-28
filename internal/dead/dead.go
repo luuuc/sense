@@ -65,6 +65,13 @@ const symfonyDispatchPrefixPattern = extract.PrefixSymfonyDispatch + "%"
 // vueComponentPrefixPattern matches the synthetic vue-component:* symbols.
 const vueComponentPrefixPattern = extract.PrefixVueComponent + "%"
 
+// ngSelectorPrefixPattern and ngTemplatePrefixPattern match the synthetic
+// symbols of Angular selectors and templates.
+const (
+	ngSelectorPrefixPattern = extract.PrefixNgSelector + "%"
+	ngTemplatePrefixPattern = extract.PrefixNgTemplate + "%"
+)
+
 type Options struct {
 	Language        string
 	Domain          string

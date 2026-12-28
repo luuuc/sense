@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/luuuc/sense/internal/blast"
@@ -194,6 +195,36 @@ class OrderService(private val payments: PaymentGateway) {
 `,
 	})
 	assertReachesThroughInterface(t, db, a, "shop.pay.StripeGateway.charge", "shop.pay.PaymentGateway.charge", "shop.orders.OrderService.place")
+}
+
+// Angular injects the abstract class and runs the class provided for it.
+func TestBlastOnAngularServiceReachesCallersOfItsAbstractClass(t *testing.T) {
+	db, a := scanTree(t, map[string]string{
+		"libs/pay.ts":      "export abstract class PayService {\n  abstract charge(): void;\n}\n",
+		"libs/real-pay.ts": "import { PayService } from './pay';\nexport class RealPayService extends PayService {\n  charge() {}\n}\n",
+		"app/cart.component.ts": `import { Component, inject } from '@angular/core';
+import { PayService } from '../libs/pay';
+@Component({ selector: 'app-cart', templateUrl: './cart.component.html' })
+export class CartComponent {
+  private pay = inject(PayService);
+  submit() { this.pay.charge(); }
+}
+`,
+		"app/cart.component.html": `<button (click)="submit()"></button>`,
+		"app/shop.component.ts":   "import { Component } from '@angular/core';\n@Component({ template: '<app-cart/>' })\nexport class ShopComponent {}\n",
+	})
+	res, err := blast.Compute(context.Background(), db, []int64{idOf(t, a, "RealPayService.charge")}, blast.Options{MaxHops: 4})
+	if err != nil {
+		t.Fatalf("Compute: %v", err)
+	}
+	if !hasCaller(res.DirectCallers, idOf(t, a, "CartComponent.submit")) {
+		t.Errorf("direct callers = %+v, want CartComponent.submit", res.DirectCallers)
+	}
+	for _, name := range []string{"CartComponent", "ShopComponent"} {
+		if !slices.ContainsFunc(res.IndirectCallers, func(h blast.CallerHop) bool { return h.Symbol.Qualified == name }) {
+			t.Errorf("%s is not reached: %+v", name, res.IndirectCallers)
+		}
+	}
 }
 
 // A layered application calls every service through its interface, so the walk

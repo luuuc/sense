@@ -1069,7 +1069,7 @@ func (h *harness) unseen(indexed map[string]sqlite.CachedFile) []string {
 }
 
 func extensionOf(rel string) extract.Extractor {
-	return extract.ForExtension(strings.ToLower(filepath.Ext(rel)))
+	return extract.ForFile(rel)
 }
 
 // writeBatches writes files in transactions of batchSize.
@@ -1440,6 +1440,7 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 	ancestry := map[string][]string{}
 	for _, l := range links {
 		ix.AddJavaParent(l.childID, l.baseID)
+		ix.AddTSParent(l.childID, l.baseID)
 		ancestry[l.child] = append(ancestry[l.child], l.base)
 	}
 	return ancestry
