@@ -77,7 +77,7 @@ Sense doesn't make the model smarter. It gives the model structural understandin
 
 ## Language Support
 
-**Full tier (framework inference):** Ruby + Rails (associations, callbacks, routes, Stimulus, Turbo), TypeScript/JavaScript + React (JSX) + NestJS (guards, interceptors, provider swaps) + Next.js (route handlers, server actions, requests), Python + Django (models, URLs) + FastAPI (routes, Depends), Go + Gin (route handlers, middleware), Rust + Axum (route handlers, injected state), C# + ASP.NET Core (MediatR handlers, DI registrations), PHP + Laravel (Eloquent relations, container bindings) + Symfony (Messenger handlers, event listeners), Kotlin and Java + Spring-style DI read structurally (injected holders, interface beans, repository entities), Svelte + SvelteKit (component tags, event handlers, stores), ERB.
+**Full tier (framework inference):** Ruby + Rails (associations, callbacks, routes, Stimulus, Turbo), TypeScript/JavaScript + React (JSX) + NestJS (guards, interceptors, provider swaps) + Next.js (route handlers, server actions, requests), Python + Django (models, URLs) + FastAPI (routes, Depends), Go + Gin (route handlers, middleware), Rust + Axum (route handlers, injected state), C# + ASP.NET Core (MediatR handlers, DI registrations), PHP + Laravel (Eloquent relations, container bindings) + Symfony (Messenger handlers, event listeners), Kotlin and Java + Spring-style DI read structurally (injected holders, interface beans, repository entities), Svelte + SvelteKit (component tags, event handlers, stores), Vue (component tags, event handlers, template expressions), ERB.
 
 **Standard tier (symbols + calls + inheritance + imports + blast + search):** Swift + SwiftUI (views, property wrappers, environment values), C++, C, Scala.
 
