@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,17 +36,18 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 		return nil
 	}
 
+	if skipForSize(po, path, rel) {
+		return unindexed(ex, path, &fileResult{Rel: rel, Oversize: true})
+	}
+
 	if po.ctx.Err() != nil {
 		return nil
 	}
 
-	source, oversize, err := readUnderSizeCap(po, path, rel)
+	source, err := os.ReadFile(path)
 	if err != nil {
 		po.warnf(warnMetaError, "%s (%v)", rel, err)
 		return nil
-	}
-	if oversize {
-		return unindexed(ex, path, &fileResult{Rel: rel, Oversize: true})
 	}
 
 	if isGeneratedSource(source) {
@@ -138,29 +138,25 @@ func unindexed(ex extract.Extractor, path string, fr *fileResult) *fileResult {
 	return fr
 }
 
-// readUnderSizeCap reads a file, or reports it as over the size cap with a
-// warning. The size comes from the open file, which the read needs anyway,
-// so a file costs one stat and not two. Known edge: a previously-indexed
+// skipForSize reports whether the file must be skipped for the size cap
+// (or a failed stat), warning as it goes. Known edge: a previously-indexed
 // generated file that has since grown past the cap is skipped here before
 // the generated check ever sees it, so its stale rows survive until the
 // file shrinks or is deleted. Accepted — not worth a capped header read.
-func readUnderSizeCap(po parseOpts, path, rel string) (source []byte, oversize bool, err error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false, err
+func skipForSize(po parseOpts, path, rel string) bool {
+	if po.maxFileSizeKB <= 0 {
+		return false
 	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
+	info, err := os.Stat(path)
 	if err != nil {
-		return nil, false, err
+		po.warnf(warnMetaError, "%s (%v)", rel, err)
+		return true
 	}
-	if po.maxFileSizeKB > 0 && info.Size() > int64(po.maxFileSizeKB)*1024 {
+	if info.Size() > int64(po.maxFileSizeKB)*1024 {
 		po.warnf(warnFileTooLarge, "%s (%d KB > %d KB max)", rel, info.Size()/1024, po.maxFileSizeKB)
-		return nil, true, nil
+		return true
 	}
-	source = make([]byte, info.Size())
-	_, err = io.ReadFull(f, source)
-	return source, false, err
+	return false
 }
 
 // parseFileStandalone parses one file of a full scan.
