@@ -1,6 +1,13 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.26.1] - 2026-12-28
+
+### Bug Fixes
+
+- keep a file with no symbols in its own language
+- print test file patterns with one star
+- stop binding library calls to repo methods
 ## [1.26.0] - 2026-12-28
 
 ### Enhancements
