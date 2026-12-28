@@ -1,6 +1,25 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.26.0] - 2026-12-28
+
+### Enhancements
+
+- name the callers past the cap, say when hops ran out
+
+### Features
+
+- read Dart and Flutter
+- run the build a Flutter state inherits
+
+### Maintenance
+
+- give the coverage tests 20 minutes per package
+- run the macOS job on a self-hosted runner
+- fall back to GitHub's macOS runner when the Mac is not free
+- keep the Mac runner for the maintainer's own runs
+- skip the Go cache on the self-hosted runner
+- pass GitHub values to the runner pick through env
 ## [1.25.0] - 2026-12-28
 
 ### Bug Fixes
