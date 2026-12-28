@@ -170,6 +170,9 @@ func (w *walker) walkType(n *sitter.Node) error {
 	if err := w.walkMembers(n.ChildByFieldName("body"), firstOf(n, "class_body"), cl); err != nil {
 		return err
 	}
+	if err := w.runInherited(n, cl); err != nil {
+		return err
+	}
 	w.file.Types = append(w.file.Types, cl.DartType)
 	return nil
 }
@@ -218,10 +221,21 @@ func (w *walker) joinWidget(cl *class) {
 	for _, base := range cl.Supers {
 		name, args := SplitType(base)
 		if strings.HasSuffix(name, "State") && len(args) == 1 {
-			cl.Members["widget"], cl.widget = typed(args[0]), typeName(args[0])
+			cl.Members["widget"] = typed(args[0])
+			if !cl.hasParam(args[0]) { // `State<W>` names no widget
+				cl.widget = typeName(args[0])
+			}
 			return
 		}
 	}
+}
+
+// hasParam reports whether name is one of the class's type parameters.
+func (cl *class) hasParam(name string) bool {
+	return slices.ContainsFunc(cl.Params, func(p string) bool {
+		p, _, _ = strings.Cut(p, ":")
+		return p == name
+	})
 }
 
 // walkExtension reads the members an extension adds under the type it is on.

@@ -1,6 +1,7 @@
 package dart
 
 import (
+	"slices"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -27,11 +28,39 @@ func (w *walker) runByFlutter(n, sig *sitter.Node, cl *class) error {
 	if name == "" || cl.isExtension || !lifecycle[name] && !w.makesScreen(sig) {
 		return nil
 	}
-	widget := cl.widget
-	if widget == "" {
-		widget = cl.Name
+	return w.edge(n, extract.EmittedEdge{SourceQualified: cl.runner(), TargetQualified: name, FieldChain: typed(cl.Name), Kind: model.EdgeCalls})
+}
+
+// runInherited calls what Flutter runs and a state does not write itself: a
+// build it takes over from the app's class it extends, `class _NoteState
+// extends InfoState<Note>`. The resolver finds it there.
+func (w *walker) runInherited(n *sitter.Node, cl *class) error {
+	extendsState := func(base string) bool {
+		name, _ := SplitType(base)
+		return name != "State" && strings.HasSuffix(name, "State")
 	}
-	return w.edge(n, extract.EmittedEdge{SourceQualified: widget, TargetQualified: name, FieldChain: typed(cl.Name), Kind: model.EdgeCalls})
+	if !slices.ContainsFunc(cl.Supers, extendsState) {
+		return nil
+	}
+	for _, name := range []string{"build", "initState", "didChangeDependencies", "didUpdateWidget"} {
+		if _, own := cl.Members[name]; own {
+			continue
+		}
+		e := extract.EmittedEdge{SourceQualified: cl.runner(), TargetQualified: name, FieldChain: typed(cl.Name), Kind: model.EdgeCalls}
+		if err := w.edge(n, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runner is who Flutter runs the members of a class for: the widget of a
+// state, or the class when it names none.
+func (cl *class) runner() string {
+	if cl.widget != "" {
+		return cl.widget
+	}
+	return cl.Name
 }
 
 func (w *walker) makesScreen(sig *sitter.Node) bool {

@@ -346,6 +346,7 @@ class Cart extends Base with A {
 enum Status { paid(cc()) }
 extension on Cart { void dd() => ee(); }
 mixin A on Base { void ff() {} }
+class _NoteState extends InfoState<Note> {}
 `
 
 // Whatever fails to be stored stops the file, wherever it is written.

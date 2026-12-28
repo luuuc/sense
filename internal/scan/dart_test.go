@@ -221,3 +221,56 @@ func TestDartPartFollowsTheImportsOfItsFile(t *testing.T) {
 		t.Errorf("got %q, want the call to charge", got)
 	}
 }
+
+// Flutter runs the build a State takes over from the class it extends, so the
+// widget reaches it though its own State never writes one.
+func TestDartWidgetRunsTheBuildItsStateInherits(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"lib/base.dart": `
+abstract class InfoState<W extends StatefulWidget> extends State<W> {
+  @override
+  void initState() {}
+  @override
+  Widget build(BuildContext context) => Text('a');
+}
+`,
+		"lib/note.dart": `
+import 'base.dart';
+import 'keyed.dart';
+class NotePage extends StatefulWidget {
+  @override
+  State<NotePage> createState() => _NotePageState();
+}
+class _NotePageState extends InfoState<NotePage> {
+  @override
+  void didUpdateWidget(NotePage old) {}
+}
+class CardPage extends StatefulWidget {
+  @override
+  State<CardPage> createState() => _CardPageState();
+}
+class _CardPageState extends KeyedState<String, CardPage> {}
+`,
+		"lib/keyed.dart": `
+abstract class KeyedState<K, W extends StatefulWidget> extends State<W> {
+  @override
+  Widget build(BuildContext context) => Text('k');
+}
+`,
+	})
+	mustScan(t, root)
+	got := append(fileLinks(t, root, "lib/note.dart"), fileLinks(t, root, "lib/keyed.dart")...)
+	for _, want := range []string{
+		"NotePage calls lib/base.dart InfoState.build 1.0",
+		"NotePage calls lib/base.dart InfoState.initState 1.0",
+		"NotePage calls lib/note.dart _NotePageState.didUpdateWidget 1.0",
+		// the widget is a type parameter, or one of several: the state stands in
+		"KeyedState calls lib/keyed.dart KeyedState.build 1.0",
+		"_CardPageState calls lib/keyed.dart KeyedState.build 1.0",
+	} {
+		if !slices.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, strings.Join(got, "\n"))
+		}
+	}
+}
