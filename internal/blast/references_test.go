@@ -10,7 +10,7 @@ import (
 // A caller that both reads and calls is a caller, and so is one that calls a
 // member. Another language's references keep the wording they had.
 func TestReferencesAreToldFromCalls(t *testing.T) {
-	for _, language := range []string{"swift", "java", "go", "python"} {
+	for _, language := range []string{"swift", "java", "go", "typescript", "tsx", "javascript", "python"} {
 		t.Run(language, func(t *testing.T) {
 			fix := newFixtureDB(t)
 			store := fix.addSymbol(t, "Store")

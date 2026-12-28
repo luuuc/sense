@@ -155,6 +155,8 @@ type walker struct {
 	class   string
 	// imports is the file's import table (see importpaths.go).
 	imports map[string]importBinding
+	// moduleNames holds the functions and constants declared at module level.
+	moduleNames map[string]bool
 }
 
 // walk dispatches one node to its symbol/edge handler by kind. The
@@ -666,7 +668,7 @@ func (w *walker) handleVariableDeclarator(decl *sitter.Node, scope []string) err
 	if kind == model.KindFunction && valueNode != nil {
 		return w.walkBodyEdges(valueNode.ChildByFieldName("body"), qualified)
 	}
-	return nil
+	return w.emitWrapped(valueNode, qualified)
 }
 
 // walkBodyEdges walks a function/method body for call expressions and
@@ -677,6 +679,9 @@ func (w *walker) walkBodyEdges(body *sitter.Node, sourceQualified string) error 
 	}
 	locals := w.bodyLocals(body)
 	if err := extract.WalkNamedDescendants(body, "call_expression", func(c *sitter.Node) error {
+		if err := w.emitNextCall(c, sourceQualified); err != nil {
+			return err
+		}
 		return w.emitCall(c, sourceQualified, locals)
 	}); err != nil {
 		return err
@@ -693,6 +698,11 @@ func (w *walker) walkBodyEdges(body *sitter.Node, sourceQualified string) error 
 	}
 	if err := extract.WalkNamedDescendants(body, "jsx_self_closing_element", func(c *sitter.Node) error {
 		return w.emitJSXComponent(c, sourceQualified)
+	}); err != nil {
+		return err
+	}
+	if err := extract.WalkNamedDescendants(body, "jsx_attribute", func(c *sitter.Node) error {
+		return w.emitActionAttribute(c, sourceQualified)
 	}); err != nil {
 		return err
 	}
