@@ -171,6 +171,38 @@ func TestJavaNestedClassesAreFoundTheWayJavaDoes(t *testing.T) {
 	}
 }
 
+// A call on a value of a library's type is the library's. No class here has
+// it, whatever methods of that name the repo declares.
+func TestJavaCallsOnLibraryTypesGetNoLink(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"src/main/java/shop/Builder.java": "package shop;\npublic class Builder { public static Builder create(String s) { return null; } public void close() { } }\n",
+		"src/main/java/web/Typed.java":    "package web;\nimport java.net.URI;\nimport org.pdf.PDDocument;\npublic class Typed {\n  PDDocument doc;\n  void go(String s) { URI.create(s); doc.close(); }\n}\n",
+	})
+	mustScan(t, root)
+	if got := callsOf(t, root, "Typed.go"); got != nil {
+		t.Errorf("Typed.go: %q, want no link", got)
+	}
+}
+
+// A nested class may extend a class the class around it inherits. It has that
+// class as its parent, and a method it does not declare is found there.
+func TestJavaNestedClassExtendsWhatItsOuterInherits(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"src/main/java/shop/Base.java":  "package shop;\npublic class Base { public static class Inner { void run() { } } }\n",
+		"src/main/java/far/Inner.java":  "package far;\npublic class Inner { void run() { } }\n",
+		"src/main/java/shop/Outer.java": "package shop;\npublic class Outer extends Base {\n  class Nested extends Inner { void go() { run(); } }\n}\n",
+	})
+	mustScan(t, root)
+	if got, want := linksOf(t, root, "inherits"), []string{"Outer inherits Base.java 1.0", "Outer.Nested inherits Base.java 1.0"}; !slices.Equal(got, want) {
+		t.Errorf("parents: %q, want %q", got, want)
+	}
+	if got, want := callsOf(t, root, "Outer.Nested.go"), []string{"Base.Inner.run 1.0"}; !slices.Equal(got, want) {
+		t.Errorf("Outer.Nested.go: %q, want %q", got, want)
+	}
+}
+
 // The entity a repository is written with is found like any other class: by
 // import, and never by its name alone.
 func TestJavaRepositoriesReachTheirEntity(t *testing.T) {
@@ -218,4 +250,36 @@ func linksOf(t *testing.T, root string, kinds ...string) []string {
 		out = append(out, link)
 	}
 	return out
+}
+
+// A name brought in by `import static` belongs to the class the import names.
+// A library's is nobody's here, however many classes have a method called so.
+func TestJavaStaticImportsNameTheirClass(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"src/main/java/shop/Signer.java": "package shop;\npublic class Signer { public boolean verify(Object o) { return true; } }\n",
+		"src/main/java/shop/Texts.java":  "package shop;\npublic class Texts { public static String slug(String s) { return s; } }\n",
+		"src/main/java/far/Texts.java":   "package far;\npublic class Texts { public static String slug(String s) { return s; } }\n",
+		"src/test/java/web/Mocked.java":  "package web;\nimport static org.mockito.Mockito.verify;\npublic class Mocked { void go(Object dao) { verify(dao); } }\n",
+		"src/test/java/web/Starred.java": "package web;\nimport static org.mockito.Mockito.*;\npublic class Starred { void go(Object dao) { verify(dao); } }\n",
+		"src/main/java/web/Own.java":     "package web;\nimport static shop.Texts.slug;\npublic class Own { String go() { return slug(\"x\"); } }\n",
+		"src/main/java/web/OwnStar.java": "package web;\nimport static shop.Texts.*;\npublic class OwnStar { String go() { return slug(\"x\"); } }\n",
+	})
+	mustScan(t, root)
+	for source, want := range map[string][]string{
+		"Mocked.go":  nil,
+		"Starred.go": nil,
+		"Own.go":     {"Texts.slug 1.0"},
+		"OwnStar.go": {"Texts.slug 1.0"},
+	} {
+		if got := callsOf(t, root, source); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", source, got, want)
+		}
+	}
+	var file string
+	if err := openSnapshotDB(t, root).QueryRow(`SELECT f.path FROM sense_edges e JOIN sense_symbols s ON s.id = e.source_id
+		JOIN sense_symbols d ON d.id = e.target_id JOIN sense_files f ON f.id = d.file_id
+		WHERE s.qualified = 'Own.go' AND e.kind = 'calls'`).Scan(&file); err != nil || !strings.Contains(file, "/shop/") {
+		t.Errorf("slug is in %q (%v), want the imported class's", file, err)
+	}
 }

@@ -208,3 +208,33 @@ func assertSymbolExists(t *testing.T, byQualified map[string]model.Symbol, name 
 		t.Fatalf("expected symbol %q not found in index", name)
 	}
 }
+
+// A spec that declares nothing is still Ruby: what it calls is never a
+// constant of a JavaScript file that happens to share the name.
+func TestScanRubyFileWithNoSymbolStaysInRuby(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"app/javascript/avatar.jsx": "const profile = { name: 'x' };\nexport const Avatar = () => <div>{profile.name}</div>;\n",
+		"spec/user_spec.rb":         "RSpec.describe User do\n  it 'x' do\n    expect(user.profile.bulk).to eq 1\n  end\nend\n",
+	})
+	crossings := func() (n int) {
+		t.Helper()
+		if err := openSnapshotDB(t, root).QueryRow(`SELECT count(*) FROM sense_edges e
+			JOIN sense_files f ON f.id = e.file_id JOIN sense_symbols d ON d.id = e.target_id
+			JOIN sense_files df ON df.id = d.file_id
+			WHERE f.path = 'spec/user_spec.rb' AND df.language <> 'ruby'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	mustScan(t, root)
+	if n := crossings(); n != 0 {
+		t.Errorf("links from the spec into another language = %d, want 0", n)
+	}
+	// A name that appears later, in a scan that does not read the spec again.
+	writeTree(t, root, map[string]string{"app/javascript/bulk.jsx": "export const bulk = 1;\n"})
+	mustScan(t, root)
+	if n := crossings(); n != 0 {
+		t.Errorf("after a later scan, links from the spec into another language = %d, want 0", n)
+	}
+}

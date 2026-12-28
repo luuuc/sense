@@ -80,7 +80,8 @@ func (ix *Index) resolveJava(req Request) (r Result, ok, handled bool) {
 }
 
 // resolveJavaCall resolves a call on a known type or at the end of a chain. A
-// method no class on the way up has is a guess by its name.
+// method no class on the way up has is a guess by its name; one on a type the
+// repo does not have (`list.size()`, Mockito's `verify`) is nothing.
 func (ix *Index) resolveJavaCall(req Request) (r Result, ok, handled bool) {
 	name, sep := unqualifiedNameSep(req.Target)
 	var class model.SymbolRef
@@ -93,7 +94,14 @@ func (ix *Index) resolveJavaCall(req Request) (r Result, ok, handled bool) {
 	case sep != "." || req.BaseConfidence <= extract.ConfidenceNameCollision:
 		return Result{}, false, false
 	default:
-		class, _ = ix.javaClassNamed(strings.TrimSuffix(req.Target, "."+name), req)
+		written := strings.TrimSuffix(req.Target, "."+name)
+		var unsure bool
+		class, unsure = ix.javaClassNamed(written, req)
+		// A library's type has none of its methods here: one the file imports
+		// from outside the repo, or one no class of the repo is named like.
+		if _, imported := aliasedImport(written, req.Usings); class.ID == 0 && (imported || !unsure) {
+			return Result{}, false, true
+		}
 	}
 	var found []model.SymbolRef
 	var madeOn int64
@@ -230,7 +238,8 @@ func (ix *Index) javaClassNamed(written string, req Request) (class model.Symbol
 }
 
 // javaNested finds the class written inside outer, or inside a parent of it. A
-// base is not looked for in parents: they are what is being found.
+// class's own base is not looked for in its parents: they are what is being
+// found. The parents of the classes around it are known, and do count.
 func (ix *Index) javaNested(outer model.SymbolRef, written string, req Request) (nested model.SymbolRef) {
 	ix.javaClimb(outer, func(c model.SymbolRef) bool {
 		for _, t := range ix.javaTypes(c.Qualified+"."+written, req) {
@@ -238,7 +247,7 @@ func (ix *Index) javaNested(outer model.SymbolRef, written string, req Request) 
 				nested = t
 			}
 		}
-		return nested.ID != 0 || req.Kind == model.EdgeInherits
+		return nested.ID != 0 || req.Kind == model.EdgeInherits && outer.Qualified == req.SourceQualified
 	})
 	return nested
 }

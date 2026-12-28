@@ -182,6 +182,18 @@ func NewIndex(refs []model.SymbolRef) *Index {
 	return ix
 }
 
+// WithFileLanguages records the language of the files a scan read, and returns
+// the Index for chaining. A file that declares nothing (a spec, a script) has
+// no symbol to learn its language from, and would bind across languages.
+func (ix *Index) WithFileLanguages(langs map[int64]string) *Index {
+	for id, lang := range langs {
+		if lang != "" {
+			ix.fileLang[id] = lang
+		}
+	}
+	return ix
+}
+
 // IsTSJSFile reports whether an indexed file is TypeScript or JavaScript, so
 // scan can tell a TS/JS import annotation from a Go one.
 func (ix *Index) IsTSJSFile(fileID int64) bool { return isTSJSLanguage(ix.fileLang[fileID]) }
@@ -1008,9 +1020,8 @@ func receiverForSeparator(sep string) string {
 //   - An unknown language on the source (empty) or on a candidate is kept:
 //     without both languages the gate cannot prove a mismatch, so it stays a
 //     no-op (older indexes and unit tests that don't carry language are
-//     unaffected). The gate fails open: srcLang is "" when the source file
-//     contributed no symbol to fileLang (e.g. a file with zero indexed
-//     symbols), so a real edge is never silently dropped for lack of language.
+//     unaffected). A scan names the language of every file it read
+//     (WithFileLanguages), so a file with zero indexed symbols is gated too.
 //
 // Unlike filterByReceiver, a language mismatch is a hard exclusion, not a
 // tie-break: if every candidate is cross-language the result is empty and the

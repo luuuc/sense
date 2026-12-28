@@ -1424,6 +1424,7 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 		paths[r.FileID] = r.Path
 	}
 	links := persisted
+	var late []*pendingEdge
 	for _, refs := range []iter.Seq[*pendingEdge]{h.refsAtHand(), pointers(unread)} {
 		for pe := range refs {
 			if pe.Kind != model.EdgeInherits || pe.SourceQualified == "" || pe.TargetName == "" {
@@ -1434,6 +1435,7 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 			if !ix.IsSwiftFile(pe.FileID) {
 				r, ok := ix.Resolve(pe.request())
 				if !ok {
+					late = append(late, pe)
 					continue // a base outside the repo has no methods to find
 				}
 				base, baseID = qualified[r.SymbolID], r.SymbolID
@@ -1447,6 +1449,18 @@ func (h *harness) buildAncestry(ix *resolve.Index, refs []model.SymbolRef, unrea
 		ix.AddJavaParent(l.childID, l.baseID)
 		ix.AddTSParent(l.childID, l.baseID)
 		ancestry[l.child] = append(ancestry[l.child], l.base)
+	}
+	// A Java class may extend one the class around it inherits
+	// (`class Nested extends Inner`, Inner declared in the parent of Outer):
+	// found only now that Outer has its parents.
+	for _, pe := range late {
+		if !ix.IsJavaFile(pe.FileID) {
+			continue
+		}
+		if r, ok := ix.Resolve(pe.request()); ok {
+			ix.AddJavaParent(pe.SourceID, r.SymbolID)
+			ancestry[pe.SourceQualified] = append(ancestry[pe.SourceQualified], qualified[r.SymbolID])
+		}
 	}
 	return ancestry
 }
@@ -1765,7 +1779,11 @@ func (d *dropCounts) record(external bool) {
 // import-path annotation, the go.mod module table and/or the TS/JS module table
 // (each disk walk is skipped entirely when no edge of its language needs it).
 func (h *harness) buildResolver(refs []model.SymbolRef, ts *tsTables, swift swiftFacts, bases []baseLink) *resolve.Index {
-	resolver := resolve.NewIndex(refs)
+	langs := make(map[int64]string, len(h.indexedFiles))
+	for _, f := range h.indexedFiles {
+		langs[f.ID] = f.Language
+	}
+	resolver := resolve.NewIndex(refs).WithFileLanguages(langs)
 	if files := h.swiftFiles(); len(files) > 0 {
 		resolver.WithSwift(files, h.collectSwiftPackages()).WithSwiftSignatures(swift.signatures)
 	}

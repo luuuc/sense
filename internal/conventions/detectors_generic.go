@@ -536,6 +536,16 @@ func classifyTestFile(base string) (label string, matches func(string) bool, ok 
 	return "", nil, false
 }
 
+// testPatternText writes a family's label as a file pattern. Suffix families
+// ("_test.go") carry no star of their own and get one in front; the others
+// ("test_*", "*Tests.swift") already say where theirs goes.
+func testPatternText(label string) string {
+	if strings.Contains(label, "*") {
+		return label
+	}
+	return "*" + label
+}
+
 // buildTestingConventions emits one Testing convention per above-threshold
 // naming family, gathering its example files.
 func buildTestingConventions(patterns map[string]*testPattern, testFileIDs map[int64]struct{}, filePathByID map[int64]string) []Convention {
@@ -558,7 +568,7 @@ func buildTestingConventions(patterns map[string]*testPattern, testFileIDs map[i
 		sortExamples(ex)
 		out = append(out, Convention{
 			Category:    CategoryTesting,
-			Description: fmt.Sprintf("Test files use *%s naming convention (%s — %d of %d test files)", p.label, topNames(ex), p.count, total),
+			Description: fmt.Sprintf("Test files use %s naming convention (%s — %d of %d test files)", testPatternText(p.label), topNames(ex), p.count, total),
 			Instances:   p.count,
 			Total:       total,
 			Strength:    float64(p.count) / float64(total),
