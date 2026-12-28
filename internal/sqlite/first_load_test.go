@@ -103,3 +103,13 @@ func TestOpenCompletesAnInterruptedLoad(t *testing.T) {
 		t.Errorf("found %d, %d indexes, %d triggers, want 1, 5, 4", found, indexes, triggers)
 	}
 }
+
+func TestLoadSymbolsOnAClosedIndexRunsNothing(t *testing.T) {
+	a := openTestDB(t)
+	_ = a.Close()
+	ran := false
+	err := a.LoadSymbols(context.Background(), func() error { ran = true; return nil })
+	if err == nil || ran {
+		t.Errorf("LoadSymbols = %v, load ran = %v; want an error and no load", err, ran)
+	}
+}

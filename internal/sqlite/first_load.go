@@ -31,15 +31,15 @@ var loadIndexes = []string{
 // next Open (see completeLoad). A query during the load is slower and finds
 // nothing by keyword, as on an index that is not scanned yet.
 func (a *Adapter) LoadSymbols(ctx context.Context, load func() error) error {
+	var drops []string
 	for _, name := range loadTriggers {
-		if _, err := a.db.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+name); err != nil {
-			return fmt.Errorf("sqlite LoadSymbols: %w", err)
-		}
+		drops = append(drops, "DROP TRIGGER IF EXISTS "+name)
 	}
 	for _, name := range loadIndexes {
-		if _, err := a.db.ExecContext(ctx, "DROP INDEX IF EXISTS "+name); err != nil {
-			return fmt.Errorf("sqlite LoadSymbols: %w", err)
-		}
+		drops = append(drops, "DROP INDEX IF EXISTS "+name)
+	}
+	if err := execAll(ctx, a.db, drops); err != nil {
+		return fmt.Errorf("sqlite LoadSymbols: %w", err)
 	}
 	err := load()
 	// The index is completed even when the scan is cancelled.
@@ -60,15 +60,21 @@ func loadInterrupted(ctx context.Context, db *sql.DB) bool {
 // completeLoad builds what LoadSymbols set aside: the indexes, the search
 // table from the symbols, and the triggers.
 func completeLoad(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
-		return fmt.Errorf("sqlite complete load: indexes: %w", err)
+	build := append([]string{
+		schemaSQL, // the indexes
+		`INSERT INTO sense_symbols_fts(sense_symbols_fts) VALUES('rebuild')`,
+	}, ftsTriggerStatements...)
+	if err := execAll(ctx, db, build); err != nil {
+		return fmt.Errorf("sqlite complete load: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO sense_symbols_fts(sense_symbols_fts) VALUES('rebuild')`); err != nil {
-		return fmt.Errorf("sqlite complete load: search table: %w", err)
-	}
-	for _, stmt := range ftsTriggerStatements {
+	return nil
+}
+
+// execAll runs the statements in order and stops at the first that fails.
+func execAll(ctx context.Context, db *sql.DB, statements []string) error {
+	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("sqlite complete load: trigger: %w", err)
+			return err
 		}
 	}
 	return nil
