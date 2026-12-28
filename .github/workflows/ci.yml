@@ -19,7 +19,9 @@ jobs:
           - runner: ubuntu-latest
             os: linux
             arch: amd64
-          - runner: macos-latest
+          # GitHub's macOS queue cancels jobs before they start, so our own
+          # branches run on the maintainer's Mac. Fork PRs stay on GitHub's.
+          - runner: ${{ github.event.pull_request.head.repo.fork && 'macos-latest' || 'sense-mac' }}
             os: darwin
             arch: arm64
     runs-on: ${{ matrix.runner }}
