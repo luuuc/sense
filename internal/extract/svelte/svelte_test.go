@@ -3,6 +3,7 @@ package svelte
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 
@@ -147,5 +148,17 @@ func TestEmitErrorsStop(t *testing.T) {
 		if !errors.Is(err, errFull) {
 			t.Fatalf("after %d emits: %v", left, err)
 		}
+	}
+}
+
+// A file is read while it is being typed, so it can end anywhere.
+func TestReadsAFileCutAnywhere(t *testing.T) {
+	src, err := os.ReadFile("../testdata/svelte/TaskList.svelte")
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := string(src) + "<p bind"
+	for end := range len(whole) + 1 {
+		read(t, "Cut.svelte", whole[:end])
 	}
 }

@@ -83,6 +83,9 @@ func directive(a markup.Attr) []tsjs.Expression {
 		return nil
 	}
 	name, _, _ = strings.Cut(name, "|")
+	if name == "" {
+		return nil
+	}
 	start := a.At + len(kind) + 1
 	return []tsjs.Expression{{Span: markup.Span{Start: start, End: start + len(name)}, Handler: runs}}
 }
