@@ -5,12 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
 )
 
 // TestE2EGraphAndBlastOnSenseRepo is the pitch's acceptance gate:
@@ -26,17 +26,15 @@ import (
 // repo with no test suite. Same pattern as
 // internal/blast/e2e_test.go.
 //
-// The test scans a copy of internal/extract, so the repo's working tree stays
-// clean.
+// The test scans a copy of a slice of internal/extract, so the repo's working
+// tree stays clean.
 func TestE2EGraphAndBlastOnSenseRepo(t *testing.T) {
 	if testing.Short() {
 		t.Skip("E2E: scan-and-query takes ~200ms; run without -short")
 	}
 	// A copy: the commands compare the index with the files next to it.
 	projectDir := t.TempDir()
-	if err := os.CopyFS(filepath.Join(projectDir, "internal", "extract"), os.DirFS("../extract")); err != nil {
-		t.Fatalf("copy the code: %v", err)
-	}
+	scantest.CopyRegisterSlice(t, projectDir)
 	senseSubdir := filepath.Join(projectDir, ".sense")
 	ctx := context.Background()
 	res, err := scan.Run(ctx, scan.Options{
