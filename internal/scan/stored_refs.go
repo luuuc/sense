@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
@@ -68,11 +69,20 @@ func encodeRefs(fr *fileResult) []byte {
 	// Neither memory nor these types can fail. What cannot be decoded is parsed
 	// again anyway; see loadStored.
 	var out bytes.Buffer
-	w, _ := flate.NewWriter(&out, flate.DefaultCompression)
+	w := refsWriters.Get().(*flate.Writer)
+	w.Reset(&out)
 	_ = json.NewEncoder(w).Encode(refs)
 	_ = w.Close()
+	refsWriters.Put(w)
 	return out.Bytes()
 }
+
+// refsWriters hands out compressors to use again: a new one costs more than
+// compressing a file's references does.
+var refsWriters = sync.Pool{New: func() any {
+	w, _ := flate.NewWriter(nil, flate.DefaultCompression)
+	return w
+}}
 
 func decodeRefs(data []byte) (*fileResult, error) {
 	var refs storedRefs
