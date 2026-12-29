@@ -75,9 +75,16 @@ test-hermetic:
 # coverage gate, which already requires the deps `make build` fetches.
 # -timeout: internal/scan alone takes 6 to 10 minutes on a CI runner under
 # -race, right at Go's default limit of 10 minutes for one package.
+# -gcflags: the race detector stays off inside the SQLite engine's own code
+# (C turned into Go, most of the suite's CPU under -race). Our code,
+# database/sql and the driver around the engine stay checked. Keep the pattern
+# this narrow: all of modernc.org/... gave false reports in encoding/json.
+# The three slowest packages are listed first so they start at once; Go keeps
+# one copy of each from ./... after them.
 COVER_FLOOR ?= 92
+COVER_FIRST = ./internal/scan ./internal/mcpserver ./internal/blast
 cover: fetch-deps
-	go test -race -count=1 -timeout 20m -tags onnx_integration -coverprofile=coverage.txt -coverpkg=./... ./...
+	go test -race -gcflags='modernc.org/sqlite/lib=-race=false' -count=1 -timeout 20m -tags onnx_integration -coverprofile=coverage.txt -coverpkg=./... $(COVER_FIRST) ./...
 	go run ./scripts/coveragegate -profile=coverage.txt
 	@# Backstop. Parse depends on `go tool cover`'s total line being last and
 	@# %-suffixed. If that format ever changes, t becomes 0 and the gate fails
