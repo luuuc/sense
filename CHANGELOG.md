@@ -1,6 +1,28 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.26.2] - 2026-12-29
+
+### Performance
+
+- stop climbing the tree in test blocks
+- pair only files that changed often enough
+- read each file with one stat
+- build search and symbol indexes after a first scan
+- read each tree fewer times
+- read the tree once for the whole-file passes
+- find a Rust file's crate without a path call per crate
+- stop reading back the id of each link written
+- match a path against the rules without building strings
+- pick a co-change symbol only for files in a pair
+
+### Refactoring
+
+- run the first-load statements through one helper
+
+### Revert
+
+- go back to a size check before the read
 ## [1.26.1] - 2026-12-28
 
 ### Bug Fixes
