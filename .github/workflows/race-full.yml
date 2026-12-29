@@ -1,0 +1,50 @@
+name: Full race
+
+# `make cover` leaves the race detector off inside the SQLite engine's own
+# code, which halves the test step. Once a week this runs the same tests with
+# the detector on everywhere, so a race in there still gets seen.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays, 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Restore Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-linux-amd64-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-linux-amd64-${{ hashFiles('go.sum') }}-
+            go-linux-amd64-
+
+      - name: Install ripgrep
+        run: command -v rg &>/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep)
+
+      - name: Cache dependencies (model + ORT)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: internal/embed/bundle
+          key: sense-deps-linux-amd64-${{ hashFiles('scripts/fetch-deps.sh') }}
+
+      - name: Tests with the race detector on everywhere
+        run: make cover RACE_SKIP=
