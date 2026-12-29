@@ -1,6 +1,16 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.26.3] - 2026-12-29
+
+### Performance
+
+- use one compressor again for each file's references
+- find the local names of a test body in one walk
+- keep the summary when a scan wrote nothing
+- pad a batch to its longest text, not to 256 tokens
+- read the tree once for the whole-file passes
+- skip a nested file's rules for a path outside its folder
 ## [1.26.2] - 2026-12-29
 
 ### Performance
