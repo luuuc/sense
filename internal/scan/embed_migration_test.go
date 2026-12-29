@@ -3,6 +3,7 @@ package scan_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"io"
 	"path/filepath"
 	"testing"
@@ -57,8 +58,11 @@ func Logout(token string) {}
 		}
 	}
 
-	// Pretend the index was embedded by an older model.
-	stamp("ancient-model-v0")
+	// Pretend the index was embedded by the model before this one, and mark
+	// every vector so that one left in place shows.
+	stamp("all-MiniLM-L6-v2-ctx1")
+	before := countEmbeddings(t, dbPath)
+	execSQL(t, dbPath, `UPDATE sense_embeddings SET vector = x'00'`)
 
 	var out bytes.Buffer
 	if _, err := scan.Run(ctx, embedOpts(&out)); err != nil {
@@ -84,8 +88,23 @@ func Logout(token string) {}
 	}
 
 	// Everything was re-embedded with the new model.
-	if count := countEmbeddings(t, dbPath); count == 0 {
-		t.Error("expected embeddings to be regenerated after model migration")
+	if count := countEmbeddings(t, dbPath); count == 0 || count != before {
+		t.Errorf("embeddings after the migration = %d, want the %d there were", count, before)
+	}
+	if size := firstEmbeddingBlobSize(t, dbPath); size != embed.Dimensions*4 {
+		t.Errorf("a vector of the old model was left in place: %d bytes", size)
+	}
+}
+
+func execSQL(t *testing.T, dbPath, query string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(query); err != nil {
+		t.Fatalf("%s: %v", query, err)
 	}
 }
 

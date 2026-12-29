@@ -119,7 +119,7 @@ func oracleDigest(t *testing.T, dbPath string) (digest string, content []string)
 // in TestScanContentOracleDigest) and update this constant in the same commit.
 // Last regeneration: the stale_pruning meta stamp (rescans prune removed
 // symbols) added one meta line; symbols/edges/embeddings unchanged.
-const oracleGolden = "e21bcc6e10cd3c9a79620436fcb89822dc594c500a48fe7fc4d0effe25837217"
+const oracleGolden = "7cfa03e8561755f49e1155d7cc7f5e7f8b11db9a4f343cb8919c9e841d622500"
 
 func TestScanContentOracleDigest(t *testing.T) {
 	useFakeEmbedder(t)

@@ -19,7 +19,10 @@ type EmbedInput struct {
 // ModelID identifies the bundled embedding model and format version.
 // Stored in sense_meta at embed time; compared on index open to detect
 // model or format changes that require re-embedding.
-const ModelID = "all-MiniLM-L6-v2-ctx1"
+//
+// "fit" is for batches as long as their longest text. A text gets a slightly
+// different vector than under a fixed 256 tokens, so the two must not be mixed.
+const ModelID = "all-MiniLM-L6-v2-ctx1-fit"
 
 // Dimensions is the embedding vector size produced by all-MiniLM-L6-v2.
 const Dimensions = 384

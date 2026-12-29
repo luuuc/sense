@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -369,6 +370,7 @@ func (h *harness) embedSymbols() (err error) {
 		return nil
 	}
 	inputs := h.embedInputs(syms)
+	shortestFirst(syms, inputs)
 	outside, err := h.idx.OutsideLinks(h.ctx)
 	if err != nil {
 		return err
@@ -403,6 +405,25 @@ func (h *harness) embedSymbols() (err error) {
 		return fmt.Errorf("write embedding model meta: %w", err)
 	}
 	return nil
+}
+
+// shortestFirst orders the symbols and their inputs by the length of the text to
+// embed. A batch is as long as its longest text, so texts of one length together
+// leave the model the least padding to work on.
+func shortestFirst(syms []sqlite.EmbedSymbol, inputs []embed.EmbedInput) {
+	type pair struct {
+		sym    sqlite.EmbedSymbol
+		input  embed.EmbedInput
+		length int
+	}
+	pairs := make([]pair, len(syms))
+	for i := range syms {
+		pairs[i] = pair{syms[i], inputs[i], len(embed.FormatContext(inputs[i]))}
+	}
+	slices.SortStableFunc(pairs, func(a, b pair) int { return cmp.Compare(a.length, b.length) })
+	for i, p := range pairs {
+		syms[i], inputs[i] = p.sym, p.input
+	}
 }
 
 func uniqueFileIDs(syms []sqlite.EmbedSymbol) []int64 {

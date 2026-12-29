@@ -5,6 +5,9 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/luuuc/sense/internal/embed"
@@ -159,5 +162,26 @@ func TestMigrateEmbeddingModelClearError(t *testing.T) {
 	}
 	if migrated {
 		t.Error("migration must not be reported when the clear failed")
+	}
+}
+
+// The order of embedding changes; which text belongs to which symbol must not.
+func TestShortestFirstKeepsEachSymbolWithItsText(t *testing.T) {
+	var syms []sqlite.EmbedSymbol
+	var inputs []embed.EmbedInput
+	for i, n := range []int{40, 3, 250, 3, 0, 97} {
+		syms = append(syms, sqlite.EmbedSymbol{ID: int64(i + 1)})
+		inputs = append(inputs, embed.EmbedInput{Snippet: strings.Repeat("x", n) + strconv.Itoa(i+1)})
+	}
+	shortestFirst(syms, inputs)
+	var ids []int64
+	for i, s := range syms {
+		ids = append(ids, s.ID)
+		if !strings.HasSuffix(inputs[i].Snippet, strconv.FormatInt(s.ID, 10)) {
+			t.Errorf("symbol %d got the text of another: %q", s.ID, inputs[i].Snippet)
+		}
+	}
+	if want := []int64{5, 2, 4, 1, 6, 3}; !slices.Equal(ids, want) {
+		t.Errorf("order = %v, want %v", ids, want)
 	}
 }
