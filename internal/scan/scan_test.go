@@ -17,6 +17,7 @@ import (
 	"github.com/luuuc/sense/internal/index"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -729,6 +730,37 @@ func TestScanEmitsTestsEdgeByRailsMirrorTree(t *testing.T) {
 	}
 	if !found {
 		t.Error("User missing inbound tests edge from spec/models/user_spec.rb")
+	}
+}
+
+// A test file whose implementation holds no symbol has nothing to point at.
+// The pair beside it still gets its link.
+func TestScanWritesNoTestsEdgeToAFileWithoutSymbols(t *testing.T) {
+	t.Parallel()
+	repo := scantest.NewRepo(t, map[string]string{
+		"lib/empty.rb":      "# nothing here yet\n",
+		"lib/empty_test.rb": "class EmptyTest\n  def test_it\n  end\nend\n",
+		"lib/user.rb":       "class User\nend\n",
+		"lib/user_test.rb":  "class UserTest\n  def test_it\n  end\nend\n",
+	})
+	_, a := repo.Scan(scan.Options{})
+
+	rows, err := a.DB().Query(`SELECT s.qualified FROM sense_edges e
+		JOIN sense_symbols s ON s.id = e.target_id WHERE e.kind = 'tests'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var targets []string
+	for rows.Next() {
+		var q string
+		if err := rows.Scan(&q); err != nil {
+			t.Fatal(err)
+		}
+		targets = append(targets, q)
+	}
+	if len(targets) != 1 || targets[0] != "User" {
+		t.Errorf("tests edges point at %v, want only User", targets)
 	}
 }
 

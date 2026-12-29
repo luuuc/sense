@@ -71,3 +71,25 @@ func TestSnippetForLineEdgeCases(t *testing.T) {
 		t.Errorf("line 2 = %q, want %q", got, "line two")
 	}
 }
+
+func TestSnippetForLineCutsALongLine(t *testing.T) {
+	t.Parallel()
+	source := []byte("short\n" + strings.Repeat("x", snippetMaxBytes+50) + "\n")
+	if got := snippetForLine(source, 2); got != strings.Repeat("x", snippetMaxBytes) {
+		t.Errorf("line 2 is %d bytes, want the first %d", len(got), snippetMaxBytes)
+	}
+}
+
+func TestScanSummaryBreaksDownASlowScan(t *testing.T) {
+	t.Parallel()
+	phases := PhaseTiming{Walk: time.Second}
+	var slow, fast bytes.Buffer
+	printScanSummary(&slow, Options{}, &Result{}, 2*time.Second, phases)
+	printScanSummary(&fast, Options{}, &Result{}, time.Second, phases)
+	if !strings.Contains(slow.String(), "walk") {
+		t.Errorf("a 2 s scan prints no phases: %q", slow.String())
+	}
+	if strings.Contains(fast.String(), "walk") {
+		t.Errorf("a 1 s scan prints phases: %q", fast.String())
+	}
+}
