@@ -111,16 +111,6 @@ jobs:
         # bundled model or runtime is missing.
         run: make cover
 
-      - name: Save Go caches
-        # After the tests, so the cache holds what they compile.
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-
       - name: Hermetic unit tests (offline)
         # Goal 5 proof: the hermetic package set must pass with no network,
         # no ONNX, and no external binary. The set ratchets per-package as
@@ -180,6 +170,18 @@ jobs:
         # in the Makefile (GOLANGCI_VERSION), so the v2 formatters: block and the
         # gocyclo/gocognit thresholds are reproducible and cannot drift from CI.
         run: make lint
+
+      - name: Save Go caches
+        # Last, so the cache holds what the tests and the linter compile. Only
+        # on main: every pull request can read main's caches, and one per pull
+        # request run would fill the repository's cache space.
+        if: runner.environment == 'github-hosted' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   stdout-hygiene:
     runs-on: ubuntu-latest
