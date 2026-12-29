@@ -285,11 +285,11 @@ func (w *walker) eachGivenClass(args *sitter.Node, visit func(string, *sitter.No
 // emitRoutes calls the component of each route of the file from what holds the
 // route: `{ path: 'cart', component: Cart }`, or late,
 // `loadComponent: () => import('./cart').then((m) => m.Cart)`.
-func (w *walker) emitRoutes(root *sitter.Node) error {
+func (w *walker) emitRoutes(nodes *extract.NodeIndex) error {
 	if !w.angular {
 		return nil
 	}
-	return extract.WalkNamedDescendants(root, "pair", func(pair *sitter.Node) error {
+	return nodes.Walk("pair", func(pair *sitter.Node) error {
 		value, source := pair.ChildByFieldName("value"), w.holderOf(pair)
 		if value == nil || source == "" {
 			return nil

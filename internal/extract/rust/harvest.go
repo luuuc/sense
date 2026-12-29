@@ -25,8 +25,8 @@ func (Extractor) HarvestsMentions() bool { return true }
 // sets feed the Rust voice's rust_ffi / rust_used / rust_test reasons. All four
 // are gathered in one tree walk; each emit is best-effort — an Emitter that
 // implements neither extension simply receives no names.
-func emitHarvest(root *sitter.Node, source []byte, emit extract.Emitter) error {
-	h := collectRustHarvest(root, source)
+func emitHarvest(root *sitter.Node, nodes *extract.NodeIndex, source []byte, emit extract.Emitter) error {
+	h := collectRustHarvest(root, nodes, source)
 	if de, ok := emit.(extract.DispatchEmitter); ok {
 		if err := emitEach(h.dispatch, de.DispatchName); err != nil {
 			return err
@@ -104,7 +104,7 @@ type rustHarvest struct {
 // grammar-parameterised mention walk (HarvestMentions), and an attribute-aware
 // recursive walk that tracks `#[cfg(test)]` scope to route export and test names.
 // Scan is not a hot path, so two clear passes beat one entangled one.
-func collectRustHarvest(root *sitter.Node, source []byte) rustHarvest {
+func collectRustHarvest(root *sitter.Node, nodes *extract.NodeIndex, source []byte) rustHarvest {
 	h := rustHarvest{
 		mentions:         map[string]struct{}{},
 		dispatch:         map[string]struct{}{},
@@ -113,12 +113,12 @@ func collectRustHarvest(root *sitter.Node, source []byte) rustHarvest {
 		traitImplMethods: map[string]struct{}{},
 		allowDead:        map[string]struct{}{},
 	}
-	for _, name := range extract.HarvestMentions(root, source, mentionWalkSpec()) {
+	for _, name := range extract.HarvestMentionsIn(nodes, source, mentionWalkSpec()) {
 		h.mentions[name] = struct{}{}
 	}
 	h.walkAttrs(root, false, source)
-	h.collectDispatch(root, source)
-	h.collectTraitImplMethods(root, source)
+	h.collectDispatch(nodes, source)
+	h.collectTraitImplMethods(nodes, source)
 	return h
 }
 
@@ -128,8 +128,8 @@ func collectRustHarvest(root *sitter.Node, source []byte) rustHarvest {
 // the static graph can see. This is the sound, name-independent backstop for the
 // trait-impl reason: it covers external traits (serde's Deserializer, std's Write,
 // Iterator, …) the magic table cannot enumerate.
-func (h rustHarvest) collectTraitImplMethods(root *sitter.Node, source []byte) {
-	_ = extract.WalkNamedDescendants(root, "impl_item", func(impl *sitter.Node) error {
+func (h rustHarvest) collectTraitImplMethods(nodes *extract.NodeIndex, source []byte) {
+	_ = nodes.Walk("impl_item", func(impl *sitter.Node) error {
 		if impl.ChildByFieldName("trait") == nil {
 			return nil
 		}
@@ -193,13 +193,16 @@ func isRustDefinitionName(n *sitter.Node) bool {
 // module is a test symbol regardless of its own attributes.
 func (h rustHarvest) walkAttrs(n *sitter.Node, inTest bool, source []byte) {
 	count := n.NamedChildCount()
+	afterAttr := false // an attribute is the sibling just before what it marks
 	for i := uint(0); i < count; i++ {
 		child := n.NamedChild(i)
 		if child == nil {
 			continue
 		}
-		childInTest := inTest || hasCfgTest(child, source)
-		switch child.Kind() {
+		kind := child.Kind()
+		childInTest := inTest || afterAttr && hasCfgTest(child, source)
+		afterAttr = kind == "attribute_item"
+		switch kind {
 		case "function_item":
 			h.classifyFunction(child, childInTest, source)
 		case "static_item", "const_item":
@@ -211,7 +214,7 @@ func (h rustHarvest) walkAttrs(n *sitter.Node, inTest bool, source []byte) {
 		}
 		// An item the author annotated `#[allow(dead_code)]` is intentionally
 		// retained; rustc suppresses the lint, so it never reaches the cargo oracle.
-		if isDefinitionKind(child.Kind()) && hasAllowDead(child, source) {
+		if isDefinitionKind(kind) && hasAllowDead(child, source) {
 			h.recordName(child, h.allowDead, source)
 		}
 		h.walkAttrs(child, childInTest, source)
@@ -256,8 +259,8 @@ func (h rustHarvest) recordName(n *sitter.Node, set map[string]struct{}, source 
 // `downcast_ref::<T>()` / `downcast_mut::<T>()` call as a reflection-reached type
 // name — the one common Rust idiom (`std::any::Any`) that names a type the static
 // graph cannot tie back to a caller.
-func (h rustHarvest) collectDispatch(root *sitter.Node, source []byte) {
-	_ = extract.WalkNamedDescendants(root, "generic_function", func(g *sitter.Node) error {
+func (h rustHarvest) collectDispatch(nodes *extract.NodeIndex, source []byte) {
+	_ = nodes.Walk("generic_function", func(g *sitter.Node) error {
 		fn := g.ChildByFieldName("function")
 		if !isDowncastCallee(fn, source) {
 			return nil

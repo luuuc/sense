@@ -183,7 +183,7 @@ export default function Page(obj) { obj["render"](); }
 		"decorated": {failDecorated: true},
 		"default":   {failDefault: true},
 	} {
-		if err := emitHarvest(root, source, "page.ts", em); err == nil {
+		if err := emitHarvest(extract.IndexNamed(root), source, "page.ts", em); err == nil {
 			t.Errorf("%s: emitHarvest returned nil, want the emitter error propagated", name)
 		}
 	}

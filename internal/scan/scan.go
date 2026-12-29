@@ -893,7 +893,11 @@ func (h *harness) walkTree(root string) error {
 		return err
 	}
 
-	return h.accountAndWrite(entries, results, hashMap)
+	write := func() error { return h.accountAndWrite(entries, results, hashMap) }
+	if len(hashMap) == 0 {
+		return h.idx.LoadSymbols(h.ctx, write) // nothing indexed yet: see sqlite/first_load.go
+	}
+	return write()
 }
 
 // collectPaths walks root depth-first and returns the regular files to parse.
@@ -1747,7 +1751,7 @@ func (h *harness) writeResolvedEdge(st *edgeResolveState, pe pendingEdge, target
 		st.swiftWritten[key] = confidence
 	}
 	if edge.SourceID != nil {
-		if _, werr := sqlite.ExecEdgeStmt(h.ctx, st.edgeStmt, edge); werr != nil {
+		if werr := sqlite.ExecEdgeStmt(h.ctx, st.edgeStmt, edge); werr != nil {
 			return fmt.Errorf("write edge source=%d target=%s: %w", pe.SourceID, pe.TargetName, werr)
 		}
 	} else {

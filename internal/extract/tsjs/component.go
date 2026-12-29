@@ -81,7 +81,8 @@ func ExtractComponent(c Component, emit extract.Emitter) error {
 	root := script.RootNode()
 	w.imports = w.collectImports(root)
 	w.emit = importAnnotator{Emitter: out, imports: w.imports}
-	w.collectExports(root)
+	nodes := extract.IndexNamed(root)
+	w.collectExports(root, nodes)
 	w.isModule = true
 	w.collectModuleConstants(root)
 	if err := emit.Symbol(extract.EmittedSymbol{
@@ -92,9 +93,9 @@ func ExtractComponent(c Component, emit extract.Emitter) error {
 	}
 	for _, step := range []func() error{
 		func() error { return w.walk(root, nil) },
-		func() error { return w.walkDynamicImports(root) },
+		func() error { return w.walkDynamicImports(nodes) },
 		func() error { return w.componentBody(root, name, c) },
-		func() error { return emitHarvest(root, w.source, c.Path, emit) },
+		func() error { return emitHarvest(nodes, w.source, c.Path, emit) },
 	} {
 		if err := step(); err != nil {
 			return err
@@ -108,7 +109,7 @@ func ExtractComponent(c Component, emit extract.Emitter) error {
 	if err := w.emitTags(c, name); err != nil {
 		return err
 	}
-	if err := emitHarvest(root, w.source, c.Path, emit); err != nil {
+	if err := emitHarvest(extract.IndexNamed(root), w.source, c.Path, emit); err != nil {
 		return err
 	}
 	return out.flush()

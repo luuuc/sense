@@ -56,7 +56,12 @@ func (h *harness) extractTemporalCoupling() error {
 		return nil
 	}
 
-	repSymbols, err := h.representativeSymbols(indexedFiles)
+	// Only the files of a pair get a link, so only they need a symbol.
+	paired := map[string]bool{}
+	for _, pk := range significant {
+		paired[pk.a], paired[pk.b] = true, true
+	}
+	repSymbols, err := h.representativeSymbols(paired)
 	if err != nil {
 		return err
 	}
@@ -151,7 +156,7 @@ func writeTemporalPair(ctx context.Context, edgeStmt *sql.Stmt, symA, symB model
 			Line:       &coChanges,
 			Confidence: strength,
 		}
-		if _, werr := sqlite.ExecEdgeStmt(ctx, edgeStmt, edge); werr != nil {
+		if werr := sqlite.ExecEdgeStmt(ctx, edgeStmt, edge); werr != nil {
 			return written, fmt.Errorf("write temporal edge: %w", werr)
 		}
 		written++
@@ -240,16 +245,27 @@ func makePairKey(a, b string) pairKey {
 // countCoChanges counts how many commits each file pair co-appeared in.
 // Only counts pairs where both files are indexed and in different directories.
 // Also returns per-file total change counts.
+//
+// A pair cannot reach minCoChanges unless each of its files changed that
+// often, so the rest are left out of the pairing: one commit that touches
+// every file of the repo (an import, a one-commit clone) would otherwise
+// pair them all.
 func countCoChanges(commits [][]string, indexed map[string]bool) (map[pairKey]int, map[string]int) {
 	pairs := map[pairKey]int{}
 	fileCounts := map[string]int{}
 
 	for _, files := range commits {
-		var relevant []string
 		for _, f := range files {
 			if indexed[f] {
-				relevant = append(relevant, f)
 				fileCounts[f]++
+			}
+		}
+	}
+	for _, files := range commits {
+		var relevant []string
+		for _, f := range files {
+			if fileCounts[f] >= minCoChanges {
+				relevant = append(relevant, f)
 			}
 		}
 		for i := 0; i < len(relevant); i++ {

@@ -129,8 +129,8 @@ func (w *walker) emitConstRefs(body *sitter.Node, sourceQualified string) error 
 // emitDynamicImport filters to import-callee only, so no duplicate edges,
 // but the traversal overlaps. Combine with walkBodyEdges if profiling
 // shows extraction is hot.
-func (w *walker) walkDynamicImports(root *sitter.Node) error {
-	return extract.WalkNamedDescendants(root, "call_expression", func(c *sitter.Node) error {
+func (w *walker) walkDynamicImports(nodes *extract.NodeIndex) error {
+	return nodes.Walk("call_expression", func(c *sitter.Node) error {
 		return w.emitDynamicImport(c)
 	})
 }

@@ -676,8 +676,18 @@ func (r *randomTree) breakSyntax(file string) {
 	r.broken = file
 }
 
+// rebuilds holds the dump of a rebuild by the text of the tree it read. A
+// seed makes the same edits whichever way the index is brought up to date, so
+// the six ways share one rebuild a round where each ran its own.
+var rebuilds sync.Map // treeText -> func() []string
+
 // rebuilt dumps a fresh index of the tree, built beside the updated one.
 func (r *randomTree) rebuilt() []string {
+	build, _ := rebuilds.LoadOrStore(r.treeText(), sync.OnceValue(r.rebuild))
+	return build.(func() []string)()
+}
+
+func (r *randomTree) rebuild() []string {
 	dir := fmt.Sprintf(".rebuilt/%d", r.step)
 	if err := os.MkdirAll(filepath.Join(r.repo.Root, dir), 0o755); err != nil {
 		r.t.Fatalf("mkdir: %v", err)
@@ -689,6 +699,34 @@ func (r *randomTree) rebuilt() []string {
 		r.t.Fatalf("rebuild: %v", err)
 	}
 	return r.dump(dir)
+}
+
+// treeText is every file a rebuild can read, path and text: all of the tree
+// but the indexes, which hold only the config a scan reads.
+func (r *randomTree) treeText() string {
+	var text strings.Builder
+	err := filepath.WalkDir(r.repo.Root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(r.repo.Root, path)
+		if d.IsDir() {
+			if rel == ".rebuilt" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(rel, ".sense/") && rel != ".sense/config.yml" {
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		fmt.Fprintf(&text, "%s\x00%d\x00%s", rel, len(content), content)
+		return err
+	})
+	if err != nil {
+		r.t.Fatalf("read tree: %v", err)
+	}
+	return text.String()
 }
 
 // dump lists the symbols, links and embeddings of an index, one line each,

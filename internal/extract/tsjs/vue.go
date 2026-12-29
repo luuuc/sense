@@ -15,9 +15,9 @@ import (
 // emitRegistrations emits vue-component:Name plus its edge to the component for
 // every `app.component('Name', X)`, where X is an imported component or
 // `defineAsyncComponent(() => import('./X.vue'))`.
-func (w *walker) emitRegistrations(root *sitter.Node) error {
+func (w *walker) emitRegistrations(nodes *extract.NodeIndex) error {
 	seen := map[string]bool{}
-	return extract.WalkNamedDescendants(root, "call_expression", func(call *sitter.Node) error {
+	return nodes.Walk("call_expression", func(call *sitter.Node) error {
 		name, value := w.registration(call)
 		if name == "" || seen[name] {
 			return nil

@@ -105,16 +105,9 @@ func TestCountCoChanges(t *testing.T) {
 		t.Errorf("a↔b co-changes = %d, want 3", pairs[abKey])
 	}
 
-	// pkg/a/file.go ↔ pkg/c/file.go: 1 co-change
-	acKey := makePairKey("pkg/a/file.go", "pkg/c/file.go")
-	if pairs[acKey] != 1 {
-		t.Errorf("a↔c co-changes = %d, want 1", pairs[acKey])
-	}
-
-	// pkg/b/file.go ↔ pkg/c/file.go: 1 co-change
-	bcKey := makePairKey("pkg/b/file.go", "pkg/c/file.go")
-	if pairs[bcKey] != 1 {
-		t.Errorf("b↔c co-changes = %d, want 1", pairs[bcKey])
+	// pkg/c/file.go changed twice, too few for any of its pairs to count.
+	if len(pairs) != 1 {
+		t.Errorf("pairs = %v, want a↔b only", pairs)
 	}
 
 	// Same-directory pair should not appear.
@@ -275,5 +268,46 @@ func TestCountCoChangesMinThresholdFiltering(t *testing.T) {
 	}
 	if significant[0].key != makePairKey("a/x.go", "b/y.go") {
 		t.Errorf("expected a/x.go↔b/y.go, got %v", significant[0].key)
+	}
+}
+
+// A commit that touches every file, as a one-commit clone does, pairs none of
+// them: no pair of files that changed once can co-change three times.
+func TestCountCoChangesLeavesOutFilesThatRarelyChange(t *testing.T) {
+	indexed := map[string]bool{"a/x.go": true, "b/y.go": true, "c/z.go": true, "d/w.go": true}
+	everything := []string{"a/x.go", "b/y.go", "c/z.go", "d/w.go"}
+	commits := [][]string{everything, {"a/x.go", "b/y.go"}, {"a/x.go", "b/y.go"}}
+
+	pairs, fileCounts := countCoChanges(commits, indexed)
+
+	if len(pairs) != 1 || pairs[makePairKey("a/x.go", "b/y.go")] != 3 {
+		t.Errorf("pairs = %v, want a↔b at 3 only", pairs)
+	}
+	if fileCounts["c/z.go"] != 1 {
+		t.Errorf("file count for c/z.go = %d, want 1", fileCounts["c/z.go"])
+	}
+}
+
+func TestCountCoChangesSkipsFilesOfOneDirectory(t *testing.T) {
+	indexed := map[string]bool{"a/x.go": true, "a/y.go": true}
+	commits := [][]string{
+		{"a/x.go", "a/y.go"},
+		{"a/x.go", "a/y.go"},
+		{"a/x.go", "a/y.go"},
+	}
+
+	pairs, _ := countCoChanges(commits, indexed)
+	if len(pairs) != 0 {
+		t.Errorf("pairs = %v, want none for files of one directory", pairs)
+	}
+}
+
+func TestSignificantPairsDropsPairsBelowTheThreshold(t *testing.T) {
+	often := makePairKey("a/x.go", "b/y.go")
+	rarely := makePairKey("a/x.go", "c/z.go")
+
+	got := significantPairs(map[pairKey]int{often: minCoChanges, rarely: minCoChanges - 1})
+	if len(got) != 1 || got[0] != often {
+		t.Errorf("significantPairs = %v, want only %v", got, often)
 	}
 }

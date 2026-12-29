@@ -25,6 +25,7 @@ import (
 type indexStore interface {
 	// Transactions and prepared statements — the batched write path.
 	InTx(ctx context.Context, fn func() error) error
+	LoadSymbols(ctx context.Context, load func() error) error
 	PrepareSymbolStmt(ctx context.Context) (*sql.Stmt, error)
 	PrepareEdgeStmt(ctx context.Context) (*sql.Stmt, error)
 	PrepareEmbeddingStmt(ctx context.Context) (*sql.Stmt, error)

@@ -52,15 +52,16 @@ func TestPreparedStatements(t *testing.T) {
 	}
 	defer func() { _ = edgeStmt.Close() }()
 
-	eid, err := sqlite.ExecEdgeStmt(ctx, edgeStmt, &model.Edge{
+	err = sqlite.ExecEdgeStmt(ctx, edgeStmt, &model.Edge{
 		SourceID: &sid, TargetID: sid2, Kind: model.EdgeCalls,
 		FileID: fid, Confidence: 1.0,
 	})
 	if err != nil {
 		t.Fatalf("ExecEdgeStmt: %v", err)
 	}
-	if eid == 0 {
-		t.Error("ExecEdgeStmt returned 0 id")
+	var written int
+	if err := a.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM sense_edges WHERE source_id = ? AND target_id = ?`, sid, sid2).Scan(&written); err != nil || written != 1 {
+		t.Errorf("edges written = %d, %v, want 1", written, err)
 	}
 
 	// Test PrepareEmbeddingStmt

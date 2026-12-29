@@ -260,8 +260,9 @@ func (ix *Index) rustModuleFile(m rustModule) (int64, bool) {
 func (ix *Index) rustSourceModule(file string) (RustCrate, []string, bool) {
 	var crate RustCrate
 	found := false
+	dir := path.Dir(file)
 	for _, c := range ix.rustCrates {
-		if inScope(c.Dir, path.Dir(file)) && (!found || len(c.Dir) > len(crate.Dir)) {
+		if inScope(c.Dir, dir) && (!found || len(c.Dir) > len(crate.Dir)) {
 			crate, found = c, true
 		}
 	}

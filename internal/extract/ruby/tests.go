@@ -48,10 +48,7 @@ func (w *walker) handleTestBlock(n *sitter.Node, scope []string, methodName stri
 		// No block — but the arguments may contain calls we still want to
 		// capture (e.g. `expect(TopicCreator.create(...))`).
 		synthetic := w.buildSyntheticSource(scope)
-		return true, extract.WalkNamedDescendants(n, "call", func(c *sitter.Node) error {
-			if w.isInsideNestedTestBlock(c, n) {
-				return nil
-			}
+		return true, w.walkOutsideNestedTests(n, "call", func(c *sitter.Node) error {
 			methodNode := c.ChildByFieldName("method")
 			if methodNode != nil && rspecDSLMethods[extract.Text(methodNode, w.source)] {
 				return nil
@@ -170,10 +167,7 @@ func (w *walker) buildSyntheticSource(scope []string) string {
 // given synthetic source.  It also recurses into nested test blocks.
 // A single tree walk handles both emission and recursion.
 func (w *walker) walkTestBody(body *sitter.Node, scope []string, source string) error {
-	if err := extract.WalkNamedDescendants(body, "call", func(c *sitter.Node) error {
-		if w.isInsideNestedTestBlock(c, body) {
-			return nil
-		}
+	if err := w.walkOutsideNestedTests(body, "call", func(c *sitter.Node) error {
 		methodNode := c.ChildByFieldName("method")
 		if methodNode == nil {
 			return nil
@@ -192,19 +186,36 @@ func (w *walker) walkTestBody(body *sitter.Node, scope []string, source string) 
 	return w.emitBareIdentifierCalls(body, source, extract.ConfidenceTests, nil)
 }
 
-// isInsideNestedTestBlock returns true if n sits inside a test DSL call
-// that is a descendant of body (i.e., a nested test block).
-func (w *walker) isInsideNestedTestBlock(n, body *sitter.Node) bool {
-	bodyID := body.Id()
-	for p := n.Parent(); p != nil && p.Id() != bodyID; p = p.Parent() {
-		if p.Kind() == "call" {
-			methodNode := p.ChildByFieldName("method")
-			if methodNode != nil && rspecDSLMethods[extract.Text(methodNode, w.source)] {
-				return true
+// walkOutsideNestedTests visits every named descendant of body of the given
+// kind that is not inside a nested test block: it does not go below a test
+// DSL call, which is visited itself when kind is "call".
+func (w *walker) walkOutsideNestedTests(body *sitter.Node, kind string, visit func(*sitter.Node) error) error {
+	if body == nil {
+		return nil
+	}
+	count := body.NamedChildCount()
+	for i := uint(0); i < count; i++ {
+		child := body.NamedChild(i)
+		childKind := child.Kind()
+		if childKind == kind {
+			if err := visit(child); err != nil {
+				return err
 			}
 		}
+		if childKind == "call" && w.isTestDSLCall(child) {
+			continue
+		}
+		if err := w.walkOutsideNestedTests(child, kind, visit); err != nil {
+			return err
+		}
 	}
-	return false
+	return nil
+}
+
+// isTestDSLCall reports whether a call node calls an RSpec DSL method.
+func (w *walker) isTestDSLCall(call *sitter.Node) bool {
+	methodNode := call.ChildByFieldName("method")
+	return methodNode != nil && rspecDSLMethods[extract.Text(methodNode, w.source)]
 }
 
 // walkTestBlockWithFallback walks a test block body using the file path

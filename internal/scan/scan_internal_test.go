@@ -12,8 +12,8 @@ import (
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
-// TestParseFileCoreReadError covers the os.ReadFile error path
-// (scan.go:805-808) without depending on filesystem permission tricks.
+// TestParseFileCoreReadError covers a file that cannot be opened, without
+// depending on filesystem permission tricks.
 func TestParseFileCoreReadError(t *testing.T) {
 	var got string
 	po := parseOpts{
@@ -58,8 +58,8 @@ func TestParseFileCoreFileTooLarge(t *testing.T) {
 	}
 }
 
-// TestParseFileCoreStatError covers the os.Stat error path
-// (scan.go:790-793) — non-existent file with size cap enabled.
+// TestParseFileCoreStatError covers a file that cannot be opened with the
+// size cap enabled.
 func TestParseFileCoreStatError(t *testing.T) {
 	var warnedKind warningKind
 	po := parseOpts{
@@ -223,5 +223,26 @@ func TestAddWarning(t *testing.T) {
 	}
 	if p.warnings.Load() != 1 {
 		t.Errorf("progress warnings = %d, want 1", p.warnings.Load())
+	}
+}
+
+// TestParseFileCoreUnreadable covers a path that opens but cannot be read:
+// a directory named like a source file.
+func TestParseFileCoreUnreadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dir.go")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var warnedKind warningKind
+	po := parseOpts{
+		ctx:           context.Background(),
+		maxFileSizeKB: 512,
+		warnf:         func(kind warningKind, _ string, _ ...any) { warnedKind = kind },
+	}
+	if fr := parseFileCore(po, path, "dir.go", func(string) bool { return false }); fr != nil {
+		t.Errorf("expected nil for an unreadable path, got %+v", fr)
+	}
+	if warnedKind != warnMetaError {
+		t.Errorf("warn kind = %v, want %v", warnedKind, warnMetaError)
 	}
 }

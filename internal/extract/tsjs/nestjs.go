@@ -86,9 +86,9 @@ func (w *walker) emitInjections(params *sitter.Node, classQualified string) erro
 
 // emitProviderSwaps emits nest-provider:T plus its edge to the class for
 // every literal `{ provide: T, useClass|useExisting: C }` object in the file.
-func (w *walker) emitProviderSwaps(root *sitter.Node) error {
+func (w *walker) emitProviderSwaps(nodes *extract.NodeIndex) error {
 	emitted := map[string]bool{}
-	return extract.WalkNamedDescendants(root, "object", func(obj *sitter.Node) error {
+	return nodes.Walk("object", func(obj *sitter.Node) error {
 		token, impl := w.providerSwap(obj)
 		if token == "" || impl == "" {
 			return nil

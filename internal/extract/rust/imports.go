@@ -52,10 +52,10 @@ type useTable map[string]string
 // included: the table is file-wide, like the receiver tables. open reports
 // that a bare name may come from somewhere the table cannot say: a glob
 // (`use x::*`) outside an inline module, or a file-level `include!`.
-func collectUses(root *sitter.Node, source []byte) (uses useTable, open bool) {
+func collectUses(root *sitter.Node, nodes *extract.NodeIndex, source []byte) (uses useTable, open bool) {
 	uses = useTable{}
 	// The visitor never errors, so neither does the walk.
-	_ = extract.WalkNamedDescendants(root, "use_declaration", func(d *sitter.Node) error {
+	_ = nodes.Walk("use_declaration", func(d *sitter.Node) error {
 		addUses(uses, &open, d.ChildByFieldName("argument"), "", source)
 		return nil
 	})

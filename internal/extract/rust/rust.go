@@ -62,14 +62,16 @@ func (Extractor) Extract(tree *sitter.Tree, source []byte, _ string, emit extrac
 		traitMethods: map[string]map[string]bool{},
 		typeTraits:   map[string][]string{},
 	}
-	w.uses, w.openScope = collectUses(tree.RootNode(), source)
+	// The whole-file passes each ask the tree about one kind of node.
+	nodes := extract.IndexNamed(tree.RootNode())
+	w.uses, w.openScope = collectUses(tree.RootNode(), nodes, source)
 	w.axum = importsAxum(w.uses)
 	w.preCollect(tree.RootNode(), nil)
 	w.linkImplTraits()
 	if err := w.walk(tree.RootNode(), nil); err != nil {
 		return err
 	}
-	return emitHarvest(tree.RootNode(), source, emit)
+	return emitHarvest(tree.RootNode(), nodes, source, emit)
 }
 
 func init() { extract.Register(Extractor{}) }

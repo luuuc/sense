@@ -114,11 +114,11 @@ func (m *Matcher) Match(rel string, isDir bool) bool {
 		target := rel
 		if r.scopeDir != "" {
 			// Pattern from nested .gitignore — only applies under that dir.
-			prefix := r.scopeDir + "/"
-			if !strings.HasPrefix(rel, prefix) {
+			n := len(r.scopeDir)
+			if len(rel) <= n || rel[n] != '/' || rel[:n] != r.scopeDir {
 				continue
 			}
-			target = rel[len(prefix):]
+			target = rel[n+1:]
 		}
 		if r.dirOnly && !isDir {
 			if !matchAsParent(r.pattern, target, r.anchored) {
@@ -136,22 +136,26 @@ func (m *Matcher) Match(rel string, isDir bool) bool {
 // that would be matched by pattern. For example, pattern "vendor" matches
 // rel "vendor/gems/foo.rb".
 func matchAsParent(pattern, rel string, anchored bool) bool {
-	prefix := pattern + "/"
 	if anchored {
-		return len(rel) > len(prefix) && strings.HasPrefix(rel, prefix)
+		return inside(rel, pattern)
 	}
-	if len(rel) > len(prefix) && strings.HasPrefix(rel, prefix) {
+	if inside(rel, pattern) {
 		return true
 	}
 	for i := 0; i < len(rel); i++ {
-		if rel[i] == '/' {
-			suffix := rel[i+1:]
-			if len(suffix) > len(prefix) && strings.HasPrefix(suffix, prefix) {
-				return true
-			}
+		if rel[i] == '/' && inside(rel[i+1:], pattern) {
+			return true
 		}
 	}
 	return false
+}
+
+// inside reports whether rel is a path under the folder dir: it starts with
+// dir, a slash, and something more. Match runs it for every rule against every
+// path of the repo, so it compares in place and builds no string.
+func inside(rel, dir string) bool {
+	n := len(dir)
+	return len(rel) > n+1 && rel[n] == '/' && rel[:n] == dir
 }
 
 func (m *Matcher) addLine(line string) {
@@ -201,11 +205,7 @@ func parseLine(line string) (rule, bool) {
 // A pattern that matches a directory also matches all paths under it.
 func matchPattern(pattern, rel string, anchored bool) bool {
 	if anchored {
-		if doGlob(pattern, rel) {
-			return true
-		}
-		prefix := pattern + "/"
-		return len(rel) > len(prefix) && strings.HasPrefix(rel, prefix)
+		return doGlob(pattern, rel) || inside(rel, pattern)
 	}
 	if tryGlobOrPrefix(pattern, rel) {
 		return true
@@ -221,11 +221,7 @@ func matchPattern(pattern, rel string, anchored bool) bool {
 }
 
 func tryGlobOrPrefix(pattern, candidate string) bool {
-	if doGlob(pattern, candidate) {
-		return true
-	}
-	prefix := pattern + "/"
-	return len(candidate) > len(prefix) && strings.HasPrefix(candidate, prefix)
+	return doGlob(pattern, candidate) || inside(candidate, pattern)
 }
 
 func doGlob(pattern, name string) bool {

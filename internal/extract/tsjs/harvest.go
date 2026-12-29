@@ -37,28 +37,28 @@ func (JavaScript) HarvestsMentions() bool { return true }
 //
 // Each emit is best-effort — an Emitter that implements none of the extensions
 // simply receives no names.
-func emitHarvest(root *sitter.Node, source []byte, filePath string, emit extract.Emitter) error {
+func emitHarvest(nodes *extract.NodeIndex, source []byte, filePath string, emit extract.Emitter) error {
 	if me, ok := emit.(extract.MentionEmitter); ok {
-		for _, name := range extract.HarvestMentions(root, source, mentionWalkSpec()) {
+		for _, name := range extract.HarvestMentionsIn(nodes, source, mentionWalkSpec()) {
 			if err := me.MentionName(name); err != nil {
 				return err
 			}
 		}
 	}
 	if de, ok := emit.(extract.DispatchEmitter); ok {
-		for name := range collectComputedDispatch(root, source) {
+		for name := range collectComputedDispatch(nodes, source) {
 			if err := de.DispatchName(name); err != nil {
 				return err
 			}
 		}
 	}
 	if te, ok := emit.(extract.TSHarvestEmitter); ok {
-		for name := range collectDecoratedNames(root, source) {
+		for name := range collectDecoratedNames(nodes, source) {
 			if err := te.TSDecoratedName(name); err != nil {
 				return err
 			}
 		}
-		_, defaults := collectExportedNames(root, source, filePath)
+		_, defaults := collectExportedNames(nodes, source, filePath)
 		for name := range defaults {
 			if err := te.TSDefaultExportName(name); err != nil {
 				return err
@@ -114,9 +114,9 @@ func isTSDefinitionName(n *sitter.Node) bool {
 // index (`obj[name]`) names no statically-knowable member, so it is skipped — the
 // safe direction (the target stays whatever the static graph says). These are the
 // reflective dispatch targets the core voice keeps open-world.
-func collectComputedDispatch(root *sitter.Node, source []byte) map[string]struct{} {
+func collectComputedDispatch(nodes *extract.NodeIndex, source []byte) map[string]struct{} {
 	seen := map[string]struct{}{}
-	_ = extract.WalkNamedDescendants(root, "subscript_expression", func(n *sitter.Node) error {
+	_ = nodes.Walk("subscript_expression", func(n *sitter.Node) error {
 		idx := n.ChildByFieldName("index")
 		if idx == nil || idx.Kind() != "string" {
 			return nil
@@ -136,9 +136,9 @@ func collectComputedDispatch(root *sitter.Node, source []byte) map[string]struct
 // method_definition — so the decorated symbol's name is read from the decorator's
 // structural context. Name-based over-approximation is safe: a decorated name only
 // ever keeps a symbol open-world (ts_decorator), never forces `dead`.
-func collectDecoratedNames(root *sitter.Node, source []byte) map[string]struct{} {
+func collectDecoratedNames(nodes *extract.NodeIndex, source []byte) map[string]struct{} {
 	seen := map[string]struct{}{}
-	_ = extract.WalkNamedDescendants(root, "decorator", func(d *sitter.Node) error {
+	_ = nodes.Walk("decorator", func(d *sitter.Node) error {
 		if name := decoratedName(d, source); name != "" {
 			seen[name] = struct{}{}
 		}
