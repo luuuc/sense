@@ -1,6 +1,13 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.26.4] - 2026-12-29
+
+### Maintenance
+
+- make the test step about twice as fast
+- keep the Go build cache fresh
+- save the Go caches on main only
 ## [1.26.3] - 2026-12-29
 
 ### Performance
