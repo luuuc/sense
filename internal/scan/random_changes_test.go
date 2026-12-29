@@ -1,6 +1,7 @@
 package scan_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -70,6 +71,7 @@ func TestRandomChangesMatchARebuild(t *testing.T) {
 				tree := newTree(t, seed)
 				update(tree)
 				for round := range randomRounds {
+					tree.round = round
 					ops := tree.changeWhileAsked()
 					update(tree)
 					if tree.broken != "" {
@@ -110,6 +112,27 @@ type randomTree struct {
 	seen   map[string]string // the live update's last view: path to content
 	check  *freshen.Checker  // the session's, once it started
 	asked  []*client.Client  // the servers' sessions, once they started
+	said   []*serverLog      // what each server wrote to stderr
+	round  int               // of the test, for a failure to name
+}
+
+// serverLog keeps what a server writes to stderr, where it says why a check of
+// the index was turned away.
+type serverLog struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (l *serverLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *serverLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
 }
 
 func newRandomTree(t *testing.T, seed uint64) *randomTree {
@@ -336,6 +359,11 @@ func (r *randomTree) startServer(bin string) *client.Client {
 		r.t.Fatalf("start sense mcp: %v", err)
 	}
 	r.t.Cleanup(func() { _ = c.Close() })
+	said := &serverLog{}
+	if stderr, ok := client.GetStderr(c); ok {
+		go func() { _, _ = io.Copy(said, stderr) }()
+	}
+	r.said = append(r.said, said)
 	hello := mcp.InitializeRequest{}
 	hello.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	hello.Params.ClientInfo = mcp.Implementation{Name: "test", Version: "1"}
@@ -348,13 +376,14 @@ func (r *randomTree) startServer(bin string) *client.Client {
 // ask puts the same question to every session at once.
 func (r *randomTree) ask() {
 	var wg sync.WaitGroup
-	for _, c := range r.asked {
+	for i, c := range r.asked {
 		wg.Go(func() {
 			req := mcp.CallToolRequest{}
 			req.Params.Name = "sense_status"
 			res, err := c.CallTool(context.Background(), req)
 			if err != nil || res.IsError || len(res.Content) != 1 {
-				r.t.Errorf("sense_status: %+v, %v, want an answer without a note", res, err)
+				r.t.Errorf("round %d, server %d: sense_status: %+v, %v, want an answer without a note\nits stderr:\n%s",
+					r.round, i, res, err, r.said[i])
 			}
 		})
 	}
