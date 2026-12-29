@@ -82,9 +82,11 @@ test-hermetic:
 # The three slowest packages are listed first so they start at once; Go keeps
 # one copy of each from ./... after them.
 COVER_FLOOR ?= 92
+# `make cover RACE_SKIP=` checks the engine too, as the weekly run does.
+RACE_SKIP ?= -gcflags='modernc.org/sqlite/lib=-race=false'
 COVER_FIRST = ./internal/scan ./internal/mcpserver ./internal/blast
 cover: fetch-deps
-	go test -race -gcflags='modernc.org/sqlite/lib=-race=false' -count=1 -timeout 20m -tags onnx_integration -coverprofile=coverage.txt -coverpkg=./... $(COVER_FIRST) ./...
+	go test -race $(RACE_SKIP) -count=1 -timeout 20m -tags onnx_integration -coverprofile=coverage.txt -coverpkg=./... $(COVER_FIRST) ./...
 	go run ./scripts/coveragegate -profile=coverage.txt
 	@# Backstop. Parse depends on `go tool cover`'s total line being last and
 	@# %-suffixed. If that format ever changes, t becomes 0 and the gate fails
