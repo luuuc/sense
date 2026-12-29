@@ -75,6 +75,7 @@ func tsHarness(store *tsMetaStore, warn *bytes.Buffer) *harness {
 }
 
 func TestSyncTSTablesDegradesWhenFilesCannotLoad(t *testing.T) {
+	t.Parallel()
 	for name, store := range map[string]*tsMetaStore{
 		"language lookup fails": {paths: map[int64]string{1: "a.ts"}, failLang: true},
 		"path lookup fails":     {paths: map[int64]string{1: "a.ts"}, failPathsN: 1},
@@ -92,6 +93,7 @@ func TestSyncTSTablesDegradesWhenFilesCannotLoad(t *testing.T) {
 // Stored forwards survive for unchanged files, are dropped for deleted ones,
 // and a corrupt stored value is rebuilt from what this run re-extracted.
 func TestSyncTSTablesKeepsAndPrunesStoredForwards(t *testing.T) {
+	t.Parallel()
 	stored, _ := json.Marshal(map[string][]storedReexport{
 		"lib/index.ts":  {{Name: "*", Module: "./lib/a"}},
 		"gone/index.ts": {{Name: "*", Module: "./gone/a"}},
@@ -117,6 +119,7 @@ func TestSyncTSTablesKeepsAndPrunesStoredForwards(t *testing.T) {
 }
 
 func TestSyncTSTablesWarnsOnWriteAndChangedLookupFailures(t *testing.T) {
+	t.Parallel()
 	var warn bytes.Buffer
 	store := &tsMetaStore{paths: map[int64]string{1: "a.ts"}, meta: `{"gone.ts":[{"n":"*","m":"./b"}]}`, failWrite: true, failPathsN: 2}
 	h := tsHarness(store, &warn)
@@ -144,6 +147,7 @@ func TestSyncTSTablesWarnsOnWriteAndChangedLookupFailures(t *testing.T) {
 // A scan that changes no barrel leaves sense_meta untouched: a watch tick on a
 // TS repo must not rewrite the table every time.
 func TestSyncTSTablesSkipsTheWriteWhenNothingChanged(t *testing.T) {
+	t.Parallel()
 	for name, meta := range map[string]string{
 		"stored forwards": `{"a.ts":[{"n":"*","m":"./b"}]}`,
 		"no forwards":     "",

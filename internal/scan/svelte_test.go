@@ -48,6 +48,7 @@ const sveltePage = `<script lang="ts">
 // From a page through the generated $lib alias, a renamed default import, a
 // barrel and a rune module, and the same again when the page alone changes.
 func TestSveltePageReachesWhatItImports(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	page := "web/src/routes/+page.svelte"
 	writeTree(t, root, map[string]string{

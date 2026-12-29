@@ -14,6 +14,7 @@ import (
 // same directory beats nothing, cross-directory never binds, and within a
 // tier the smallest (path, line, id) wins — independent of candidate order.
 func TestPickParent(t *testing.T) {
+	t.Parallel()
 	pending := pendingParent{SymbolID: 99, ParentQualified: "mvcc.Store", FileID: 10, Dir: "server/mvcc"}
 
 	sameFile := sqlite.ContainerRef{ID: 1, Qualified: "mvcc.Store", FileID: 10, Path: "server/mvcc/kvstore.go", Line: 40}
@@ -49,6 +50,7 @@ func TestPickParent(t *testing.T) {
 
 // Two containers on one line are ordered by name, whatever their ids.
 func TestLessContainerRefTotalOrder(t *testing.T) {
+	t.Parallel()
 	a := &sqlite.ContainerRef{ID: 9, Qualified: "A", Path: "x/a.go", Line: 3}
 	b := &sqlite.ContainerRef{ID: 7, Qualified: "B", Path: "x/a.go", Line: 3}
 	if !lessContainerRef(a, b) || lessContainerRef(b, a) {
@@ -74,6 +76,7 @@ func (f *faultContainerStore) ContainerRefs(_ context.Context) ([]sqlite.Contain
 // A Swift extension names a type anywhere in its module: the nearest
 // directory wins, and a tie (one type per platform target) links nothing.
 func TestPickParentForASwiftExtension(t *testing.T) {
+	t.Parallel()
 	ref := func(id int64, path string) sqlite.ContainerRef {
 		return sqlite.ContainerRef{ID: id, FileID: id, Qualified: "Shop", Path: path}
 	}
@@ -104,6 +107,7 @@ func TestPickParentForASwiftExtension(t *testing.T) {
 // error wrap: a failing container load surfaces as a resolve-parent-links
 // error instead of being swallowed.
 func TestDeriveIncrementalParentLinkError(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)
 	t.Cleanup(func() { _ = adapter.Close() })
@@ -142,6 +146,7 @@ func (f *faultSymbolRefsStore) SymbolRefs(context.Context) ([]model.SymbolRef, e
 }
 
 func TestDeriveIncrementalNamingError(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)
 	t.Cleanup(func() { _ = adapter.Close() })
@@ -165,6 +170,7 @@ func TestDeriveIncrementalNamingError(t *testing.T) {
 
 // An extension's edges need the type it extends before they are written.
 func TestResolvePhaseFailsWhenExtendedTypesCannotLoad(t *testing.T) {
+	t.Parallel()
 	h := &harness{
 		ctx: context.Background(), idx: &faultContainerStore{},
 		indexedFiles: []indexedFile{{ID: 1, Path: "Shop+Codable.swift", Language: "swift"}},

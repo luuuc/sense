@@ -53,6 +53,7 @@ func callsOf(t *testing.T, root, source string) []string {
 // A library's field type and a private field say nothing about the repo, so
 // the calls through them stay guesses.
 func TestJavaCallsBindThroughAnInheritedField(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaInherited)
 	mustScan(t, root)
@@ -70,6 +71,7 @@ func TestJavaCallsBindThroughAnInheritedField(t *testing.T) {
 // The link of an untouched subclass follows every edit of the class that
 // declares the field, as a full scan would have it.
 func TestJavaInheritedFieldLinksFollowTheParentsEdits(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaInherited)
 	mustScan(t, root)
@@ -106,6 +108,7 @@ func TestJavaInheritedFieldLinksFollowTheParentsEdits(t *testing.T) {
 
 // Editing only the subclass reads the parent's fields from the index.
 func TestJavaInheritedFieldIsKnownWhenOnlyTheSubclassChanges(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaInherited)
 	mustScan(t, root)
@@ -121,6 +124,7 @@ func TestJavaInheritedFieldIsKnownWhenOnlyTheSubclassChanges(t *testing.T) {
 // An edit outside Java can send a Java file through the resolver again, here
 // by adding a class of the same name. Its inherited fields must still be known.
 func TestJavaInheritedFieldSurvivesAnEditInAnotherLanguage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaInherited)
 	writeTree(t, root, map[string]string{"web/app.ts": "export class Shop { open() { return 1 } }\n"})
@@ -160,6 +164,7 @@ var javaReturned = map[string]string{
 }
 
 func TestJavaCallsBindThroughWhatMethodsReturn(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaReturned)
 	mustScan(t, root)
@@ -176,6 +181,7 @@ func TestJavaCallsBindThroughWhatMethodsReturn(t *testing.T) {
 // Every type on the way is in another file than the call. Editing any of them
 // must move the link of the untouched caller, as a full scan would.
 func TestJavaReturnTypeLinksFollowEditsAlongTheWay(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaReturned)
 	mustScan(t, root)
@@ -206,6 +212,7 @@ func TestJavaReturnTypeLinksFollowEditsAlongTheWay(t *testing.T) {
 // A class hides its parent's member of the same name even when nothing in the
 // repo is the type of its own.
 func TestJavaMemberOfNoKnownTypeHidesTheParents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"java/shop/Base.java":   "package shop;\npublic class Base {\n  protected Owners held;\n  protected Owners found() { return held; }\n}\n",
@@ -224,6 +231,7 @@ func TestJavaMemberOfNoKnownTypeHidesTheParents(t *testing.T) {
 // Two classes of one name keep their own members: the caller's package says
 // which it uses.
 func TestJavaMembersOfSameNamedClassesStayApart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaReturned)
 	writeTree(t, root, map[string]string{

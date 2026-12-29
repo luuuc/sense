@@ -140,7 +140,8 @@ func TestARebuildThatIsTurnedAwayKeepsTheIndex(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits for SQLite's 5 s busy timeout")
 	}
-	t.Parallel()
+	// Not parallel: it tries the lock once at the end, and a process started
+	// by a test running beside it holds a copy of the lock's file for a moment.
 	repo := scantest.NewRepo(t, map[string]string{"a.rb": "class A\nend\n"})
 	_, other := repo.Scan(scan.Options{})
 	defer func() { _ = other.Close() }()

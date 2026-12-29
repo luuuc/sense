@@ -189,6 +189,7 @@ func checkDart(t *testing.T, root string) {
 }
 
 func TestDartCallsFollowTypesAcrossFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, dartShop)
 	mustScan(t, root)
@@ -205,6 +206,7 @@ func TestDartCallsFollowTypesAcrossFiles(t *testing.T) {
 // A part sees what the file it belongs to imports, so an import added there
 // links the part, which did not change.
 func TestDartPartFollowsTheImportsOfItsFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"lib/pay.dart":       "void charge() {}\n",
@@ -225,6 +227,7 @@ func TestDartPartFollowsTheImportsOfItsFile(t *testing.T) {
 // Flutter runs the build a State takes over from the class it extends, so the
 // widget reaches it though its own State never writes one.
 func TestDartWidgetRunsTheBuildItsStateInherits(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"lib/base.dart": `

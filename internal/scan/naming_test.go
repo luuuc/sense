@@ -6,6 +6,7 @@ import (
 )
 
 func TestSingularize(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{"WorkPackages", "WorkPackage"},
 		{"Categories", "Category"},
@@ -27,6 +28,7 @@ func TestSingularize(t *testing.T) {
 }
 
 func TestSplitQualified(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in       string
 		wantBare string
@@ -47,6 +49,7 @@ func TestSplitQualified(t *testing.T) {
 }
 
 func TestModelPrefixes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		qualified string
 		want      []string

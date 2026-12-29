@@ -16,6 +16,7 @@ import (
 // re-stamped by a full-write scan — a plain rescan of unchanged files
 // re-resolves nothing and must not claim healed.
 func TestScanStampsBareCallBindsMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 

@@ -31,6 +31,7 @@ func newClosedAdapter(t *testing.T) *sqlite.Adapter {
 // TestIndexedFilePathsQueryError covers indexedFilePaths' error return
 // (temporal.go:245-247): FilePaths fails against a closed index.
 func TestIndexedFilePathsQueryError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), warn: io.Discard}
 	if _, err := h.indexedFilePaths(); err == nil {
 		t.Fatal("expected error from indexedFilePaths on closed adapter")
@@ -41,6 +42,7 @@ func TestIndexedFilePathsQueryError(t *testing.T) {
 // error return (temporal.go:266-267): the outbound-connectivity query
 // fails against a closed index before any row is read.
 func TestRepresentativeSymbolsQueryError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), warn: io.Discard}
 	if _, err := h.representativeSymbols(map[string]bool{"pkg/a.rb": true}); err == nil {
 		t.Fatal("expected error from representativeSymbols on closed adapter")
@@ -50,6 +52,7 @@ func TestRepresentativeSymbolsQueryError(t *testing.T) {
 // TestClearTemporalEdgesExecError covers clearTemporalEdges' error return
 // (temporal.go:370-372): the DELETE fails against a closed index.
 func TestClearTemporalEdgesExecError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), warn: io.Discard}
 	if err := h.clearTemporalEdges(); err == nil {
 		t.Fatal("expected error from clearTemporalEdges on closed adapter")
@@ -72,6 +75,7 @@ func (f *faultPrepareEdgeTemporalStore) PrepareEdgeStmt(context.Context) (*sql.S
 // surfaces to the caller. A significant pair with both representatives present
 // is queued so the function does not short-circuit before the prepare.
 func TestWriteTemporalEdgesPrepareStmtError(t *testing.T) {
+	t.Parallel()
 	h := &harness{
 		ctx:  context.Background(),
 		idx:  &faultPrepareEdgeTemporalStore{Adapter: newOpenAdapter(t)},
@@ -95,6 +99,7 @@ func TestWriteTemporalEdgesPrepareStmtError(t *testing.T) {
 // first directed edge fails to execute and the wrapped error returns with the
 // partial written count.
 func TestWriteTemporalPairExecError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
@@ -117,6 +122,7 @@ func TestWriteTemporalPairExecError(t *testing.T) {
 // TestTemporalPairWithAFileThatDeclaresNothing: a file with no symbols gets
 // no representative, and a pair missing one writes no link.
 func TestTemporalPairWithAFileThatDeclaresNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter := newOpenAdapter(t)
 	if _, err := adapter.WriteFile(ctx, &model.File{Path: "lib/empty.rb", Language: "ruby", Hash: "h"}); err != nil {

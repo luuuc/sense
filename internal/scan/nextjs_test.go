@@ -12,6 +12,7 @@ const nextRouteFile = "import { withAuth } from '@/lib/auth'\nimport { listItems
 // From a library function to the page that requests the route running it, and
 // back again when the route changes and the page does not.
 func TestNextPageReachesTheLibraryThroughItsRoute(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"tsconfig.json":           `{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["./*"]}}}`,

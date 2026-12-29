@@ -8,6 +8,7 @@ import (
 )
 
 func TestPrintPhaseBreakdown(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	phases := PhaseTiming{
 		Walk:              300 * time.Millisecond,
@@ -33,6 +34,7 @@ func TestPrintPhaseBreakdown(t *testing.T) {
 }
 
 func TestPrintPhaseBreakdownWithEmbeddings(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	phases := PhaseTiming{
 		Walk:  500 * time.Millisecond,
@@ -47,6 +49,7 @@ func TestPrintPhaseBreakdownWithEmbeddings(t *testing.T) {
 }
 
 func TestPrintPhaseBreakdownZeroTotal(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	printPhaseBreakdown(&buf, 0, PhaseTiming{Walk: time.Millisecond})
 	out := buf.String()
@@ -56,6 +59,7 @@ func TestPrintPhaseBreakdownZeroTotal(t *testing.T) {
 }
 
 func TestSnippetForLineEdgeCases(t *testing.T) {
+	t.Parallel()
 	source := []byte("line one\nline two\nline three\n")
 
 	if got := snippetForLine(source, 0); got != "" {
@@ -69,5 +73,27 @@ func TestSnippetForLineEdgeCases(t *testing.T) {
 	}
 	if got := snippetForLine(source, 2); got != "line two" {
 		t.Errorf("line 2 = %q, want %q", got, "line two")
+	}
+}
+
+func TestSnippetForLineCutsALongLine(t *testing.T) {
+	t.Parallel()
+	source := []byte("short\n" + strings.Repeat("x", snippetMaxBytes+50) + "\n")
+	if got := snippetForLine(source, 2); got != strings.Repeat("x", snippetMaxBytes) {
+		t.Errorf("line 2 is %d bytes, want the first %d", len(got), snippetMaxBytes)
+	}
+}
+
+func TestScanSummaryBreaksDownASlowScan(t *testing.T) {
+	t.Parallel()
+	phases := PhaseTiming{Walk: time.Second}
+	var slow, fast bytes.Buffer
+	printScanSummary(&slow, Options{}, &Result{}, 2*time.Second, phases)
+	printScanSummary(&fast, Options{}, &Result{}, time.Second, phases)
+	if !strings.Contains(slow.String(), "walk") {
+		t.Errorf("a 2 s scan prints no phases: %q", slow.String())
+	}
+	if strings.Contains(fast.String(), "walk") {
+		t.Errorf("a 1 s scan prints phases: %q", fast.String())
 	}
 }

@@ -498,9 +498,16 @@ func TestRetentionCarrierSetCapTrips(t *testing.T) {
 	}
 	fix := newFixtureDB(t)
 	subject := fix.addSymbol(t, "WideSubject")
-	for i := 0; i < 2100; i++ { // > retentionMaxCarriers (2000)
-		c := fix.addSymbol(t, fmt.Sprintf("WideCarrier%04d", i))
-		fix.addEdge(t, c, subject, model.EdgeComposes, 0.9)
+	// One transaction: a commit per row took most of the test's time.
+	err := fix.adapter.InTx(context.Background(), func() error {
+		for i := 0; i < 2100; i++ { // > retentionMaxCarriers (2000)
+			c := fix.addSymbol(t, fmt.Sprintf("WideCarrier%04d", i))
+			fix.addEdge(t, c, subject, model.EdgeComposes, 0.9)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	res := computeRetention(t, fix, subject)

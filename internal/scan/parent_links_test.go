@@ -124,6 +124,7 @@ func (s *Store) Write(v int) {
 // a sibling file of its receiver type must carry a parent link after a
 // full scan (kvstore.go vs kvstore_txn.go — the core Go idiom).
 func TestCrossFileMethodParentResolves(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 	writeFile(t, filepath.Join(root, "kvstore_txn.go"), storeTxnSrc)
@@ -148,6 +149,7 @@ func TestCrossFileMethodParentResolves(t *testing.T) {
 // method's file, and writeLinks's parent pass must restore it in
 // the same run.
 func TestCrossFileParentSurvivesIncrementalRescan(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 	writeFile(t, filepath.Join(root, "kvstore_txn.go"), storeTxnSrc)
@@ -174,6 +176,7 @@ func (s *Store) Clear() {
 // When the parent's file arrives later, the update links the untouched child:
 // its file names the type that appeared.
 func TestParentFileAddedIncrementallyLinksItsChildren(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore_txn.go"), storeTxnSrc)
 
@@ -196,6 +199,7 @@ func TestParentFileAddedIncrementallyLinksItsChildren(t *testing.T) {
 // path: deleting the type's file must not trip the parent_id foreign key,
 // and surviving children end up detached.
 func TestRemoveStaleParentFileDetachesChildren(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 	writeFile(t, filepath.Join(root, "kvstore_txn.go"), storeTxnSrc)
@@ -221,6 +225,7 @@ func TestRemoveStaleParentFileDetachesChildren(t *testing.T) {
 // TestRemovedFileDetachesChildrenIncremental drives the removeDeleted
 // path with the same shape.
 func TestRemovedFileDetachesChildrenIncremental(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 	writeFile(t, filepath.Join(root, "kvstore_txn.go"), storeTxnSrc)
@@ -242,6 +247,7 @@ func TestRemovedFileDetachesChildrenIncremental(t *testing.T) {
 // type; the method binds to the lexicographically smallest path in every
 // fresh scan.
 func TestParentChoiceDeterministicAcrossDuplicateDeclarations(t *testing.T) {
+	t.Parallel()
 	const twinA = `package git
 
 type Blob struct {
@@ -278,6 +284,7 @@ func (b *Blob) Name() string {
 // TestSatisfyCountsMethodsAcrossFiles is the mvcc.KV shape: satisfaction
 // must see a method set that spans files, in the same scan that links it.
 func TestSatisfyCountsMethodsAcrossFiles(t *testing.T) {
+	t.Parallel()
 	const ifaceSrc = `package mvcc
 
 type KV interface {
@@ -319,6 +326,7 @@ type KV interface {
 // stamps parent_linkage, a plain rescan preserves it, and an index
 // stripped of the stamp is only re-stamped by a rebuild.
 func TestScanStampsParentLinkageMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 

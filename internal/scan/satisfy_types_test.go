@@ -7,6 +7,7 @@ import (
 )
 
 func TestMethodTypes(t *testing.T) {
+	t.Parallel()
 	aliases := map[string]bool{"Options": true}
 	for snippet, want := range map[string]string{
 		"GetByID(ctx context.Context, tenantID uint64, id string) (*types.Model, error)":            "Context,uint64,string,->*Model,error,",
@@ -41,6 +42,7 @@ func TestMethodTypes(t *testing.T) {
 // Two storage types answer GetByID with three parameters and two results each.
 // Only one of them can stand behind an interface that returns a model.
 func TestSatisfyComparesTypes(t *testing.T) {
+	t.Parallel()
 	pid := func(i int64) *int64 { return &i }
 	method := func(id, parent int64, name, snippet string) model.Symbol {
 		return model.Symbol{ID: id, Name: name, Kind: model.KindMethod, FileID: 1, ParentID: pid(parent), Snippet: snippet}
@@ -70,6 +72,7 @@ func TestSatisfyComparesTypes(t *testing.T) {
 }
 
 func TestWhatIsCertainOfTwoMethods(t *testing.T) {
+	t.Parallel()
 	a := arity{params: 1, results: 1, known: true, types: "int,->error,"}
 	other := a
 	other.types = "string,->error,"

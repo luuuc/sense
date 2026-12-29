@@ -29,6 +29,7 @@ func (p panicRawExtractor) Extensions() []string { return []string{".panic"} }
 func (p panicRawExtractor) Tier() extract.Tier   { return extract.TierBasic }
 
 func TestSafeExtractPanic(t *testing.T) {
+	t.Parallel()
 	c := &collector{}
 	err := safeExtract(panicExtractor{}, nil, []byte("test"), "test.go", c)
 	if err == nil {
@@ -40,6 +41,7 @@ func TestSafeExtractPanic(t *testing.T) {
 }
 
 func TestSafeExtractRawPanic(t *testing.T) {
+	t.Parallel()
 	c := &collector{}
 	err := safeExtractRaw(panicRawExtractor{}, []byte("test"), "test.go", c)
 	if err == nil {

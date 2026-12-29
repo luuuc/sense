@@ -15,6 +15,7 @@ import (
 )
 
 func TestRunIncrementalUpdatesChangedFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Hello() {}\n")
 	writeFile(t, filepath.Join(root, "b.go"), "package a\n\nfunc World() {}\n")
@@ -75,6 +76,7 @@ func TestRunIncrementalUpdatesChangedFile(t *testing.T) {
 }
 
 func TestRunIncrementalRemovesDeletedFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Keep() {}\n")
 	writeFile(t, filepath.Join(root, "b.go"), "package a\n\nfunc Remove() {}\n")
@@ -131,6 +133,7 @@ func TestRunIncrementalRemovesDeletedFile(t *testing.T) {
 }
 
 func TestRunIncrementalSkipsUnchangedHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Stable() {}\n")
 
@@ -174,6 +177,7 @@ func TestRunIncrementalSkipsUnchangedHash(t *testing.T) {
 }
 
 func TestRunIncrementalNilDefaults(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Hello() {}\n")
 
@@ -218,6 +222,7 @@ func TestRunIncrementalNilDefaults(t *testing.T) {
 var _ = sql.ErrNoRows
 
 func TestRunIncremental_ChangedFileDeletedFromDisk(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Keep() {}\n")
 	writeFile(t, filepath.Join(root, "b.go"), "package a\n\nfunc Gone() {}\n")
@@ -271,6 +276,7 @@ func TestRunIncremental_ChangedFileDeletedFromDisk(t *testing.T) {
 // A live update that cannot record the names a file uses stops there: written
 // anyway, the file would not be read again and what it uses would read as dead.
 func TestRunIncrementalStopsWhenNamesCannotBeRecorded(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.py"), "def hello():\n    pass\n")
 	ctx := context.Background()

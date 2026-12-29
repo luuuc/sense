@@ -65,6 +65,7 @@ func copyFile(t *testing.T, src, dst string) {
 // with a newer mtime but the same content. One scan must clear that drift
 // without re-parsing anything (issue #355).
 func TestScanClearsStaleCopiedIndexInFreshCheckout(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	src := t.TempDir()
 	writeFile(t, filepath.Join(src, "a.go"), "package a\n\nfunc Hello() {}\n")
@@ -98,6 +99,7 @@ func TestScanClearsStaleCopiedIndexInFreshCheckout(t *testing.T) {
 // A live update skips an
 // unchanged file the same way, and must also clear its drift.
 func TestRunIncrementalClearsStaleUnchangedFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Hello() {}\n")

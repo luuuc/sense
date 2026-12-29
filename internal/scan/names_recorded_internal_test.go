@@ -29,6 +29,7 @@ func (f *faultMetaStore) WriteMeta(ctx context.Context, key, value string) error
 // queue: with the hash stored, no scan would read the file again and what it
 // uses would read as dead for good.
 func TestNoFileIsWrittenWhenItsNamesAreNot(t *testing.T) {
+	t.Parallel()
 	const python = "import x\n\n@x.route('/')\ndef page():\n    return other_page()\n"
 	for _, key := range []string{mentionedNamesKey("python"), pythonDecoratedMetaKey, namesRecordedMetaKey} {
 		t.Run(key, func(t *testing.T) {

@@ -813,3 +813,18 @@ def run(self):
 		t.Fatal("_clone must not type the local as QuerySet")
 	}
 }
+
+// Only a name, a manager attribute or a builder call can be a QuerySet. An
+// element of a list is none of them, whatever is called on it.
+func TestSubscriptReceiverIsNotAQuerySet(t *testing.T) {
+	r := parse(t, `
+def run(xs):
+    xs[0].filter(a=1)
+`)
+	if findEdge(r, "run", "xs[0].filter", "calls") == nil {
+		t.Errorf("want the call as written, xs[0].filter; edges = %+v", r.edges)
+	}
+	if findEdge(r, "run", "QuerySet.filter", "calls") != nil {
+		t.Error("a list element was typed QuerySet")
+	}
+}

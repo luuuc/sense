@@ -12,6 +12,7 @@ import (
 )
 
 func TestIsGeneratedSource(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		src  string
@@ -125,6 +126,7 @@ func (f *faultDeleteStore) DeleteFile(context.Context, string) error {
 }
 
 func TestEvictionDeleteFailureStopsTheUpdate(t *testing.T) {
+	t.Parallel()
 	// A generated file that cannot be evicted fails the update before anything
 	// is written, and does not count as removed.
 	dir := t.TempDir()
@@ -161,6 +163,7 @@ func TestEvictionDeleteFailureStopsTheUpdate(t *testing.T) {
 }
 
 func TestGeneratedCheckRunsBeforeHashSkip(t *testing.T) {
+	t.Parallel()
 	// The upgrade path depends on this ordering: a pre-hygiene index holds
 	// generated rows whose content hash will NOT change on rescan, so the
 	// hash-skip would keep them as cached rows forever. parseFileCore must

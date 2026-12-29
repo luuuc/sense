@@ -8,6 +8,7 @@ import (
 )
 
 func TestWarningCollector_GroupedFormat(t *testing.T) {
+	t.Parallel()
 	wc := newWarningCollector()
 
 	wc.add(warnParseFailed, "vendor/legacy.js (syntax error at line 42)")
@@ -48,6 +49,7 @@ func TestWarningCollector_GroupedFormat(t *testing.T) {
 }
 
 func TestWarningCollector_WriteLog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	wc := newWarningCollector()
 
@@ -75,6 +77,7 @@ func TestWarningCollector_WriteLog(t *testing.T) {
 }
 
 func TestWarningCollector_ZeroWarnings_NoLogFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	wc := newWarningCollector()
 
@@ -89,6 +92,7 @@ func TestWarningCollector_ZeroWarnings_NoLogFile(t *testing.T) {
 }
 
 func TestWarningCollector_OverwritesStaleLog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "warnings.log")
 	if err := os.WriteFile(path, []byte("stale content"), 0o644); err != nil {

@@ -124,6 +124,7 @@ func mustScan(t *testing.T, root string) {
 // edited tree would: no renamed-away method, no removed call, no duplicated
 // file-level edge.
 func TestRescanMatchesFreshScan(t *testing.T) {
+	t.Parallel()
 	edited := t.TempDir()
 	writeTree(t, edited, billingFixture)
 	mustScan(t, edited)
@@ -148,6 +149,7 @@ func TestRescanMatchesFreshScan(t *testing.T) {
 // The incremental path (sense mcp, sense scan --watch) must replace a changed
 // file's rows the same way.
 func TestIncrementalRescanMatchesFreshScan(t *testing.T) {
+	t.Parallel()
 	edited := t.TempDir()
 	writeTree(t, edited, billingFixture)
 	mustScan(t, edited)
@@ -187,6 +189,7 @@ func TestIncrementalRescanMatchesFreshScan(t *testing.T) {
 // would lose their edges until those files change. Once the file is fixed,
 // the symbol keeps its id and its callers.
 func TestBrokenSaveKeepsSymbolsAndCallers(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, billingFixture)
 	mustScan(t, root)
@@ -218,6 +221,7 @@ func TestBrokenSaveKeepsSymbolsAndCallers(t *testing.T) {
 // index built by an older binary (rescans that kept removed code) from one
 // that is clean.
 func TestFullScanStampsStalePruning(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, billingFixture)
 	mustScan(t, root)

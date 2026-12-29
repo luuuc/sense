@@ -9,6 +9,7 @@ import (
 )
 
 func TestParseGitLogOutput(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`abc123def456abc123def456abc123def456abcd
 internal/scan/scan.go
 internal/model/edge.go
@@ -38,6 +39,7 @@ internal/blast/engine.go
 }
 
 func TestParseGitLogOutputEmpty(t *testing.T) {
+	t.Parallel()
 	commits := parseGitLogOutput([]byte{})
 	if len(commits) != 0 {
 		t.Errorf("expected 0 commits from empty input, got %d", len(commits))
@@ -45,6 +47,7 @@ func TestParseGitLogOutputEmpty(t *testing.T) {
 }
 
 func TestParseGitLogOutputNoFiles(t *testing.T) {
+	t.Parallel()
 	raw := []byte("abc123def456abc123def456abc123def456abcd\n\n")
 	commits := parseGitLogOutput(raw)
 	if len(commits) != 0 {
@@ -53,6 +56,7 @@ func TestParseGitLogOutputNoFiles(t *testing.T) {
 }
 
 func TestIsHexString(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want bool
@@ -71,6 +75,7 @@ func TestIsHexString(t *testing.T) {
 }
 
 func TestMakePairKey(t *testing.T) {
+	t.Parallel()
 	k1 := makePairKey("b.rb", "a.rb")
 	k2 := makePairKey("a.rb", "b.rb")
 	if k1 != k2 {
@@ -82,6 +87,7 @@ func TestMakePairKey(t *testing.T) {
 }
 
 func TestCountCoChanges(t *testing.T) {
+	t.Parallel()
 	indexed := map[string]bool{
 		"pkg/a/file.go":  true,
 		"pkg/b/file.go":  true,
@@ -125,6 +131,7 @@ func TestCountCoChanges(t *testing.T) {
 }
 
 func TestCountCoChangesUnindexedFilesIgnored(t *testing.T) {
+	t.Parallel()
 	indexed := map[string]bool{"a/x.go": true}
 	commits := [][]string{
 		{"a/x.go", "b/untracked.go"},
@@ -139,6 +146,7 @@ func TestCountCoChangesUnindexedFilesIgnored(t *testing.T) {
 }
 
 func TestPickRepresentative(t *testing.T) {
+	t.Parallel()
 	t.Run("prefers class over function", func(t *testing.T) {
 		symbols := []model.Symbol{
 			{ID: 1, Name: "helper", Kind: "function"},
@@ -203,6 +211,7 @@ func TestPickRepresentative(t *testing.T) {
 }
 
 func TestCountCoChangesStrength(t *testing.T) {
+	t.Parallel()
 	indexed := map[string]bool{
 		"a/x.go": true,
 		"b/y.go": true,
@@ -233,6 +242,7 @@ func TestCountCoChangesStrength(t *testing.T) {
 }
 
 func TestCountCoChangesMinThresholdFiltering(t *testing.T) {
+	t.Parallel()
 	indexed := map[string]bool{
 		"a/x.go": true,
 		"b/y.go": true,
@@ -274,6 +284,7 @@ func TestCountCoChangesMinThresholdFiltering(t *testing.T) {
 // A commit that touches every file, as a one-commit clone does, pairs none of
 // them: no pair of files that changed once can co-change three times.
 func TestCountCoChangesLeavesOutFilesThatRarelyChange(t *testing.T) {
+	t.Parallel()
 	indexed := map[string]bool{"a/x.go": true, "b/y.go": true, "c/z.go": true, "d/w.go": true}
 	everything := []string{"a/x.go", "b/y.go", "c/z.go", "d/w.go"}
 	commits := [][]string{everything, {"a/x.go", "b/y.go"}, {"a/x.go", "b/y.go"}}
@@ -289,6 +300,7 @@ func TestCountCoChangesLeavesOutFilesThatRarelyChange(t *testing.T) {
 }
 
 func TestCountCoChangesSkipsFilesOfOneDirectory(t *testing.T) {
+	t.Parallel()
 	indexed := map[string]bool{"a/x.go": true, "a/y.go": true}
 	commits := [][]string{
 		{"a/x.go", "a/y.go"},
@@ -303,6 +315,7 @@ func TestCountCoChangesSkipsFilesOfOneDirectory(t *testing.T) {
 }
 
 func TestSignificantPairsDropsPairsBelowTheThreshold(t *testing.T) {
+	t.Parallel()
 	often := makePairKey("a/x.go", "b/y.go")
 	rarely := makePairKey("a/x.go", "c/z.go")
 

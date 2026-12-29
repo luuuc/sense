@@ -70,6 +70,7 @@ func TestParseFileCoreSafeExtractRecoversPanic(t *testing.T) {
 // Tree-sitter gives no tree without a grammar it accepts. That is an error, not a
 // file that holds nothing.
 func TestAFileWithoutAParseTreeIsAnError(t *testing.T) {
+	t.Parallel()
 	parser := sitter.NewParser() // no language, as after a refused grammar
 	defer parser.Close()
 	source := []byte("package p\n")

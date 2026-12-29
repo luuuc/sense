@@ -9,6 +9,7 @@ import (
 )
 
 func TestBuildAncestry(t *testing.T) {
+	t.Parallel()
 	class := func(id, file int64, name string) model.SymbolRef {
 		return model.SymbolRef{ID: id, FileID: file, Qualified: name, Kind: model.KindClass, Language: "ruby", Path: []string{"", "a.rb", "b.rb", "c.rb"}[file]}
 	}

@@ -47,6 +47,7 @@ func readMetric(t *testing.T, dbPath, key string) int {
 // from source, while the lifetime metrics survive. A plain rescan (which skips
 // unchanged files) is run first as the baseline the rebuild departs from.
 func TestScanRebuildRegeneratesAndPreservesMetrics(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "lib.go"), "package main\n\nfunc Helper() int { return 1 }\n")
 	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc Run() int { return Helper() }\n")

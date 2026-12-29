@@ -34,6 +34,7 @@ func modHarness(t *testing.T, root string, patterns ...string) *harness {
 }
 
 func TestCollectGoModulesRootAndNested(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"go.mod":         "module code.gitea.io/gitea\n\ngo 1.22\n",
@@ -58,6 +59,7 @@ func TestCollectGoModulesRootAndNested(t *testing.T) {
 }
 
 func TestCollectGoModulesRespectsIgnoreMatcher(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"go.mod":                   "module real/app\n",
@@ -74,6 +76,7 @@ func TestCollectGoModulesRespectsIgnoreMatcher(t *testing.T) {
 }
 
 func TestCollectGoModulesSkipsSymlinksAndUnreadable(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -102,6 +105,7 @@ func TestCollectGoModulesSkipsSymlinksAndUnreadable(t *testing.T) {
 }
 
 func TestCollectGoModulesCancelledContext(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"go.mod": "module real/app\n", "sub/keep.go": "package sub\n"})
 	h := modHarness(t, root)
@@ -114,6 +118,7 @@ func TestCollectGoModulesCancelledContext(t *testing.T) {
 }
 
 func TestGoModModulePath(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"module foo/bar\n":             "foo/bar",
 		"// c\n\nmodule\tfoo/tabbed\n": "foo/tabbed",

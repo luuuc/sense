@@ -17,6 +17,7 @@ import (
 )
 
 func TestNamesAreFoundHoweverTheyAreWritten(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, qualified, file, text string
 		want                        bool
@@ -56,6 +57,7 @@ func TestNamesAreFoundHoweverTheyAreWritten(t *testing.T) {
 // a name the text does not hold needs a word for it in addImplied, or the link is
 // lost for good when the symbol goes away and comes back.
 func TestEveryLinkIsFoundFromTheTextOfItsFile(t *testing.T) {
+	t.Parallel()
 	const root = "../extract/testdata"
 	links := 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -91,6 +93,7 @@ func TestEveryLinkIsFoundFromTheTextOfItsFile(t *testing.T) {
 }
 
 func TestNamelessSymbolsAreNotSearched(t *testing.T) {
+	t.Parallel()
 	names := newNameSet()
 	names.add("==")
 	if len(names.exact) != 0 || foldName("s") != "s" || foldName("Controller") != "controller" {
@@ -122,6 +125,7 @@ func relinkedBy(t *testing.T, before, after map[string]string) []string {
 }
 
 func TestOnlyFilesAChangeCanAffectAreRelinked(t *testing.T) {
+	t.Parallel()
 	ruby := map[string]string{
 		"base.rb":   "class Base\n  def go\n  end\nend\n",
 		"other.rb":  "class Other\n  def go\n  end\nend\n",
@@ -271,6 +275,7 @@ func (f *faultLinkingStore) SetFileHashes(ctx context.Context, hashes map[int64]
 // An update that cannot work out or mark what it is about to touch must stop
 // before it writes, and one that cannot finish must say so.
 func TestUpdateStopsWhenItCannotTrackItsFiles(t *testing.T) {
+	t.Parallel()
 	for _, call := range []string{"FileHashMap", "DeclaredSymbols", "TypeLinks", "FilesLinkedTo",
 		"SymbolRefs", "EdgesOfKind", "MarkUnlinked", "WriteFile", "SetFileHashes"} {
 		t.Run(call, func(t *testing.T) {
@@ -317,6 +322,7 @@ func (f *failsLaterStore) SymbolRefs(ctx context.Context) ([]model.SymbolRef, er
 // below it are looked up a second time, from the text of the files naming it. If
 // that fails, so must the update, or files that use them keep their old links.
 func TestUpdateStopsWhenItCannotFindTheSubclassesOfANewBase(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSource(t, dir, "sub.rb", "class Sub < Base\nend\n")
 	writeSource(t, dir, "user.rb", "Sub.new.ship\n")
@@ -336,6 +342,7 @@ func TestUpdateStopsWhenItCannotFindTheSubclassesOfANewBase(t *testing.T) {
 // A class that moves keeps its name, so only the files linked to it, or to a
 // same-named method it now comes before, can change. The word itself is common.
 func TestMovingAClassRelinksOnlyTheFilesLinkedToIt(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	call := func(class, receiver string) string {
 		return "class " + class + "\n  def run(x)\n    " + receiver + ".title\n  end\nend\n"
@@ -430,6 +437,7 @@ func (f *faultLinkingStore) PrepareEmbeddingTextStmt(ctx context.Context) (*sql.
 // cannot be found or dropped, the update fails and its files stay unfinished.
 // Likewise no embedding is stored without a record of its text.
 func TestOutdatedEmbeddingsAreNeverKeptSilently(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	drop, embedAll := (*harness).dropOutdatedEmbeddings, (*harness).embedSymbols
 	for _, tc := range []struct {
@@ -479,6 +487,7 @@ func TestOutdatedEmbeddingsAreNeverKeptSilently(t *testing.T) {
 // the same. The files that use the class follow, also in an index from a version
 // that kept no references, where they are parsed again.
 func TestUsersOfAClassFollowItsNewBase(t *testing.T) {
+	t.Parallel()
 	before := map[string]string{
 		"shop.rb":  "module Shop\n  class Order\n    def ship\n    end\n  end\nend\n",
 		"store.rb": "module Store\n  class Order\n    def ship\n    end\n  end\nend\n",
@@ -513,6 +522,7 @@ func TestUsersOfAClassFollowItsNewBase(t *testing.T) {
 // A user of the class whose links cannot be written stays marked, or the next
 // update finds its text unchanged and never links it again.
 func TestAUserThatCannotFollowANewBaseIsLeftForTheNextUpdate(t *testing.T) {
+	t.Parallel()
 	dir, idx := scanned(t, map[string]string{
 		"shop.rb":  "module Shop\n  class Order\n    def ship\n    end\n  end\nend\n",
 		"store.rb": "module Store\n  class Order\n    def ship\n    end\n  end\nend\n",

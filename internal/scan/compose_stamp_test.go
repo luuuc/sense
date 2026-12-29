@@ -17,6 +17,7 @@ import (
 // scan — a plain rescan of unchanged files re-extracts nothing and must not
 // claim healed.
 func TestScanStampsComposesGoMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 
@@ -67,6 +68,7 @@ func TestScanStampsComposesGoMeta(t *testing.T) {
 // time.Time) persists NO edge — unresolved targets drop at resolve rather
 // than anchoring noise.
 func TestGoComposesEdgePersists(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "customer.go"), `package shop
 

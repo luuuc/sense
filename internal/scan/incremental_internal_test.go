@@ -19,6 +19,7 @@ import (
 // resolveAndWriteEdges from short-circuiting on an empty buffer, so the closed
 // index actually fails the symbol load.
 func TestDeriveIncrementalResolveError(t *testing.T) {
+	t.Parallel()
 	h := &harness{
 		ctx:          context.Background(),
 		idx:          newClosedAdapter(t),
@@ -65,6 +66,7 @@ func (f *faultPassStore) Query(ctx context.Context, filter index.Filter) ([]mode
 // A live update runs every link pass, and stops at the first that fails, so its
 // files stay marked as unfinished.
 func TestDeriveIncrementalStopsAtTheFailingPass(t *testing.T) {
+	t.Parallel()
 	for _, pass := range []string{"expand mixins", "satisfy", "associate tests"} {
 		t.Run(pass, func(t *testing.T) {
 			adapter := openIndex(t, t.TempDir())
@@ -84,6 +86,7 @@ func TestDeriveIncrementalStopsAtTheFailingPass(t *testing.T) {
 // A failure while the macro links are rebuilt must leave the old ones in place:
 // the pass deletes them first.
 func TestExpandMixinsFailureKeepsTheOldLinks(t *testing.T) {
+	t.Parallel()
 	for name, breakIt := range map[string]string{
 		"deleting": `CREATE TRIGGER refuse BEFORE DELETE ON sense_edges BEGIN SELECT RAISE(ABORT, 'refused'); END`,
 		"reading":  `ALTER TABLE sense_symbols RENAME COLUMN qualified TO other`,
@@ -114,6 +117,7 @@ func TestExpandMixinsFailureKeepsTheOldLinks(t *testing.T) {
 }
 
 func TestAMacroLinksModelsToClassesOnly(t *testing.T) {
+	t.Parallel()
 	for qualified, want := range map[string]bool{
 		"Attachment":                       true,
 		"Acts::Attachment":                 true,

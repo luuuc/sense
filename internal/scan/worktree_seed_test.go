@@ -54,6 +54,7 @@ func symbolCount(t *testing.T, root string) int {
 // The first scan in a linked worktree starts from a copy of the main
 // checkout's index: nothing is re-parsed and no file reads as stale.
 func TestFirstScanInWorktreeCopiesMainIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRoot, wt := mainWithWorktree(t)
 	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
@@ -78,6 +79,7 @@ func TestFirstScanInWorktreeCopiesMainIndex(t *testing.T) {
 // A file that differs on the worktree's branch is re-parsed; the rest of
 // the copy is kept.
 func TestFirstScanInWorktreeReparsesBranchChanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRoot, wt := mainWithWorktree(t)
 	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
@@ -97,6 +99,7 @@ func TestFirstScanInWorktreeReparsesBranchChanges(t *testing.T) {
 // With no index in the main checkout there is nothing to copy: the first
 // scan builds the index from source, as before.
 func TestFirstScanInWorktreeWithoutMainIndexScansFully(t *testing.T) {
+	t.Parallel()
 	_, wt := mainWithWorktree(t)
 	res, err := scan.Run(context.Background(), quietOpts(wt))
 	if err != nil {
@@ -110,6 +113,7 @@ func TestFirstScanInWorktreeWithoutMainIndexScansFully(t *testing.T) {
 // Nothing is copied over an index that already exists, nor outside a
 // linked worktree (the main checkout itself, a folder that is not git).
 func TestSeedFromMainWorktreeSkipsWhenNotApplicable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRoot, wt := mainWithWorktree(t)
 	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
@@ -132,6 +136,7 @@ func TestSeedFromMainWorktreeSkipsWhenNotApplicable(t *testing.T) {
 // A main index that cannot be read is not copied, and the failed copy
 // leaves nothing behind that a later scan could mistake for an index.
 func TestSeedFromMainWorktreeLeavesNothingOnFailedCopy(t *testing.T) {
+	t.Parallel()
 	mainRoot, wt := mainWithWorktree(t)
 	writeFile(t, filepath.Join(mainRoot, ".sense", "index.db"), "not a database")
 
@@ -148,6 +153,7 @@ func TestSeedFromMainWorktreeLeavesNothingOnFailedCopy(t *testing.T) {
 // When the worktree's .sense folder cannot be created (a file sits at that
 // path), nothing is copied.
 func TestSeedFromMainWorktreeSkipsWhenSenseDirBlocked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRoot, wt := mainWithWorktree(t)
 	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
@@ -163,6 +169,7 @@ func TestSeedFromMainWorktreeSkipsWhenSenseDirBlocked(t *testing.T) {
 // it must not claim full cross-file linkage: a main index without the
 // parent_linkage stamp hands a worktree index without it.
 func TestFirstScanFromCopyDoesNotStampFullLinkage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRoot, wt := mainWithWorktree(t)
 	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
@@ -193,6 +200,7 @@ func TestFirstScanFromCopyDoesNotStampFullLinkage(t *testing.T) {
 // Sessions that start together in a fresh worktree end up with one whole copy:
 // one of them makes it, the others wait for it.
 func TestSeedFromMainWorktreeByManySessionsAtOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRoot, wt := mainWithWorktree(t)
 	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {
@@ -224,6 +232,7 @@ func TestSeedFromMainWorktreeByManySessionsAtOnce(t *testing.T) {
 
 // Git prints the folders one per line, so a space in the path is part of it.
 func TestSeedFromMainWorktreeWithSpaceInMainPath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRoot, wt := mainWithWorktree(t)
 	spaced := filepath.Join(t.TempDir(), "main checkout")
@@ -245,6 +254,7 @@ func TestSeedFromMainWorktreeWithSpaceInMainPath(t *testing.T) {
 
 // Without the lock another session could be copying too, so nothing is copied.
 func TestSeedFromMainWorktreeSkipsWithoutLock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRoot, wt := mainWithWorktree(t)
 	if _, err := scan.Run(ctx, quietOpts(mainRoot)); err != nil {

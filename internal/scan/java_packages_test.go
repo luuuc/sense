@@ -30,6 +30,7 @@ var javaSameNames = map[string]string{
 // source says which a third one uses: one of them, short of certain. Inside a
 // module it is the module's own.
 func TestJavaClassTwoModulesHaveIsNotCertain(t *testing.T) {
+	t.Parallel()
 	const suite = "package shop;\npublic class Suite { public void prepare() { } }\n"
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
@@ -54,6 +55,7 @@ func certain(links []string) []string {
 }
 
 func TestJavaSameNamedClassesBindThroughImports(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaSameNames)
 	mustScan(t, root)
@@ -75,6 +77,7 @@ func TestJavaSameNamedClassesBindThroughImports(t *testing.T) {
 // A member's type is looked up with the imports of the file that declares it.
 // A class nobody imports is not the one the code means: Enum is Java's own.
 func TestJavaMemberTypesUseTheirOwnFilesImports(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaSameNames)
 	writeTree(t, root, map[string]string{
@@ -92,6 +95,7 @@ func TestJavaMemberTypesUseTheirOwnFilesImports(t *testing.T) {
 }
 
 func TestJavaLinksFollowAnImportsEdit(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaSameNames)
 	mustScan(t, root)
@@ -108,6 +112,7 @@ func TestJavaLinksFollowAnImportsEdit(t *testing.T) {
 // An interface has the methods of those it extends, at any height, and
 // `new Shelf()` is a call to the Shelf the file imports.
 func TestJavaInterfacesInheritAndCreationsFollowImports(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaSameNames)
 	writeTree(t, root, map[string]string{
@@ -135,6 +140,7 @@ func TestJavaInterfacesInheritAndCreationsFollowImports(t *testing.T) {
 // and through a static import or `import Outer.*`. Written with its outer class it is that one or
 // none: every library has a Builder.
 func TestJavaNestedClassesAreFoundTheWayJavaDoes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"src/main/java/shop/Request.java":   "package shop;\npublic class Request { public static class Builder { } }\n",
@@ -174,6 +180,7 @@ func TestJavaNestedClassesAreFoundTheWayJavaDoes(t *testing.T) {
 // A call on a value of a library's type is the library's. No class here has
 // it, whatever methods of that name the repo declares.
 func TestJavaCallsOnLibraryTypesGetNoLink(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"src/main/java/shop/Builder.java": "package shop;\npublic class Builder { public static Builder create(String s) { return null; } public void close() { } }\n",
@@ -188,6 +195,7 @@ func TestJavaCallsOnLibraryTypesGetNoLink(t *testing.T) {
 // A nested class may extend a class the class around it inherits. It has that
 // class as its parent, and a method it does not declare is found there.
 func TestJavaNestedClassExtendsWhatItsOuterInherits(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"src/main/java/shop/Base.java":  "package shop;\npublic class Base { public static class Inner { void run() { } } }\n",
@@ -206,6 +214,7 @@ func TestJavaNestedClassExtendsWhatItsOuterInherits(t *testing.T) {
 // The entity a repository is written with is found like any other class: by
 // import, and never by its name alone.
 func TestJavaRepositoriesReachTheirEntity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"src/main/java/shop/sql/Order.java":      "package shop.sql;\nimport java.util.Set;\npublic class Order { @OneToMany private Set<Line> lines; }\n",
@@ -255,6 +264,7 @@ func linksOf(t *testing.T, root string, kinds ...string) []string {
 // A name brought in by `import static` belongs to the class the import names.
 // A library's is nobody's here, however many classes have a method called so.
 func TestJavaStaticImportsNameTheirClass(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"src/main/java/shop/Signer.java": "package shop;\npublic class Signer { public boolean verify(Object o) { return true; } }\n",

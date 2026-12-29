@@ -33,6 +33,7 @@ func newOpenAdapter(t *testing.T) *sqlite.Adapter {
 // prepared-statement build fails on a closed index, so the chunk write returns
 // the error instead of persisting a partial set of vectors.
 func TestWriteEmbeddingChunkPrepareStmtError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t)}
 	chunk := []sqlite.EmbedSymbol{{ID: 1, FileID: 1}}
 	vecs := [][]float32{make([]float32, embed.Dimensions)}
@@ -47,6 +48,7 @@ func TestWriteEmbeddingChunkPrepareStmtError(t *testing.T) {
 // drop every symbol's context. A closed index makes ContextForFile fail for
 // real.
 func TestBuildContextMapSkipsFileOnError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), warn: io.Discard}
 	syms := []sqlite.EmbedSymbol{
 		{ID: 1, FileID: 10},
@@ -63,6 +65,7 @@ func TestBuildContextMapSkipsFileOnError(t *testing.T) {
 // makes FilePathsByIDs error, so the snippets are left as-is and the function
 // returns without touching source files.
 func TestExtendMethodSnippetsFilePathsError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), warn: io.Discard}
 	syms := []sqlite.EmbedSymbol{
 		{ID: 1, FileID: 10, Kind: "function", Snippet: "func F()", LineStart: 1, LineEnd: 3},
@@ -80,6 +83,7 @@ func TestExtendMethodSnippetsFilePathsError(t *testing.T) {
 // id the path map does not resolve (the !ok continue). Both branches the
 // FilePaths-error early-return test cannot reach.
 func TestExtendMethodSnippetsReadsBodyAndSkipsUnknownFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	adapter := newOpenAdapter(t)
@@ -123,6 +127,7 @@ func (f *faultDeleteMetaStore) DeleteMeta(context.Context, string) error {
 // delete-meta failure (embed.go:169-171): the stale embeddings clear, then
 // deleting the old model meta fails, so the wrapped error surfaces.
 func TestMigrateEmbeddingModelDeleteMetaError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter := newOpenAdapter(t)
 	if err := adapter.WriteMeta(ctx, "embedding_model", "ancient-model-v0"); err != nil {
@@ -150,6 +155,7 @@ func (f *faultClearEmbeddingsStore) ClearEmbeddings(context.Context) error {
 // the binary's triggers the migration, but clearing the stale embeddings fails,
 // so the wrapped error surfaces and no migration is reported.
 func TestMigrateEmbeddingModelClearError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter := newOpenAdapter(t)
 	if err := adapter.WriteMeta(ctx, "embedding_model", "ancient-model-v0"); err != nil {
@@ -167,6 +173,7 @@ func TestMigrateEmbeddingModelClearError(t *testing.T) {
 
 // The order of embedding changes; which text belongs to which symbol must not.
 func TestShortestFirstKeepsEachSymbolWithItsText(t *testing.T) {
+	t.Parallel()
 	var syms []sqlite.EmbedSymbol
 	var inputs []embed.EmbedInput
 	for i, n := range []int{40, 3, 250, 3, 0, 97} {

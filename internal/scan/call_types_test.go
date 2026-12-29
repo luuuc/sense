@@ -28,6 +28,7 @@ func TestTypesOfCallsFollowEditsElsewhere(t *testing.T) {
 // Which of two modules' BoardService a third module means is not known, so
 // nothing is said of the type.
 func TestTypeOfACallThatTwoModulesHaveIsNotKept(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"core/src/main/java/shop/EntityService.java": "package shop;\npublic interface EntityService { void delete(); }\n",
 		"one/src/main/java/shop/BoardService.java":   "package shop;\npublic interface BoardService extends EntityService { }\n",

@@ -14,6 +14,7 @@ func writeFile(t *testing.T, path string, content string) {
 }
 
 func TestDetectFrameworksGemfile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "Gemfile"), `
 source "https://rubygems.org"
@@ -29,6 +30,7 @@ gem "puma"
 }
 
 func TestDetectFrameworksPackageJSON(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "package.json"), `{
   "dependencies": {
@@ -52,6 +54,7 @@ func TestDetectFrameworksPackageJSON(t *testing.T) {
 
 // "angular" is AngularJS, the framework before Angular.
 func TestDetectFrameworksAngular(t *testing.T) {
+	t.Parallel()
 	for pkg, want := range map[string]int{"@angular/core": 1, "angular": 0} {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "package.json"), `{"dependencies": {"`+pkg+`": "20.0.0"}}`)
@@ -62,6 +65,7 @@ func TestDetectFrameworksAngular(t *testing.T) {
 }
 
 func TestDetectFrameworksGoMod(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "go.mod"), `
 module example.com/myapp
@@ -78,6 +82,7 @@ require github.com/gin-gonic/gin v1.9.0
 }
 
 func TestDetectFrameworksRequirementsTxt(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "requirements.txt"), `
 Django>=4.0
@@ -92,6 +97,7 @@ celery
 }
 
 func TestDetectFrameworksPyprojectToml(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "pyproject.toml"), `
 [project]
@@ -105,6 +111,7 @@ dependencies = ["fastapi>=0.100", "uvicorn"]
 }
 
 func TestDetectFrameworksNoDependencyFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	fw := detectFrameworks(dir)
 	if len(fw) != 0 {
@@ -113,6 +120,7 @@ func TestDetectFrameworksNoDependencyFiles(t *testing.T) {
 }
 
 func TestDetectFrameworksNoDuplicates(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "requirements.txt"), "django\n")
 	writeFile(t, filepath.Join(dir, "pyproject.toml"), "dependencies = [\"django\"]\n")
@@ -130,6 +138,7 @@ func TestDetectFrameworksNoDuplicates(t *testing.T) {
 }
 
 func TestFrameworksJSON(t *testing.T) {
+	t.Parallel()
 	got := frameworksJSON([]string{"Rails", "React"})
 	want := `["Rails","React"]`
 	if got != want {
@@ -143,6 +152,7 @@ func TestFrameworksJSON(t *testing.T) {
 }
 
 func TestDetectFrameworksComposer(t *testing.T) {
+	t.Parallel()
 	for require, want := range map[string]int{
 		`"symfony/framework-bundle": "^7.0"`: 1,
 		`"symfony/console": "^7.0"`:          0,

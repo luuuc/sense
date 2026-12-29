@@ -10,6 +10,7 @@ import (
 )
 
 func TestReadFileLines(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sample.rb")
 	content := "line 1\nline 2\nline 3\nline 4\nline 5\n"
@@ -33,6 +34,7 @@ func TestReadFileLines(t *testing.T) {
 }
 
 func TestReadFileLinesNotFound(t *testing.T) {
+	t.Parallel()
 	_, err := readFileLines("/nonexistent/path.rb")
 	if err == nil {
 		t.Error("expected error for missing file")
@@ -40,6 +42,7 @@ func TestReadFileLinesNotFound(t *testing.T) {
 }
 
 func TestExtendMethodSnippets(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Write a source file with a multi-line method.

@@ -34,6 +34,7 @@ pub fn handle() {
 }
 
 func TestRustUsePathsBindAcrossTheWorkspace(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, cargoWorkspace)
 	mustScan(t, root)

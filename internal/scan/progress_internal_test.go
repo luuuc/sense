@@ -7,6 +7,7 @@ import (
 )
 
 func TestProgressRender(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &progress{
 		out:     &buf,
@@ -33,6 +34,7 @@ func TestProgressRender(t *testing.T) {
 }
 
 func TestProgressRenderEmptyPhase(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &progress{
 		out:     &buf,
@@ -47,6 +49,7 @@ func TestProgressRenderEmptyPhase(t *testing.T) {
 }
 
 func TestProgressRenderNoTotal(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &progress{
 		out:     &buf,
@@ -68,6 +71,7 @@ func TestProgressRenderNoTotal(t *testing.T) {
 }
 
 func TestProgressStartStop(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &progress{
 		out:     &buf,
@@ -88,6 +92,7 @@ func TestProgressStartStop(t *testing.T) {
 }
 
 func TestProgressClear(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &progress{
 		out:     &buf,

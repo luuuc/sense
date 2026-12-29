@@ -27,6 +27,7 @@ func (c *cancelOnPrepareStore) PrepareEdgeStmt(ctx context.Context) (*sql.Stmt, 
 // A send fans out to every handler's copy of its message. A failed write in
 // that fan-out must fail the resolve pass, not leave a send half-linked.
 func TestMediatorFanOutSurfacesAWriteFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSource(t, dir, "Api.cs", "class OrdersController {}\n")
 	adapter := openIndex(t, dir)

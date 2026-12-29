@@ -9,6 +9,7 @@ import (
 // When the Swift files cannot be listed, what is stored of them must stay:
 // written back without them, the table would forget every file.
 func TestSwiftFactsAreKeptWhenFilesCannotBeListed(t *testing.T) {
+	t.Parallel()
 	var warn bytes.Buffer
 	store := &tsMetaStore{meta: `{"a.swift":[{"t":"Screen","b":"UIViewController"}]}`, failLang: true}
 	h := tsHarness(store, &warn)

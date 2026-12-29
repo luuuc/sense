@@ -158,3 +158,22 @@ func f(xs []q.T) {
 		t.Errorf("index-expression selector = %+v, want raw text, no annotation", e)
 	}
 }
+
+// A grouped var block reaches collectVarDecl as a list of specs, not as specs.
+// Its names are not typed today, so the call keeps its written form.
+func TestGroupedVarBlockKeepsTheWrittenCall(t *testing.T) {
+	r := parse(t, `package p
+
+type Local struct{}
+
+func f() {
+	var (
+		a Local
+	)
+	a.Run()
+}
+`)
+	if e := findEdge(r, "p.f", "a.Run", "calls"); e == nil {
+		t.Errorf("want the call as written, a.Run; edges = %+v", r.edges)
+	}
+}

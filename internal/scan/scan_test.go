@@ -17,6 +17,7 @@ import (
 	"github.com/luuuc/sense/internal/index"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
@@ -32,6 +33,7 @@ func quietOpts(root string) scan.Options {
 }
 
 func TestScanCreatesIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	buildTree(t, root, []string{"a.go", "pkg/b.go", "pkg/sub/c.go"})
 
@@ -50,6 +52,7 @@ func TestScanCreatesIndex(t *testing.T) {
 }
 
 func TestScanSkipsDotPrefixedDirs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	buildTree(t, root, []string{
 		"main.go",
@@ -69,6 +72,7 @@ func TestScanSkipsDotPrefixedDirs(t *testing.T) {
 }
 
 func TestScanIsRerunnable(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	buildTree(t, root, []string{"a.go", "b.go"})
 
@@ -112,6 +116,7 @@ func TestScanIsRerunnable(t *testing.T) {
 }
 
 func TestScanSecondRunSkipsSetup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	buildTree(t, root, []string{"a.go"})
 	ctx := context.Background()
@@ -136,6 +141,7 @@ func TestScanSecondRunSkipsSetup(t *testing.T) {
 }
 
 func TestScanSchemaApplied(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	buildTree(t, root, []string{"a.go"})
 
@@ -167,6 +173,7 @@ func TestScanSchemaApplied(t *testing.T) {
 }
 
 func TestScanOutputFormat(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	buildTree(t, root, []string{"x.go", "y.go"})
 
@@ -189,6 +196,7 @@ func TestScanOutputFormat(t *testing.T) {
 }
 
 func TestScanRespectsCustomSense(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sense := t.TempDir() // deliberately outside root
 	buildTree(t, root, []string{"a.go"})
@@ -211,6 +219,7 @@ func TestScanRespectsCustomSense(t *testing.T) {
 }
 
 func TestScanErrorsOnInvalidRoot(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	notADir := filepath.Join(parent, "regular-file")
 	if err := os.WriteFile(notADir, []byte("not a directory"), 0o644); err != nil {
@@ -233,6 +242,7 @@ func TestScanErrorsOnInvalidRoot(t *testing.T) {
 // and at least one edge. This is what makes the pitch's acceptance
 // criterion meaningful.
 func TestScanWritesSymbols(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// One Go file covering: package-level function, const, struct,
@@ -351,6 +361,7 @@ end
 // were silently dropped. Now an inherits edge from child.rb →
 // base.rb's Base must resolve and land in sense_edges.
 func TestScanResolvesCrossFileEdges(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "base.rb"), "class Base\n  def hello\n  end\nend\n")
 	writeFile(t, filepath.Join(root, "child.rb"), "class Child < Base\n  def greet\n  end\nend\n")
@@ -416,6 +427,7 @@ func TestScanResolvesCrossFileEdges(t *testing.T) {
 // regression in Card 7 surfaces as a test change rather than a graph
 // drift.
 func TestScanResolvesAmbiguityByLowestID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Lexical order: a_base.rb visited first → lowest Base symbol id.
 	writeFile(t, filepath.Join(root, "a_base.rb"), "class Base\n  def a\n  end\nend\n")
@@ -479,6 +491,7 @@ func TestScanResolvesAmbiguityByLowestID(t *testing.T) {
 // for unresolved edges: the row is dropped from sense_edges and the
 // Result counts it under Unresolved.
 func TestScanDropsUnresolvedEdges(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "orphan.rb"), "class Orphan < NonExistent\nend\n")
 
@@ -532,6 +545,7 @@ func TestScanDropsUnresolvedEdges(t *testing.T) {
 // (extractor, resolver, scan write path) shows up as a test
 // failure rather than graph drift.
 func TestScanEdgeConfidenceFlowsEndToEnd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "greeter.rb"), `class Greeter
   def say
@@ -605,6 +619,7 @@ end
 // widget.go, sourced from a symbol in widget_test.go, with the
 // canonical 0.8 confidence.
 func TestScanEmitsTestsEdgesByFilenameConvention(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "widget.go"), `package widget
 
@@ -684,6 +699,7 @@ func TestNew(t *testing.T) {
 // cross-directory spec file (spec/models/user_spec.rb) produces tests
 // edges targeting the impl symbol in app/models/user.rb.
 func TestScanEmitsTestsEdgeByRailsMirrorTree(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "app", "models", "user.rb"), "class User\nend\n")
@@ -732,10 +748,42 @@ func TestScanEmitsTestsEdgeByRailsMirrorTree(t *testing.T) {
 	}
 }
 
+// A test file whose implementation holds no symbol has nothing to point at.
+// The pair beside it still gets its link.
+func TestScanWritesNoTestsEdgeToAFileWithoutSymbols(t *testing.T) {
+	t.Parallel()
+	repo := scantest.NewRepo(t, map[string]string{
+		"lib/empty.rb":      "# nothing here yet\n",
+		"lib/empty_test.rb": "class EmptyTest\n  def test_it\n  end\nend\n",
+		"lib/user.rb":       "class User\nend\n",
+		"lib/user_test.rb":  "class UserTest\n  def test_it\n  end\nend\n",
+	})
+	_, a := repo.Scan(scan.Options{})
+
+	rows, err := a.DB().Query(`SELECT s.qualified FROM sense_edges e
+		JOIN sense_symbols s ON s.id = e.target_id WHERE e.kind = 'tests'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var targets []string
+	for rows.Next() {
+		var q string
+		if err := rows.Scan(&q); err != nil {
+			t.Fatal(err)
+		}
+		targets = append(targets, q)
+	}
+	if len(targets) != 1 || targets[0] != "User" {
+		t.Errorf("tests edges point at %v, want only User", targets)
+	}
+}
+
 // TestScanEmitsTestsEdgeByKotlinMirrorTree pairs a Kotlin test with its
 // subject the JVM way, here with the Android layout that keeps Kotlin under
 // src/main/java: the scan keeps whichever mirror candidate the index holds.
 func TestScanEmitsTestsEdgeByKotlinMirrorTree(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "app", "src", "main", "java", "shop", "Order.kt"),
@@ -781,6 +829,7 @@ func TestScanEmitsTestsEdgeByKotlinMirrorTree(t *testing.T) {
 // TestScanTolerantOfInvalidSource proves a single unparseable file
 // doesn't abort the scan — just logs a warning and moves on.
 func TestScanTolerantOfInvalidSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "good.go"), "package good\n\nfunc Hello() {}\n")
 	// Broken Go file — tree-sitter still returns a tree with ERROR nodes,
@@ -825,6 +874,7 @@ func TestScanTolerantOfInvalidSource(t *testing.T) {
 // no file changes skips all files (hash match) and still produces the
 // same index state.
 func TestScan_IncrementalSkipsUnchanged(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc Hello() {}\n")
 
@@ -853,6 +903,7 @@ func TestScan_IncrementalSkipsUnchanged(t *testing.T) {
 // re-scans, and asserts no orphan rows in sense_symbols or sense_edges
 // pointing at the deleted file.
 func TestScan_DeletedFileCascade(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "base.rb"), "class Base\n  def hello\n  end\nend\n")
 	writeFile(t, filepath.Join(root, "child.rb"), "class Child < Base\n  def greet\n  end\nend\n")
@@ -920,6 +971,7 @@ func TestScan_DeletedFileCascade(t *testing.T) {
 // TestScan_IgnoreExcludesFiles confirms that .senseignore and config
 // ignore patterns exclude files from the scan.
 func TestScan_IgnoreExcludesFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "app.rb"), "class App\nend\n")
 	writeFile(t, filepath.Join(root, "vendor", "lib.rb"), "class Lib\nend\n")
@@ -957,6 +1009,7 @@ func TestScan_IgnoreExcludesFiles(t *testing.T) {
 // .senseignore after an initial scan causes that file to be removed from
 // the index on the next scan.
 func TestScan_SenseignoreRemovesFromIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "app.rb"), "class App\nend\n")
 	writeFile(t, filepath.Join(root, "extras", "lib.rb"), "class Lib\nend\n")
@@ -984,6 +1037,7 @@ func TestScan_SenseignoreRemovesFromIndex(t *testing.T) {
 // TestScan_SizeCapSkipsLargeFiles confirms that files above the
 // configured max_file_size_kb are not indexed.
 func TestScan_SizeCapSkipsLargeFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Create config with a tiny size cap (1 KB).
 	senseDir := filepath.Join(root, ".sense")
@@ -1027,6 +1081,7 @@ func TestScan_SizeCapSkipsLargeFiles(t *testing.T) {
 // TestScan_SecondScanIsFast is the acceptance criterion: a second
 // sense scan on an unchanged repo completes in under 1s.
 func TestScan_SecondScanIsFast(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Create a non-trivial fixture: 50 Go files with functions.
 	for i := 0; i < 50; i++ {
@@ -1060,6 +1115,7 @@ func TestScan_SecondScanIsFast(t *testing.T) {
 }
 
 func TestScanParallelDeterminism(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// Build a non-trivial tree with multiple languages so the parallel
@@ -1152,6 +1208,7 @@ func buildTree(t *testing.T, root string, files []string) {
 }
 
 func TestScan_AddSenseToGitignore(t *testing.T) {
+	t.Parallel()
 	t.Run("adds .sense/ when .gitignore exists without it", func(t *testing.T) {
 		root := t.TempDir()
 		writeFile(t, filepath.Join(root, "app.rb"), "class App; end\n")
@@ -1229,6 +1286,7 @@ func TestScan_AddSenseToGitignore(t *testing.T) {
 }
 
 func TestTemporalCouplingNoOpWithoutGit(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.rb"), "class A; end\n")
 	writeFile(t, filepath.Join(root, "sub", "b.rb"), "class B; end\n")
@@ -1269,6 +1327,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func TestScan_EmptyProject(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// No files at all — walkTree should handle len(entries)==0 gracefully.
 	res, err := scan.Run(context.Background(), quietOpts(root))
@@ -1287,6 +1346,7 @@ func TestScan_EmptyProject(t *testing.T) {
 }
 
 func TestScan_EmptyProjectNoSupportedFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "readme.txt"), "just a text file\n")
 	writeFile(t, filepath.Join(root, "data.csv"), "a,b,c\n1,2,3\n")
@@ -1304,6 +1364,7 @@ func TestScan_EmptyProjectNoSupportedFiles(t *testing.T) {
 }
 
 func TestScan_ContextCancelled(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for i := 0; i < 10; i++ {
 		writeFile(t, filepath.Join(root, "pkg", fmt.Sprintf("f%d.go", i)),
@@ -1324,6 +1385,7 @@ func TestScan_ContextCancelled(t *testing.T) {
 }
 
 func TestScan_QuietSuppressesWarningHint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "good.go"), "package a\n\nfunc Hello() {}\n")
 	writeFile(t, filepath.Join(root, "broken.go"), "package a\n\nfunc incompl")
@@ -1347,6 +1409,7 @@ func TestScan_QuietSuppressesWarningHint(t *testing.T) {
 }
 
 func TestScan_SatisfyInterfaces(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// Interface with two methods.
@@ -1412,6 +1475,7 @@ func (e *EnglishGreeter) Goodbye() string {
 }
 
 func TestScan_SatisfyInterfacesSkipsEmptyMethodInterface(t *testing.T) {
+	t.Parallel()
 	// A marker interface (no methods) must not produce an inherits edge
 	// from arbitrary structs — methodSetSatisfies returns true for the
 	// empty required set, so the empty-methods skip at satisfy.go:139 is
@@ -1512,6 +1576,7 @@ func TestScan_RunHonorsSENSEDIR(t *testing.T) {
 }
 
 func TestScan_RunSkipsSymlinks(t *testing.T) {
+	t.Parallel()
 	// Cover the symlink-skip branch in walkTree (scan.go:584-586).
 	root := t.TempDir()
 	target := filepath.Join(root, "real.go")
@@ -1541,6 +1606,7 @@ func TestScan_RunHonorsSENSEMaxFileSize(t *testing.T) {
 }
 
 func TestScan_TemporalCouplingInGitRepo(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
@@ -1605,6 +1671,7 @@ func TestScan_TemporalCouplingInGitRepo(t *testing.T) {
 }
 
 func TestScan_DefaultIgnoredCount(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "app.rb"), "class App; end\n")
 	writeFile(t, filepath.Join(root, "node_modules", "pkg", "index.js"), "export default {}\n")

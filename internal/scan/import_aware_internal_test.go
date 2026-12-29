@@ -28,6 +28,7 @@ func (f *faultEdgesOfKindStore) EdgesOfKind(ctx context.Context, kind model.Edge
 }
 
 func TestResolvePassFailsLoudWhenAdjacencyLoadFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSource(t, dir, "go.mod", "module corp/app\n")
 	writeSource(t, dir, "a.go", "package p\n\ntype B struct{}\n\ntype S struct {\n\tB\n}\n")
@@ -79,6 +80,7 @@ func (c *cancellingStore) EdgesOfKind(_ context.Context, _ model.EdgeKind) ([]mo
 }
 
 func TestResolvePassSurfacesStatementWriteFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSource(t, dir, "go.mod", "module corp/app\n")
 	writeSource(t, dir, "a.go", "package p\n\ntype B struct{}\n\ntype S struct {\n\tB\n}\n")
@@ -115,6 +117,7 @@ func TestResolvePassSurfacesStatementWriteFailure(t *testing.T) {
 }
 
 func TestDBGoEmbeddingsSkipsFileLevelEdges(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSource(t, dir, "a.go", "package p\n")
 	adapter := openIndex(t, dir)

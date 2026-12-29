@@ -153,6 +153,57 @@ the change and not noise.
 An index embedded before the change and scanned after re-embeds every symbol:
 its vectors are then those of a fresh index (cosine 1.0000 at the lowest).
 
+## The test suite
+
+The tests were the slow part of every push: 506 s for `make cover`'s test
+run on the day of this work (298 s on a quieter day). Measured again on
+2026-12-29, same 8-core Mac, one core taken by another program:
+
+| Way of running the whole suite | Before | After |
+|---|---|---|
+| Plain | 72 s | 46 s |
+| Cross-package coverage only | 84 s | 55 s |
+| Race detector only | 291 s | 212 s |
+| Both, as `make cover` runs it | 298 s, 506 s that day | 254 s and 231 s |
+
+6,010 test passes, 6,002 before. Total coverage 97.38% to 97.46%.
+
+What changed, tests only:
+
+- Three tests scanned the whole repo to ask about one function's callers.
+  They now scan 41 files of it. Under the race detector they took 176, 153
+  and 67 s; their packages now take 95, 87 and 53 s in all.
+- Two fixtures wrote a row per statement. `internal/profile` went from 81
+  to 12 s under the race detector.
+- 392 of the 445 `internal/scan` tests run in parallel. The 53 others
+  change something the whole process shares, or try the update lock once.
+
+The target was 150 s and it is missed. `internal/scan` takes 205 s as
+`make cover` runs it and nothing else is close (the next is 95 s).
+`TestRandomChangesMatchARebuild` holds about 100 s of that and cannot run
+beside the others: it swaps the embedder for the whole process.
+
+Checked and left alone:
+
+- Reading file names without their contents in the random-changes test:
+  same edits, same clock (103 s before, 118 and 100 s after). Reverted.
+- Turning the race detector off for every package but `internal/scan`
+  would save about 408 package-seconds and no wall time, since `scan` is
+  the wait. It costs a second build and a merge of two profiles.
+- A test that tries a file lock once cannot run beside tests that start
+  processes: a child holds a copy of every open file until it runs its
+  program. One such test failed 1 run in 7 until it was made sequential.
+- The coverage profile is not the same twice. A few error returns are
+  reached only when a cancelled update stops at that line
+  (`scan/tests.go` 128, three in `internal/sqlite`), so two runs of one
+  tree differ by 2 to 5 statements. One of them, in `scan/scan.go`, went
+  missing in every race run once the tests ran in parallel; it now has
+  its own test.
+
+Stress: 20 shuffled runs of `scan`, `blast` and `mcpserver` under the race
+detector, then, after the lock test was made sequential, 20 of `scan`
+without it. No failure in either.
+
 ## What did not work
 
 - **A cursor over the tree** in place of asking each node for its children:
@@ -171,7 +222,8 @@ its vectors are then those of a fresh index (cosine 1.0000 at the lowest).
   file to hash it.
 - Embedding still peaks above 4 GB on a repo of 16,000 symbols.
 - Writing links is one insert each, 4 to 9 s on the larger repos.
-- The `internal/scan` tests take 183 s here the way CI runs them, from 242 s.
+- The `internal/scan` tests take 205 s the way `make cover` runs them, 465 s
+  on the same day before the test work. One test holds 100 s of it.
 
 ## Run it again
 

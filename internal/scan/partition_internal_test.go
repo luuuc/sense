@@ -12,6 +12,7 @@ import "testing"
 // silently corrupts dead-code soundness, so this test must fail loudly if the
 // routing ever drifts.
 func TestPartitionHarvestedNamesNoCrossLanguageLeakage(t *testing.T) {
+	t.Parallel()
 	// Three files in distinct languages, each carrying a sentinel in every
 	// name-set kind its emitter can produce. Sentinels are language-prefixed so
 	// any leak is unambiguous in the failure message.

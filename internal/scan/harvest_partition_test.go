@@ -19,6 +19,7 @@ import (
 // parse → collect → partition → sense_meta write path against genuine grammars,
 // which is the contract 27-09's dead-code voices read back.
 func TestHarvestFixturePartitionsByLanguage(t *testing.T) {
+	t.Parallel()
 	repo := scantest.NewRepo(t, scantest.HarvestFixture)
 	repo.Scan(scan.Options{})
 

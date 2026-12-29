@@ -633,3 +633,55 @@ func TestComputeHealthSatisfyArityStamp(t *testing.T) {
 		t.Errorf("verdict = %q on ruby-only index without stamp, want healthy", h.verdict)
 	}
 }
+
+func TestRunStatusReportsTheStoredProfile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".sense"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	adapter, err := sqlite.Open(ctx, filepath.Join(dir, ".sense", "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{
+		"profile_tier": "medium", "profile_symbols": "1200",
+		"profile_primary_lang": "ruby", "profile_dynamic": "true",
+	} {
+		if err := adapter.WriteMeta(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = adapter.Close()
+
+	var stdout, stderr bytes.Buffer
+	if code := RunStatus([]string{"--json"}, IO{Stdout: &stdout, Stderr: &stderr, Dir: dir}); code != ExitSuccess {
+		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+	}
+	var resp mcpio.StatusResponse
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+		t.Fatalf("status is not JSON: %v\n%s", err, stdout.String())
+	}
+	want := mcpio.StatusProfile{Tier: "medium", Symbols: 1200, PrimaryLanguage: "ruby", DynamicLanguage: true}
+	if resp.Profile == nil || *resp.Profile != want {
+		t.Errorf("profile = %+v, want %+v", resp.Profile, want)
+	}
+}
+
+func TestComputeHealthFewEmbeddingsDegraded(t *testing.T) {
+	t.Setenv("SENSE_EMBEDDINGS", "true")
+	for embeddings, want := range map[int]string{89: "degraded", 90: "healthy"} {
+		resp := mcpio.StatusResponse{
+			Version: &mcpio.StatusVersion{SchemaCurrent: true, EmbeddingModelCurrent: true},
+		}
+		resp.Index.Symbols = 100
+		resp.Index.Embeddings = embeddings
+		h := computeHealth(context.Background(), healthTestDB(t), t.TempDir(), resp)
+		if h.verdict != want {
+			t.Errorf("%d of 100 embedded: verdict = %q, want %q", embeddings, h.verdict, want)
+		}
+		if want == "degraded" && h.detail != "embeddings incomplete (89%)" {
+			t.Errorf("detail = %q, want the percentage", h.detail)
+		}
+	}
+}

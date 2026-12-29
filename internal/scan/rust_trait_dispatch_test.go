@@ -11,6 +11,7 @@ import (
 // the impl from there. "Who can write an order?" is then one hop from
 // PgOrderRepo::insert to create_order.
 func TestRustTraitCallFansOutToImpls(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, axumStateFixture)
 	mustScan(t, root)
@@ -36,6 +37,7 @@ func TestRustTraitCallFansOutToImpls(t *testing.T) {
 // `impl shapes::Draw for Circle` against a trait in an inline module: the
 // inherits edge resolves, so Circle::draw is a dispatch target of the trait.
 func TestRustInlineModuleTraitImplResolves(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"src/lib.rs": `mod shapes {
     pub trait Draw {

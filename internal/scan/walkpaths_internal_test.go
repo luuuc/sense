@@ -30,6 +30,7 @@ func newWalkHarness(idx indexStore) *harness {
 // file parses, but its write fails, so processFiles records a warning and the
 // file, and indexes nothing rather than crashing the live update.
 func TestProcessFileWriteErrorWarns(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSource(t, dir, "a.rb", "class A\nend\n")
 	adapter := openIndex(t, dir)
@@ -64,6 +65,7 @@ func (f *faultDeleteFileStore) DeleteFile(context.Context, string) error {
 // A gone file that cannot be deleted fails the update, and the marks set in the
 // same transaction go with it.
 func TestGoneFileDeleteErrorPropagates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)

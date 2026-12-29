@@ -18,6 +18,7 @@ import (
 // a direct model -> Attachment edge so blast/graph surface the model as a
 // dependent of the collaborator (a grep-invisible relationship).
 func TestMixinExpansionSynthesizesModelToCollaboratorEdge(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// The plugin macro: its body references the collaborator class, so the macro
@@ -108,6 +109,7 @@ end
 // and would segfault. Regression for the RubyLLM/llm.rb scan panic: those gems
 // define and invoke acts_as_chat/acts_as_message at file level.
 func TestMixinExpansionSkipsFileLevelMacroCaller(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "lib/plugins/acts_as_attachable.rb"), `

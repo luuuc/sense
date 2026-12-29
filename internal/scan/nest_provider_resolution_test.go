@@ -13,6 +13,7 @@ import (
 // test mock, not the app's wiring. A production @Inject(T) must not bind into
 // it, while a production provider of the same shape is bound normally.
 func TestNestInjectionNeverBindsIntoSpecMocks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for rel, content := range map[string]string{
 		"src/svc.ts":        "export class Svc {\n  constructor(@Inject(MAILER) m: Mailer) {}\n}\n",

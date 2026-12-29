@@ -20,6 +20,7 @@ import (
 // the struct map — the plain "struct declares the methods directly" fixture
 // never touches it.
 func TestScan_SatisfyViaEmbeddedMethod(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "reader.go"), `package mylib
@@ -76,6 +77,7 @@ type Derived struct {
 // must still be satisfiable — pre-fix its direct method set was empty and the
 // whole interface was skipped.
 func TestScan_SatisfyCompositeInterface(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "iface.go"), `package mylib
@@ -111,6 +113,7 @@ func (f *File) Close() error { return nil }
 // direct method must NOT be satisfied by a type that has only the direct
 // method — pre-fix the required set collapsed to the direct method alone.
 func TestScan_NoSatisfyOnPartialCover(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "iface.go"), `package mylib
@@ -142,6 +145,7 @@ func (s *Store) Delete() error { return nil }
 // the interface's whole method set and satisfies it — pre-fix promotion only
 // walked embedded structs.
 func TestScan_SatisfyViaEmbeddedInterfaceValue(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "iface.go"), `package mylib
@@ -168,6 +172,7 @@ type wrapper struct {
 // no edges (everything satisfies it — noise), and a composite of only
 // unresolvable stdlib interfaces stays at zero edges (the recorded residual).
 func TestScan_SatisfyPins(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	writeFile(t, filepath.Join(root, "iface.go"), `package mylib

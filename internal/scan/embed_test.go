@@ -228,6 +228,7 @@ func Logout(token string) {
 }
 
 func TestScanEmbeddingsDeferred(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "auth.go"), `package auth
 
@@ -518,6 +519,7 @@ func TestEmbedPendingPoolError(t *testing.T) {
 // in EmbedPending via a closed adapter — a real condition, not a fault-injecting
 // interface.
 func TestEmbedPendingQueryError(t *testing.T) {
+	t.Parallel()
 	dbPath := deferredScan(t, map[string]string{"a.go": "package a\n\nfunc F() {}\n"})
 
 	ctx := context.Background()

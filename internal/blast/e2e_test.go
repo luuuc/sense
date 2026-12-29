@@ -13,11 +13,13 @@ import (
 	"github.com/luuuc/sense/internal/blast"
 	"github.com/luuuc/sense/internal/index"
 	"github.com/luuuc/sense/internal/scan"
+	"github.com/luuuc/sense/internal/scan/scantest"
 	"github.com/luuuc/sense/internal/sqlite"
 )
 
 // TestE2EBlastOnSenseRepo is the pitch's acceptance gate: after a
-// full scan of the Sense repo itself, blast.Compute on a real
+// full scan of a slice of the Sense repo itself (the extract package
+// and each language's registering file), blast.Compute on a real
 // symbol must return a non-empty DirectCallers list and a valid
 // Risk classification.
 //
@@ -29,17 +31,14 @@ import (
 // proves the full emit → resolve → hydrate → classify pipeline is
 // operating on real source.
 //
-// The Sense directory is a tempdir so the repo's working tree stays
-// clean. repoRoot is resolved relative to this test file's location:
-// internal/blast/... → `../..` is the module root.
+// The slice is copied to a tempdir, so the repo's working tree stays
+// clean.
 func TestE2EBlastOnSenseRepo(t *testing.T) {
 	if testing.Short() {
 		t.Skip("E2E: scan-and-query takes ~200ms; run without -short")
 	}
-	repoRoot, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
-	}
+	repoRoot := t.TempDir()
+	scantest.CopyRegisterSlice(t, repoRoot)
 
 	senseDir := t.TempDir()
 	ctx := context.Background()

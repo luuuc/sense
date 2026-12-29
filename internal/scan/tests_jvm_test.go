@@ -9,6 +9,7 @@ import (
 // only link. The subject may be written in the other language, and is in the test's
 // own module.
 func TestJavaTestsPairWithTheirSubject(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"src/main/java/shop/Cart.java":          "package shop;\npublic class Cart { public void add() { } }\n",

@@ -43,6 +43,7 @@ func (h *OrderHandler) Hooked()  { h.hook() }
 }
 
 func TestGoCallsBindThroughFields(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, goShop)
 	mustScan(t, root)
@@ -83,6 +84,7 @@ func goScanOf(t *testing.T, root, source string) []string {
 // Every step edits files other than the caller's. Its links must follow as a
 // full scan would have them.
 func TestGoFieldLinksFollowEditsElsewhere(t *testing.T) {
+	t.Parallel()
 	const app = "package handler\n\ntype App struct{ orders *OrderHandler }\n\nfunc (a *App) Run() { a.orders.s.Save(2) }\n\nfunc Boot(a *App) { a.orders.Create() }\n"
 	handler := func(fields string) string {
 		return "package handler\n\nimport (\n\t\"example.com/shop/orders\"\n\t\"example.com/shop/other\"\n)\n\nvar _ other.Service\nvar _ orders.Store\n\ntype OrderHandler struct {\n" + fields + "\n}\n"
@@ -134,6 +136,7 @@ func TestGoFieldLinksFollowEditsElsewhere(t *testing.T) {
 // Two fields of one type share a link in the index, and the second name must
 // survive a scan that reads only the caller.
 func TestGoFieldsOfOneTypeAreBothKnownWhenOnlyTheCallerChanges(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, goShop)
 	writeTree(t, root, map[string]string{"handler/use.go": "package handler\n\nfunc Use(h *OrderHandler) {}\n"})
@@ -148,6 +151,7 @@ func TestGoFieldsOfOneTypeAreBothKnownWhenOnlyTheCallerChanges(t *testing.T) {
 // Per-platform files declare one struct twice. A field they disagree on has no
 // type the scan can know, so a call through it stays a guess.
 func TestGoFieldDeclaredTwiceWithTwoTypesIsAGuess(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"go.mod":    "module example.com/m\n",
