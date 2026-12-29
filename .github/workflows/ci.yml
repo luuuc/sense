@@ -62,8 +62,23 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # The Mac keeps its own Go caches; saving them would upload all of them
-          cache: ${{ runner.environment == 'github-hosted' }}
+          # The Go caches are restored and saved below. setup-go's own cache is
+          # keyed on go.sum alone and never saved again on a hit, so it went
+          # stale: the Build step grew from 4 s to over a minute.
+          cache: false
+
+      - name: Restore Go caches
+        # The Mac keeps its own Go caches on disk.
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-
+            go-${{ matrix.os }}-${{ matrix.arch }}-
 
       - name: Install ripgrep
         run: |
@@ -95,6 +110,16 @@ jobs:
         # CGO embedding shell for real, and failing loud (never skipping) if the
         # bundled model or runtime is missing.
         run: make cover
+
+      - name: Save Go caches
+        # After the tests, so the cache holds what they compile.
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
       - name: Hermetic unit tests (offline)
         # Goal 5 proof: the hermetic package set must pass with no network,
