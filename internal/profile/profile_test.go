@@ -107,46 +107,30 @@ func openTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
+// populateFixture writes symbolCount symbols over symbolCount/10 files, and
+// twice as many links. One statement per table: a row at a time, the 25,000
+// symbols of the large repo took most of the package's time.
 func populateFixture(t *testing.T, db *sql.DB, lang string, symbolCount int) {
 	t.Helper()
-	ctx := context.Background()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	fileCount := symbolCount / 10
-	if fileCount == 0 {
-		fileCount = 1
-	}
-	for i := 0; i < fileCount; i++ {
-		_, err := tx.ExecContext(ctx, `INSERT INTO sense_files (path, language, hash) VALUES (?, ?, ?)`,
-			fmt.Sprintf("file_%d.go", i), lang, fmt.Sprintf("h%d", i))
-		if err != nil {
+	fileCount := max(symbolCount/10, 1)
+	const upTo = `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?) `
+	for _, insert := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO sense_files (path, language, hash)
+			SELECT 'file_' || i || '.go', ?, 'h' || i FROM n`,
+			[]any{fileCount, lang}},
+		{`INSERT INTO sense_symbols (file_id, name, qualified, kind)
+			SELECT (i % ?) + 1, 'Sym' || i, 'pkg.Sym' || i, 'function' FROM n`,
+			[]any{symbolCount, fileCount}},
+		{`INSERT INTO sense_edges (source_id, target_id, kind)
+			SELECT (i % ?) + 1, ((i + 1) % ?) + 1, 'calls' FROM n`,
+			[]any{symbolCount * 2, symbolCount, symbolCount}},
+	} {
+		if _, err := db.ExecContext(context.Background(), upTo+insert.query, insert.args...); err != nil {
 			t.Fatal(err)
 		}
-	}
-	for i := 0; i < symbolCount; i++ {
-		fileID := (i % fileCount) + 1
-		_, err := tx.ExecContext(ctx, `INSERT INTO sense_symbols (file_id, name, qualified, kind) VALUES (?, ?, ?, ?)`,
-			fileID, fmt.Sprintf("Sym%d", i), fmt.Sprintf("pkg.Sym%d", i), "function")
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	edgeCount := symbolCount * 2
-	for i := 0; i < edgeCount; i++ {
-		src := (i % symbolCount) + 1
-		tgt := ((i + 1) % symbolCount) + 1
-		_, err := tx.ExecContext(ctx, `INSERT INTO sense_edges (source_id, target_id, kind) VALUES (?, ?, ?)`,
-			src, tgt, "calls")
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
 	}
 }
 
