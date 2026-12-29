@@ -52,6 +52,15 @@ type tokenizeResult struct {
 	TokenTypeIDs  []int32
 }
 
+// length is the number of tokens before the padding.
+func (r tokenizeResult) length() int {
+	n := 0
+	for n < len(r.AttentionMask) && r.AttentionMask[n] != 0 {
+		n++
+	}
+	return n
+}
+
 // Tokenize converts text to model inputs. Truncates to maxLen,
 // pads to maxLen.
 func (t *tokenizer) Tokenize(text string) tokenizeResult {

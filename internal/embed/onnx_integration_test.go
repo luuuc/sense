@@ -125,3 +125,54 @@ func TestIntegrationEmbedRespectsCancel(t *testing.T) {
 		t.Fatal("expected Embed to honor a cancelled context")
 	}
 }
+
+// A batch is as long as its longest text. A short text embedded next to a long
+// one must still get its own vector, in its own place: close to the one it gets
+// alone, and closer to it than to any other text's. Padding moves a vector a
+// little, the more the shorter the text: one token next to 256 gives 0.967.
+func TestIntegrationAMixedBatchKeepsEachTextsVector(t *testing.T) {
+	requireDeps(t)
+
+	emb, err := NewBundledEmbedder(0)
+	if err != nil {
+		t.Fatalf("NewBundledEmbedder: %v", err)
+	}
+	defer func() { _ = emb.Close() }()
+
+	long := "def ship(order)\n"
+	for range 60 {
+		long += "  order.lines.each { |line| line.reserve_stock! }\n"
+	}
+	inputs := []EmbedInput{
+		{Snippet: "sort the wallets by creation date"},
+		{QualifiedName: "Order#ship", Kind: "method", Snippet: long},
+		{Snippet: "x"},
+		{QualifiedName: "Auth#login", Kind: "method", Snippet: "def login(email, password)"},
+	}
+	ctx := context.Background()
+	together, err := emb.Embed(ctx, inputs)
+	if err != nil {
+		t.Fatalf("Embed: %v", err)
+	}
+	cosine := func(a, b []float32) (sum float64) {
+		for i := range a {
+			sum += float64(a[i]) * float64(b[i])
+		}
+		return sum
+	}
+	for i, in := range inputs {
+		alone, err := emb.Embed(ctx, []EmbedInput{in})
+		if err != nil {
+			t.Fatalf("Embed: %v", err)
+		}
+		for j := range inputs {
+			got := cosine(alone[0], together[j])
+			if j == i && got < 0.9 {
+				t.Errorf("text %d: cosine %.3f between alone and in the batch, want at least 0.9", i, got)
+			}
+			if j != i && got >= cosine(alone[0], together[i]) {
+				t.Errorf("text %d alone is as close to text %d of the batch (%.3f) as to itself", i, j, got)
+			}
+		}
+	}
+}

@@ -171,6 +171,15 @@ func gitPresent(ctx context.Context, root string) bool {
 	return cmd.Run() == nil
 }
 
+// headCommit returns the commit the co-change links are read at, or nothing
+// outside a git repository.
+func headCommit(ctx context.Context, root string) string {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
+	cmd.Dir = root
+	out, _ := cmd.Output()
+	return strings.TrimSpace(string(out))
+}
+
 // parseGitLog runs git log and returns a list of commits, each with its
 // set of changed file paths (relative to the repo root).
 func parseGitLog(ctx context.Context, root string) ([][]string, error) {

@@ -121,8 +121,16 @@ func (e *ONNXEmbedder) Embed(ctx context.Context, inputs []EmbedInput) ([][]floa
 
 func (e *ONNXEmbedder) embedBatch(batch []EmbedInput) ([][]float32, error) {
 	batchSize := int64(len(batch))
-	seqLen := int64(e.seqLen)
 	dims := e.dims
+
+	// The batch is as long as its longest text, not as the model allows: the
+	// model works on every position it is given, padding included.
+	tokens := make([]tokenizeResult, len(batch))
+	seqLen := int64(1)
+	for i, in := range batch {
+		tokens[i] = e.tokenizer.Tokenize(FormatContext(in))
+		seqLen = max(seqLen, int64(tokens[i].length()))
+	}
 	needed := batchSize * seqLen
 
 	// Use pre-allocated buffers, sliced to actual batch size.
@@ -130,13 +138,7 @@ func (e *ONNXEmbedder) embedBatch(batch []EmbedInput) ([][]float32, error) {
 	attentionMask := e.attentionMask[:needed]
 	tokenTypeIDs := e.tokenTypeIDs[:needed]
 
-	clear(inputIDs)
-	clear(attentionMask)
-	clear(tokenTypeIDs)
-
-	for i, in := range batch {
-		text := FormatContext(in)
-		tok := e.tokenizer.Tokenize(text)
+	for i, tok := range tokens {
 		offset := int64(i) * seqLen
 		for j := 0; j < int(seqLen); j++ {
 			inputIDs[offset+int64(j)] = int64(tok.InputIDs[j])

@@ -42,6 +42,17 @@ func DefaultPatterns() []string {
 // Matcher tests whether a path should be excluded from the scan.
 type Matcher struct {
 	rules []rule
+	// spans cut rules into runs, in order. The rules after the last one can
+	// match any path.
+	spans []span
+}
+
+// span is a run of rules, up to end, that can only match a path under dir:
+// those of the .gitignore in dir. Match skips the run for any other path, where
+// it would ask each rule in turn. With no dir the run can match any path.
+type span struct {
+	dir string
+	end int
 }
 
 type rule struct {
@@ -83,6 +94,7 @@ func (m *Matcher) AddFromFile(path, prefix string) error {
 	}
 	defer func() { _ = f.Close() }()
 
+	start := len(m.rules)
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -102,6 +114,18 @@ func (m *Matcher) AddFromFile(path, prefix string) error {
 		}
 		m.rules = append(m.rules, r)
 	}
+	// A folder name with a glob character in it is a pattern once it leads an
+	// anchored rule, and may match elsewhere: those rules stay open to any path.
+	if prefix != "" && !strings.ContainsAny(prefix, `*?[\`) {
+		closed := 0
+		if n := len(m.spans); n > 0 {
+			closed = m.spans[n-1].end
+		}
+		if closed < start {
+			m.spans = append(m.spans, span{end: start})
+		}
+		m.spans = append(m.spans, span{dir: prefix, end: len(m.rules)})
+	}
 	return scanner.Err()
 }
 
@@ -110,7 +134,20 @@ func (m *Matcher) AddFromFile(path, prefix string) error {
 func (m *Matcher) Match(rel string, isDir bool) bool {
 	rel = filepath.ToSlash(rel)
 	matched := false
-	for _, r := range m.rules {
+	start := 0
+	for _, s := range m.spans {
+		if s.dir == "" || inside(rel, s.dir) {
+			matched = matchRules(m.rules[start:s.end], rel, isDir, matched)
+		}
+		start = s.end
+	}
+	return matchRules(m.rules[start:], rel, isDir, matched)
+}
+
+// matchRules applies rules in order to a path that matched, or not, so far: the
+// last rule to match decides.
+func matchRules(rules []rule, rel string, isDir, matched bool) bool {
+	for _, r := range rules {
 		target := rel
 		if r.scopeDir != "" {
 			// Pattern from nested .gitignore — only applies under that dir.

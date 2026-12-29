@@ -304,3 +304,84 @@ func TestBuildSkipsAClosedFolder(t *testing.T) {
 		t.Error("the rules of the root are lost")
 	}
 }
+
+// Match skips the rules of a nested .gitignore for a path outside its folder.
+// It must answer as it would by asking every rule, for every path of the tree.
+func TestSkippingANestedFilesRulesChangesNoAnswer(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		".gitignore":            "*.log\n/out/\n!keep.log\ntmp\n",
+		"app/.gitignore":        "/gen/\n*.tmp\n!app.tmp\ncache/\ndocs/*.md\n",
+		"app/web/.gitignore":    "!*.log\nbundle.js\n",
+		"lib[1]/.gitignore":     "/gen/\n*.o\n",
+		"appendix/.gitignore":   "",
+		".senseignore":          "app/web/skip/\n",
+		"keep.log":              "",
+		"a.log":                 "",
+		"out/x.go":              "",
+		"tmp/x.go":              "",
+		"app/gen/x.go":          "",
+		"app/a.tmp":             "",
+		"app/app.tmp":           "",
+		"app/cache/x.go":        "",
+		"app/docs/a.md":         "",
+		"app/docs/deep/a.md":    "",
+		"app/web/a.log":         "",
+		"app/web/bundle.js":     "",
+		"app/web/skip/x.go":     "",
+		"app/web/gen/x.go":      "",
+		"appendix/gen/x.go":     "",
+		"appendix/a.tmp":        "",
+		"appendix/bundle.js":    "",
+		"lib[1]/gen/x.go":       "",
+		"lib[1]/a.o":            "",
+		"lib1/gen/x.go":         "",
+		"lib1/a.o":              "",
+		"other/app/gen/x.go":    "",
+		"other/app/a.tmp":       "",
+		"other/web/bundle.js":   "",
+		"other/cache/x.go":      "",
+		"other/tmp/x.go":        "",
+		"other/docs/a.md":       "",
+		"other/app/docs/a.md":   "",
+		"other/app/web/a.log":   "",
+		"other/app/web/b.js":    "",
+		"other/app/cache/x.go":  "",
+		"other/lib[1]/a.o":      "",
+		"other/lib[1]/gen/x.go": "",
+	}
+	for rel, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := Build(root, []string{"extra/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.spans) < 3 {
+		t.Fatalf("spans = %+v, want one for each nested .gitignore with rules", m.spans)
+	}
+	every := &Matcher{rules: m.rules}
+	ignored := 0
+	for rel := range files {
+		for path := rel; path != "."; path = filepath.Dir(path) {
+			for _, isDir := range []bool{false, true} {
+				got, want := m.Match(path, isDir), every.Match(path, isDir)
+				if got != want {
+					t.Errorf("Match(%q, dir %v) = %v, every rule in turn says %v", path, isDir, got, want)
+				}
+				if want {
+					ignored++
+				}
+			}
+		}
+	}
+	if ignored < 20 {
+		t.Errorf("test setup: only %d ignored paths", ignored)
+	}
+}

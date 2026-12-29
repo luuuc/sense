@@ -3,12 +3,16 @@ package scan
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"reflect"
 	"slices"
 	"testing"
 
+	"golang.org/x/sync/errgroup"
+
+	"github.com/luuuc/sense/internal/extract"
 	"github.com/luuuc/sense/internal/ignore"
 	"github.com/luuuc/sense/internal/model"
 	"github.com/luuuc/sense/internal/sqlite"
@@ -179,6 +183,36 @@ func TestStoredReferencesEqualParsedOnes(t *testing.T) {
 		if !reflect.DeepEqual(refs, wantRefs) || !reflect.DeepEqual(parents, wantParents) {
 			t.Errorf("%s: stored %+v %+v\nparsed %+v %+v", fr.Rel, refs, parents, wantRefs, wantParents)
 		}
+	}
+}
+
+// The compressor is used again from one file to the next, and by scans that run
+// at the same time: each file must still read back as itself.
+func TestStoredReferencesOfOneFileDoNotReachAnother(t *testing.T) {
+	var files []*fileResult
+	for i := range 40 {
+		fr := &fileResult{}
+		for j := range 1 + i*7%23 {
+			name := fmt.Sprintf("Box%d#go%d", i, j)
+			fr.Symbols = append(fr.Symbols, extract.EmittedSymbol{Qualified: name, ParentQualified: fmt.Sprintf("Box%d", i), Kind: model.KindMethod})
+			fr.Edges = append(fr.Edges, extract.EmittedEdge{SourceQualified: name, TargetQualified: fmt.Sprintf("ship%d", j), Kind: model.EdgeCalls, Line: &j})
+		}
+		files = append(files, fr)
+	}
+	var g errgroup.Group
+	for range 8 {
+		g.Go(func() error {
+			for _, fr := range files {
+				back, err := decodeRefs(encodeRefs(fr))
+				if err != nil || !reflect.DeepEqual(back.Symbols, fr.Symbols) || !reflect.DeepEqual(back.Edges, fr.Edges) {
+					return fmt.Errorf("%s: read back %+v, %v", fr.Symbols[0].ParentQualified, back, err)
+				}
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		t.Error(err)
 	}
 }
 

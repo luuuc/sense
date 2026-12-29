@@ -12,7 +12,6 @@ package scan
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -404,6 +403,9 @@ func (h *harness) embedAndDefer(opts Options, idx *sqlite.Adapter, phases *Phase
 	return 0, nil
 }
 
+// wrote reports whether the scan changed what the index holds of any file.
+func (h *harness) wrote() bool { return h.changed > 0 || h.removed > 0 }
+
 // finalizeScan runs the post-derivation bookkeeping: recompute and store the
 // repo profile, regenerate the summary, stamp the last-scan time, stamp the
 // schema version, and flush the warning log. Only the schema stamp is fatal;
@@ -418,8 +420,9 @@ func finalizeScan(ctx context.Context, idx *sqlite.Adapter, h *harness, senseDir
 	if serr := summary.StoreDescription(ctx, idx, h.root); serr != nil {
 		_, _ = fmt.Fprintf(h.warn, "warn: store project description: %v\n", serr)
 	}
-	// Marked first, so that a failed build is tried again at session start.
-	if serr := errors.Join(summary.MarkOutdated(ctx, idx), summary.Generate(ctx, idx, senseDir, h.root)); serr != nil {
+	// A scan that wrote nothing keeps a summary that would come out the same:
+	// building it is half the time of such a scan.
+	if serr := summary.AfterScan(ctx, idx, senseDir, h.root, headCommit(ctx, h.root), h.wrote()); serr != nil {
 		_, _ = fmt.Fprintf(h.warn, "warn: generate summary: %v\n", serr)
 	}
 

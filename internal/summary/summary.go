@@ -3,7 +3,9 @@ package summary
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +68,39 @@ func Refresh(ctx context.Context, adapter *sqlite.Adapter, senseDir, repoRoot st
 		return err
 	}
 	return Generate(ctx, adapter, senseDir, repoRoot)
+}
+
+// sourcesMetaKey holds what a scan last built summary.md from besides the index.
+const sourcesMetaKey = "summary_sources"
+
+// AfterScan builds summary.md, unless the scan wrote nothing and a build would
+// give the file that is there: no update marked it outdated, and the scan that
+// built it had this version of Sense, token budget, project description and
+// commit, where the co-change links are read.
+func AfterScan(ctx context.Context, adapter *sqlite.Adapter, senseDir, repoRoot, commit string, wrote bool) error {
+	sum := sha256.Sum256([]byte(strings.Join([]string{version.Version, strconv.Itoa(TokenBudget()), commit, renderProject(repoRoot)}, "\x00")))
+	sources := hex.EncodeToString(sum[:])
+	if !wrote && current(ctx, adapter, senseDir, sources) {
+		return nil
+	}
+	// Marked first, so that a failed build is tried again at session start.
+	if err := errors.Join(MarkOutdated(ctx, adapter), Generate(ctx, adapter, senseDir, repoRoot)); err != nil {
+		return err
+	}
+	return adapter.WriteMeta(ctx, sourcesMetaKey, sources)
+}
+
+// current reports whether summary.md is there, not marked outdated, and built
+// from sources.
+func current(ctx context.Context, adapter *sqlite.Adapter, senseDir, sources string) bool {
+	if mark, err := adapter.ReadMeta(ctx, outdatedMetaKey); err != nil || mark != "" {
+		return false
+	}
+	if built, err := adapter.ReadMeta(ctx, sourcesMetaKey); err != nil || built != sources {
+		return false
+	}
+	file, err := os.Stat(filepath.Join(senseDir, "summary.md"))
+	return err == nil && file.Mode().IsRegular()
 }
 
 // StoreDescription saves the project's description, which sense_status shows.
