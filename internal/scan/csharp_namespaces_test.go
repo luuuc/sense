@@ -57,6 +57,7 @@ public class OrdersController
 }
 
 func TestCSharpNamespacesBindThroughUsings(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, csharpNamespaces)
 	mustScan(t, root)

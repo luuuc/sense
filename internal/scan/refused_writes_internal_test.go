@@ -14,6 +14,7 @@ import (
 // Each pass that rewrites part of the index says so when the database refuses,
 // rather than leave the old rows behind without a word.
 func TestRefusedWritesAreReported(t *testing.T) {
+	t.Parallel()
 	vector := func(h *harness) error {
 		syms, err := h.idx.SymbolsWithoutEmbeddings(h.ctx)
 		if err != nil {
@@ -51,6 +52,7 @@ func TestRefusedWritesAreReported(t *testing.T) {
 
 // A macro whose class cannot be read must not pass for a macro without classes.
 func TestADamagedMacroLinkIsReported(t *testing.T) {
+	t.Parallel()
 	adapter := newOpenAdapter(t)
 	if _, err := adapter.DB().Exec(`PRAGMA legacy_alter_table = ON;
 		ALTER TABLE sense_symbols RENAME TO intact; ALTER TABLE sense_edges RENAME TO intact_edges;
@@ -77,6 +79,7 @@ func (c *cancelledBeforeSearch) TypeLinks(ctx context.Context, ids []int64) (map
 
 // A search cut short finds too few files, so it must not count as an answer.
 func TestACancelledSearchForFilesStopsTheUpdate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSource(t, dir, "order.rb", "class Order\nend\n")
 	writeSource(t, dir, "user.rb", "Order.new.ship\n")
@@ -104,6 +107,7 @@ func TestACancelledSearchForFilesStopsTheUpdate(t *testing.T) {
 
 // A scan goes on without the project description, and warns.
 func TestAScanWarnsWhenItCannotStoreTheDescription(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSource(t, dir, "a.rb", "class A\nend\n")
 	scanned := func() string {

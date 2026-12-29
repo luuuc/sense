@@ -15,6 +15,7 @@ import (
 // TestParseFileCoreReadError covers a file that cannot be opened, without
 // depending on filesystem permission tricks.
 func TestParseFileCoreReadError(t *testing.T) {
+	t.Parallel()
 	var got string
 	po := parseOpts{
 		ctx:           context.Background(),
@@ -35,6 +36,7 @@ func TestParseFileCoreReadError(t *testing.T) {
 // TestParseFileCoreFileTooLarge covers the size-cap warning
 // (scan.go:795-797). The test writes a 2KB file then runs with a 1KB cap.
 func TestParseFileCoreFileTooLarge(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "big.go")
 	if err := os.WriteFile(path, []byte(strings.Repeat("// x\n", 600)), 0o644); err != nil {
@@ -61,6 +63,7 @@ func TestParseFileCoreFileTooLarge(t *testing.T) {
 // TestParseFileCoreStatError covers a file that cannot be opened with the
 // size cap enabled.
 func TestParseFileCoreStatError(t *testing.T) {
+	t.Parallel()
 	var warnedKind warningKind
 	po := parseOpts{
 		ctx:           context.Background(),
@@ -81,6 +84,7 @@ func TestParseFileCoreStatError(t *testing.T) {
 // TestParseFileCoreContextCancelled covers the ctx.Err() short-circuit
 // (scan.go:801-803).
 func TestParseFileCoreContextCancelled(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "x.go")
 	if err := os.WriteFile(path, []byte("package p\n"), 0o644); err != nil {
@@ -103,6 +107,7 @@ func TestParseFileCoreContextCancelled(t *testing.T) {
 // extractor is registered for the file's extension (scan.go:785-787).
 // Catches the simple ext == "" / unknown ext path without filesystem I/O.
 func TestParseFileCoreUnknownExtension(t *testing.T) {
+	t.Parallel()
 	po := parseOpts{
 		ctx:   context.Background(),
 		warnf: func(warningKind, string, ...any) {},
@@ -116,6 +121,7 @@ func TestParseFileCoreUnknownExtension(t *testing.T) {
 // TestMigrateEmbeddingModelReadMetaError covers the ReadMeta error path
 // in migrateEmbeddingModel (embed.go:137-139) via a closed adapter.
 func TestMigrateEmbeddingModelReadMetaError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
@@ -132,6 +138,7 @@ func TestMigrateEmbeddingModelReadMetaError(t *testing.T) {
 // TestEmbedSymbolsEmptyChangedFiles covers the early return when no
 // files changed in this scan (embed.go:253-256).
 func TestEmbedSymbolsEmptyChangedFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
@@ -148,6 +155,7 @@ func TestEmbedSymbolsEmptyChangedFiles(t *testing.T) {
 // TestEmbedPendingNoSymbols covers the early-return when an index has
 // no symbols missing embeddings (embed.go:163-165).
 func TestEmbedPendingNoSymbols(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	adapter, err := sqlite.Open(ctx, filepath.Join(tmp, "index.db"))
@@ -171,6 +179,7 @@ func TestEmbedPendingNoSymbols(t *testing.T) {
 // TestEmbedPendingQueryError covers the SymbolsWithoutEmbeddings error
 // path (embed.go:160-162) via a closed adapter.
 func TestEmbedPendingQueryError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	adapter, err := sqlite.Open(ctx, filepath.Join(tmp, "index.db"))
@@ -187,6 +196,7 @@ func TestEmbedPendingQueryError(t *testing.T) {
 // TestParseFileCoreHashSkip covers the skip-by-unchanged-hash early
 // return (scan.go:812-814).
 func TestParseFileCoreHashSkip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "x.go")
 	if err := os.WriteFile(path, []byte("package p\n"), 0o644); err != nil {
@@ -203,6 +213,7 @@ func TestParseFileCoreHashSkip(t *testing.T) {
 }
 
 func TestAddWarning(t *testing.T) {
+	t.Parallel()
 	wc := newWarningCollector()
 	p := &progress{
 		out:     &bytes.Buffer{},
@@ -229,6 +240,7 @@ func TestAddWarning(t *testing.T) {
 // TestParseFileCoreUnreadable covers a path that opens but cannot be read:
 // a directory named like a source file.
 func TestParseFileCoreUnreadable(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "dir.go")
 	if err := os.Mkdir(path, 0o755); err != nil {
 		t.Fatal(err)

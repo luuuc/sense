@@ -45,6 +45,7 @@ func temporalEdgeCount(t *testing.T, adapter *sqlite.Adapter) int {
 // observable graph: one temporal edge each way, carrying the co-change count
 // on Line and strength 1.0 on Confidence (4 co-changes / 4 max changes).
 func TestExtractTemporalCoupling_whenPairCoChangesAboveThreshold_writesBidirectionalEdges(t *testing.T) {
+	t.Parallel()
 	repo := scantest.NewRepo(t, nil)
 	commits := make([]scantest.Commit, 4)
 	for i := range commits {
@@ -97,6 +98,7 @@ func TestExtractTemporalCoupling_whenPairCoChangesAboveThreshold_writesBidirecti
 // The graph assertion stays observable: only the A↔B pair (both files have
 // a class) yields edges; the pair involving the symbol-less file is dropped.
 func TestExtractTemporalCoupling_multiplePairsExerciseRankingAndStrength(t *testing.T) {
+	t.Parallel()
 	repo := scantest.NewRepo(t, nil)
 
 	classA := func(i int) string { return fmt.Sprintf("# rev %d\nclass A\n  def hi; end\nend\n", i) }
@@ -139,6 +141,7 @@ func TestExtractTemporalCoupling_multiplePairsExerciseRankingAndStrength(t *test
 // (a/hub.rb, n/y.rb) — equal on the first element, so the comparator falls
 // through to comparing the second.
 func TestExtractTemporalCoupling_sharedFirstFileSortsBySecond(t *testing.T) {
+	t.Parallel()
 	repo := scantest.NewRepo(t, nil)
 	hub := func(i int) string { return fmt.Sprintf("# rev %d\nclass Hub\n  def go; end\nend\n", i) }
 	leaf := func(name string, i int) string {
@@ -171,6 +174,7 @@ func TestExtractTemporalCoupling_sharedFirstFileSortsBySecond(t *testing.T) {
 // purpose: a second scan must not double the temporal edges. Without the
 // clear-before-recompute step the count would grow each run.
 func TestExtractTemporalCoupling_isIdempotentAcrossRescans(t *testing.T) {
+	t.Parallel()
 	repo := scantest.NewRepo(t, nil)
 	commits := make([]scantest.Commit, 4)
 	for i := range commits {
@@ -194,6 +198,7 @@ func TestExtractTemporalCoupling_isIdempotentAcrossRescans(t *testing.T) {
 // pair that co-changes only twice (below the threshold of three) must
 // produce zero temporal edges even though it is structurally eligible.
 func TestExtractTemporalCoupling_whenCoChangesBelowThreshold_writesNoEdges(t *testing.T) {
+	t.Parallel()
 	repo := scantest.NewRepo(t, nil)
 	repo.WithGitHistory([]scantest.Commit{coChange(0), coChange(1)})
 
@@ -209,6 +214,7 @@ func TestExtractTemporalCoupling_whenCoChangesBelowThreshold_writesNoEdges(t *te
 // text) leave temporal coupling nothing to anchor against, so it must
 // short-circuit cleanly.
 func TestExtractTemporalCoupling_whenNoIndexedFiles_returnsEarly(t *testing.T) {
+	t.Parallel()
 	repo := scantest.NewRepo(t, nil)
 	var commits []scantest.Commit
 	for i := 0; i < 4; i++ {
@@ -233,6 +239,7 @@ func TestExtractTemporalCoupling_whenNoIndexedFiles_returnsEarly(t *testing.T) {
 // the early return when parseGitLog yields no commits (a git repo with an
 // indexed file but no commits yet).
 func TestExtractTemporalCoupling_whenRepoHasNoHistory_writesNoEdges(t *testing.T) {
+	t.Parallel()
 	repo := scantest.NewRepo(t, nil)
 	repo.WithGitHistory(nil) // init only, no commits
 	repo.Write("pkg/a.go", "package pkg\nfunc A() {}\n")

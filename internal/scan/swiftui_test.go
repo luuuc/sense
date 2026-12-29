@@ -63,6 +63,7 @@ struct Root: View {
 // `let title = Localized("a")` calls a function however it is spelled: only a
 // type can be held.
 func TestSwiftHoldsOnlyTypes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"App/Localized.swift": "func Localized(_ key: String) -> String { key }\nstruct Store {}\n",
@@ -81,6 +82,7 @@ func TestSwiftHoldsOnlyTypes(t *testing.T) {
 }
 
 func TestSwiftUILinksAcrossFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, swiftUIApp)
 	mustScan(t, root)

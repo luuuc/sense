@@ -12,6 +12,7 @@ import (
 )
 
 func TestScanRailsFrontendCrossLanguageEdges(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// Stimulus controller (JS, anonymous default export)
@@ -147,6 +148,7 @@ pin_all_from "app/javascript/controllers", under: "controllers"
 }
 
 func TestScanRailsFrontendNegativeCases(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// Non-standard layout (no /controllers/ directory) — should NOT infer Stimulus name
@@ -212,6 +214,7 @@ func assertSymbolExists(t *testing.T, byQualified map[string]model.Symbol, name 
 // A spec that declares nothing is still Ruby: what it calls is never a
 // constant of a JavaScript file that happens to share the name.
 func TestScanRubyFileWithNoSymbolStaysInRuby(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"app/javascript/avatar.jsx": "const profile = { name: 'x' };\nexport const Avatar = () => <div>{profile.name}</div>;\n",

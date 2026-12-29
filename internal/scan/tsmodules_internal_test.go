@@ -11,6 +11,7 @@ import (
 )
 
 func TestCollectTSModulesReadsTsconfigAndPackages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		// JSONC: comments, a "/*" inside a string key, a trailing comma.
@@ -70,6 +71,7 @@ func TestCollectTSModulesReadsTsconfigAndPackages(t *testing.T) {
 }
 
 func TestStripJSONCKeepsStrings(t *testing.T) {
+	t.Parallel()
 	in := `{"a": "x // not a comment", "b": "/* nor this */", /* c */ "d": [1, 2,], // e
 }`
 	want := `{"a": "x // not a comment", "b": "/* nor this */",  "d": [1, 2] 
@@ -80,6 +82,7 @@ func TestStripJSONCKeepsStrings(t *testing.T) {
 }
 
 func TestStripJSONCEdgeCases(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		`{"a": "say \"hi\" // still a string"}`: `{"a": "say \"hi\" // still a string"}`,
 		`{"a": 1} /* never closed`:              `{"a": 1} `,

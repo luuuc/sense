@@ -8,6 +8,7 @@ import (
 // From a store method to the function that registers its endpoint, through the
 // field of the handler, with every handler and middleware in a file of its own.
 func TestGinRouteReachesTheStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"go.mod": "module example.com/shop\n",

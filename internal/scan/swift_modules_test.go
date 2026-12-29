@@ -44,6 +44,7 @@ struct Screen: View {
 }
 
 func TestSwiftTypesBindWithinModulesAndImports(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, swiftModules)
 	mustScan(t, root)
@@ -95,6 +96,7 @@ func TestSwiftTypesBindWithinModulesAndImports(t *testing.T) {
 }
 
 func TestSwiftModulesSurviveSingleFileRescan(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, swiftModules)
 	mustScan(t, root)

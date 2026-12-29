@@ -23,6 +23,7 @@ func (f *faultPruneStore) PruneFileSymbols(context.Context, int64, []int64) erro
 // A failed prune must fail the file's write, not leave deleted symbols behind
 // silently.
 func TestWriteFileFailsWhenPruneFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)
 	defer func() { _ = adapter.Close() }()
@@ -55,6 +56,7 @@ func (f *faultDeleteEdgesStore) DeleteParsedEdges(context.Context, []int64) erro
 // A failed edge delete must fail the resolve pass: writing the fresh edges on
 // top of the old ones would duplicate them.
 func TestResolveFailsWhenEdgeDeleteFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)
 	defer func() { _ = adapter.Close() }()

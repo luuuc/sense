@@ -102,6 +102,7 @@ func TestAnUpdateWritesOnlyTheFilesWhoseLinksChange(t *testing.T) {
 // An index from a version that kept no references gets those of each file the
 // first time an update reads it.
 func TestReferencesAreFilledInAsFilesAreRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, damage := range map[string]string{
 		"none kept": `DELETE FROM sense_file_refs`,
@@ -135,6 +136,7 @@ func TestReferencesAreFilledInAsFilesAreRead(t *testing.T) {
 
 // The symbols of a file may have been written again since its references were.
 func TestReferencesToSymbolsTheIndexLacksAreNotUsed(t *testing.T) {
+	t.Parallel()
 	dir, idx := scanned(t, shop)
 	if _, err := idx.DB().Exec(`DELETE FROM sense_symbols WHERE qualified = 'Hopes#go'`); err != nil {
 		t.Fatal(err)
@@ -151,6 +153,7 @@ func TestReferencesToSymbolsTheIndexLacksAreNotUsed(t *testing.T) {
 
 // What is stored of a file must give the resolver what a parse gives it.
 func TestStoredReferencesEqualParsedOnes(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"a.rb":    "module Box\n  class A < Base\n    include Tools\n    has_many :orders\n    def go\n      Order.new.ship\n    end\n  end\nend\n",
 		"a.go":    "package a\n\nimport \"example.com/app/b\"\n\ntype A struct{ b.Base; f b.Field }\n\nfunc (a *A) Go() { b.Run() }\n",
@@ -189,6 +192,7 @@ func TestStoredReferencesEqualParsedOnes(t *testing.T) {
 // The compressor is used again from one file to the next, and by scans that run
 // at the same time: each file must still read back as itself.
 func TestStoredReferencesOfOneFileDoNotReachAnother(t *testing.T) {
+	t.Parallel()
 	var files []*fileResult
 	for i := range 40 {
 		fr := &fileResult{}
@@ -218,6 +222,7 @@ func TestStoredReferencesOfOneFileDoNotReachAnother(t *testing.T) {
 
 // JSON cannot hold every name of a file in another encoding.
 func TestAFileInAnotherEncodingIsReadAgainEachTime(t *testing.T) {
+	t.Parallel()
 	dir, idx := scanned(t, map[string]string{"a.rb": "# caf\xe9\nclass A\n  def go\n    Order.new\n  end\nend\n"})
 	h := newWalkHarness(idx)
 	h.root = dir
@@ -232,6 +237,7 @@ func TestAFileInAnotherEncodingIsReadAgainEachTime(t *testing.T) {
 
 // An index may hold files of a language this version of Sense does not read.
 func TestAFileOfAnUnknownLanguageIsNotReadBack(t *testing.T) {
+	t.Parallel()
 	dir, idx := scanned(t, shop)
 	if _, err := idx.DB().Exec(`UPDATE sense_files SET path = 'hopes.gone' WHERE path = 'hopes.rb'`); err != nil {
 		t.Fatal(err)
@@ -308,6 +314,7 @@ func (f *faultRecheckStore) DeleteParsedEdges(ctx context.Context, ids []int64) 
 
 // An update that cannot compare a file's links must not call it done.
 func TestAnUpdateStopsWhenItCannotCompareLinks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		call  string
 		after int
@@ -325,6 +332,7 @@ func TestAnUpdateStopsWhenItCannotCompareLinks(t *testing.T) {
 // Without its references a file would be parsed on every update, so failing to
 // store them fails the file like any other write.
 func TestAFileWhoseReferencesCannotBeStoredIsLeftForTheNextUpdate(t *testing.T) {
+	t.Parallel()
 	dir, idx := scanned(t, shop)
 	h, err := updated(t, dir, &faultRecheckStore{Adapter: idx, fail: "SetFileRefs"}, map[string]string{"nobody.rb": "class Somebody\nend\n"})
 	if err != nil || !slices.Equal(h.failed, []string{"nobody.rb"}) {
@@ -335,6 +343,7 @@ func TestAFileWhoseReferencesCannotBeStoredIsLeftForTheNextUpdate(t *testing.T) 
 // An untouched file that mixes in a module gets its link when the module
 // appears, and loses it when the module goes, though nobody edited the file.
 func TestAnUntouchedFileFollowsTheModuleItMixesIn(t *testing.T) {
+	t.Parallel()
 	dir, idx := scanned(t, map[string]string{
 		"order.rb": "class Order\n  include Payable\nend\n",
 		"other.rb": "class Other\nend\n",
@@ -366,6 +375,7 @@ func TestAnUntouchedFileFollowsTheModuleItMixesIn(t *testing.T) {
 }
 
 func TestAnUpdateThatCannotLinkAMixinSaysSo(t *testing.T) {
+	t.Parallel()
 	dir, idx := scanned(t, map[string]string{"order.rb": "class Order\n  include Payable\nend\n", "other.rb": "class Other\nend\n"})
 	refuse(t, idx, "INSERT ON sense_edges WHEN NEW.kind = 'includes'")
 	if _, err := updated(t, dir, idx, map[string]string{"payable.rb": "module Payable\nend\n"}); err == nil {

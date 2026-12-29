@@ -62,6 +62,7 @@ func helperTarget(t *testing.T, db *sql.DB) string {
 const helperFile = "libs/util/src/lib/helper.ts"
 
 func TestTSBarrelsResolveOnEveryKindOfScan(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeBarrelRepo(t, root)
 	ctx := context.Background()
@@ -105,6 +106,7 @@ func TestTSBarrelsResolveOnEveryKindOfScan(t *testing.T) {
 // A barrel that changes must not leave a stale forward behind: once the lib
 // barrel stops re-exporting Helper, the alias no longer reaches it.
 func TestTSBarrelEditReplacesItsForwards(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeBarrelRepo(t, root)
 	ctx := context.Background()
@@ -133,6 +135,7 @@ func TestTSBarrelEditReplacesItsForwards(t *testing.T) {
 // `import Button from './Button'; export default Button` passes a component on.
 // The folder's importer may call it anything, and so may a barrel above it.
 func TestDefaultExportOfAnImportIsForwarded(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"ui/button/Button.ts":  "export default function Button() {}\nexport const size = () => 1\n",

@@ -19,6 +19,7 @@ func (f *faultStampStore) StampFiles(context.Context, []int64, time.Time) error 
 
 // A failed restamp only leaves files reading stale: it must warn, not fail.
 func TestRestampUnchangedWarnsOnWriteFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := &harness{
 		ctx:          context.Background(),
@@ -39,6 +40,7 @@ func TestRestampUnchangedWarnsOnWriteFailure(t *testing.T) {
 // written: an edit landing after the file was read but before its write
 // keeps an mtime newer than the stamp and still reads as stale.
 func TestWrittenFileStampedWithScanStart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter := openIndex(t, t.TempDir())
 	defer func() { _ = adapter.Close() }()

@@ -26,6 +26,7 @@ public class OrderService extends BaseService {
 }
 
 func TestJavaCallsBindThroughTheDeclaredType(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, javaShop)
 	mustScan(t, root)

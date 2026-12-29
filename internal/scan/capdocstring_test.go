@@ -7,6 +7,7 @@ import (
 
 // TestCapDocstring_UnderCap returns the input unchanged.
 func TestCapDocstring_UnderCap(t *testing.T) {
+	t.Parallel()
 	in := "short docstring"
 	got := capDocstring(in)
 	if got != in {
@@ -16,6 +17,7 @@ func TestCapDocstring_UnderCap(t *testing.T) {
 
 // TestCapDocstring_AtCap returns the input unchanged at the boundary.
 func TestCapDocstring_AtCap(t *testing.T) {
+	t.Parallel()
 	in := strings.Repeat("a", docstringMaxBytes)
 	got := capDocstring(in)
 	if got != in {
@@ -27,6 +29,7 @@ func TestCapDocstring_AtCap(t *testing.T) {
 // marker. The cap is the entire raison d'être of the helper; an input
 // even one byte over the budget must come back inside it.
 func TestCapDocstring_OverCap(t *testing.T) {
+	t.Parallel()
 	in := strings.Repeat("a", docstringMaxBytes+1)
 	got := capDocstring(in)
 	if len(got) > docstringMaxBytes {
@@ -43,6 +46,7 @@ func TestCapDocstring_OverCap(t *testing.T) {
 // inside a rune; the walk-back to the nearest rune start is what keeps
 // the stored UTF-8 valid.
 func TestCapDocstring_RuneBoundary(t *testing.T) {
+	t.Parallel()
 	in := strings.Repeat("日", (docstringMaxBytes/3)+1) // > cap, all 3-byte runes
 	got := capDocstring(in)
 	if len(got) > docstringMaxBytes {

@@ -92,6 +92,7 @@ func classFile(rel, class string) *fileResult {
 // and the retry must re-commit the surviving file. After that a clean rescan —
 // the real production path, no fault — must converge on the full, correct set.
 func TestFlushBatchPartialFailureRollsBackAndRetries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	writeSource(t, dir, "a.rb", "class A\nend\n")
@@ -164,6 +165,7 @@ func goMethodFile(rel string) *fileResult {
 // NEW ids. A stale entry surviving the rollback would carry a freed rowid
 // that resolveParentLinks could stamp onto the wrong symbol.
 func TestFlushBatchRollbackDropsPendingParents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	writeSource(t, dir, "read.go", "package mvcc\n\nfunc (s *Store) Read() int { return 1 }\n")
@@ -225,6 +227,7 @@ func (f *faultSymbolStore) WriteSymbol(ctx context.Context, s *model.Symbol) (in
 // comes later in the same file: the method's pendingParent is appended before
 // another symbol's write fails, and the rollback must drop it.
 func TestFlushBatchDropsParentsOfAFailedSymbol(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 
@@ -269,6 +272,7 @@ func TestFlushBatchDropsParentsOfAFailedSymbol(t *testing.T) {
 // is empty, so flushBatch returns cleanly with nothing indexed and a warning
 // for the dropped file.
 func TestFlushBatchWholeBatchFailsDropsAllCleanly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)
 	t.Cleanup(func() { _ = adapter.Close() })
@@ -300,6 +304,7 @@ func TestFlushBatchWholeBatchFailsDropsAllCleanly(t *testing.T) {
 // written, so failedIdx is never set and the error propagates instead of
 // triggering the (inapplicable) undo.
 func TestFlushBatchBeginErrorPropagates(t *testing.T) {
+	t.Parallel()
 	h := &harness{
 		ctx:       context.Background(),
 		idx:       newClosedAdapter(t),
@@ -350,6 +355,7 @@ func (f *faultPrepareEdgeStore) PrepareEdgeStmt(context.Context) (*sql.Stmt, err
 // and surfaces to the caller. Exercising it needs at least one pending edge so
 // the function does not short-circuit on an empty buffer.
 func TestResolveAndWriteEdgesPrepareStmtFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)
 	t.Cleanup(func() { _ = adapter.Close() })
@@ -385,6 +391,7 @@ func (f *faultWriteEdgeStore) WriteEdge(ctx context.Context, e *model.Edge) (int
 // target, takes the WriteEdge branch (not the prepared-statement branch), and
 // the write fails — the error must surface from the transaction.
 func TestResolveAndWriteEdgesFileLevelEdgeWriteFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	adapter := openIndex(t, dir)
@@ -417,6 +424,7 @@ func TestResolveAndWriteEdgesFileLevelEdgeWriteFails(t *testing.T) {
 // load-symbols error return: with a pending edge queued but the index closed,
 // SymbolRefs fails and the error surfaces instead of writing a partial graph.
 func TestResolveAndWriteEdgesErrorReturnsToCaller(t *testing.T) {
+	t.Parallel()
 	h := &harness{
 		ctx:          context.Background(),
 		idx:          newClosedAdapter(t),

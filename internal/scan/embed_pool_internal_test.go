@@ -44,6 +44,7 @@ func makeInputs(n int) []embed.EmbedInput {
 }
 
 func TestEmbedPoolEmptyInputs(t *testing.T) {
+	t.Parallel()
 	pool := &embedPool{
 		embedders: []embed.Embedder{&fakeEmbedder{id: 0}, &fakeEmbedder{id: 1}},
 		workers:   2,
@@ -58,6 +59,7 @@ func TestEmbedPoolEmptyInputs(t *testing.T) {
 }
 
 func TestEmbedPoolParallelFanOut(t *testing.T) {
+	t.Parallel()
 	// Need batches >= 2 to trigger the parallel path; BatchSize=50 → 100 inputs.
 	const total = 2 * embed.BatchSize
 
@@ -92,6 +94,7 @@ func TestEmbedPoolParallelFanOut(t *testing.T) {
 }
 
 func TestEmbedPoolWorkerError(t *testing.T) {
+	t.Parallel()
 	want := errors.New("worker boom")
 	e0 := &fakeEmbedder{id: 0, failErr: want}
 	e1 := &fakeEmbedder{id: 1}
@@ -107,6 +110,7 @@ func TestEmbedPoolWorkerError(t *testing.T) {
 }
 
 func TestEmbedPoolCloseAggregatesFirstError(t *testing.T) {
+	t.Parallel()
 	want := errors.New("close boom")
 	pool := &embedPool{
 		embedders: []embed.Embedder{
@@ -140,6 +144,7 @@ func (e *trackingEmbedder) Embed(context.Context, []embed.EmbedInput) ([][]float
 func (e *trackingEmbedder) Close() error { e.closed = true; return nil }
 
 func TestEmbedPoolSizing(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		ncpu        int
 		wantWorkers int
@@ -162,6 +167,7 @@ func TestEmbedPoolSizing(t *testing.T) {
 }
 
 func TestNewEmbedPoolBuildsWorkers(t *testing.T) {
+	t.Parallel()
 	var threads []int
 	pool, err := newEmbedPool(func(t int) (embed.Embedder, error) {
 		threads = append(threads, t)
@@ -190,6 +196,7 @@ func TestNewEmbedPoolBuildsWorkers(t *testing.T) {
 
 // Each model takes hundreds of megabytes, so an edit must not open them all.
 func TestAFewSymbolsOpenOneModel(t *testing.T) {
+	t.Parallel()
 	opened := 0
 	pool, err := newEmbedPool(func(int) (embed.Embedder, error) {
 		opened++
@@ -205,6 +212,7 @@ func TestAFewSymbolsOpenOneModel(t *testing.T) {
 }
 
 func TestNewEmbedPoolFactoryErrorClosesCreated(t *testing.T) {
+	t.Parallel()
 	want := errors.New("factory boom")
 	var created []*trackingEmbedder
 	calls := 0

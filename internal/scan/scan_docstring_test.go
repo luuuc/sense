@@ -80,6 +80,7 @@ func querySymbol(t *testing.T, root, qualified string) model.Symbol {
 // file's contents as the docstring, so this assertion would fail if any
 // step truncated, normalised, or stripped the value.
 func TestDocstringRoundTrip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const docstring = "validate payment amount before charging the card"
 	src := []byte(docstring)
@@ -108,6 +109,7 @@ func TestDocstringRoundTrip(t *testing.T) {
 // docstring" sentinel: either would silently regress every extractor
 // that legitimately has no comment to attach.
 func TestDocstringEmptyRoundTrip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Empty file → extractor emits Docstring="".
 	if err := os.WriteFile(filepath.Join(root, "bare.docstrwire"), nil, 0o644); err != nil {

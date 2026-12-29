@@ -51,6 +51,7 @@ impl Cache {
 }
 
 func TestRustFieldChainBindsAcrossFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, axumStateFixture)
 	mustScan(t, root)
@@ -81,6 +82,7 @@ func TestRustFieldChainBindsAcrossFiles(t *testing.T) {
 // type. The walk cannot tell which struct a handler is on, so it declines and
 // neither repo's insert gains a typed caller.
 func TestRustFieldChainDeclinesConflictingStructs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"a/state.rs": "pub struct AppState {\n    pub orders: PgRepo,\n}\n",
@@ -110,6 +112,7 @@ func TestRustFieldChainDeclinesConflictingStructs(t *testing.T) {
 // Editing only the handler file must leave the chain bound: a rescan has to
 // match a fresh scan even though AppState's file was not re-extracted.
 func TestRustFieldChainSurvivesHandlerOnlyRescan(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, axumStateFixture)
 	// A non-Rust struct holding a field: its persisted composes edge is skipped.

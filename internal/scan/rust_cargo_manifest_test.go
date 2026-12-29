@@ -6,6 +6,7 @@ import (
 )
 
 func TestReadCargoManifest(t *testing.T) {
+	t.Parallel()
 	m := readCargoManifest([]byte(`
 [package]
 name = "my-app"

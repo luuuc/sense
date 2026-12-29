@@ -49,6 +49,7 @@ func downgradeFTS(t *testing.T, dbPath string) {
 // index carries a pre-snippet FTS table: sqlite.Open migrates it on reopen and
 // scan reports that keyword search will repopulate during the run.
 func TestScanMigratesStaleFTSIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc Run() int { return 1 }\n")
 	ctx := context.Background()

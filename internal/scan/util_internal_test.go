@@ -8,6 +8,7 @@ import (
 )
 
 func TestPrintPhaseBreakdown(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	phases := PhaseTiming{
 		Walk:              300 * time.Millisecond,
@@ -33,6 +34,7 @@ func TestPrintPhaseBreakdown(t *testing.T) {
 }
 
 func TestPrintPhaseBreakdownWithEmbeddings(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	phases := PhaseTiming{
 		Walk:  500 * time.Millisecond,
@@ -47,6 +49,7 @@ func TestPrintPhaseBreakdownWithEmbeddings(t *testing.T) {
 }
 
 func TestPrintPhaseBreakdownZeroTotal(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	printPhaseBreakdown(&buf, 0, PhaseTiming{Walk: time.Millisecond})
 	out := buf.String()
@@ -56,6 +59,7 @@ func TestPrintPhaseBreakdownZeroTotal(t *testing.T) {
 }
 
 func TestSnippetForLineEdgeCases(t *testing.T) {
+	t.Parallel()
 	source := []byte("line one\nline two\nline three\n")
 
 	if got := snippetForLine(source, 0); got != "" {

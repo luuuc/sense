@@ -20,6 +20,7 @@ import (
 // resolver binds the edge to it. This is the anti-pattern the pitch calls
 // out — asserting the emit, not the persistence.
 func TestStructInheritsEdgePersists(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "process_payment_service.rb"), `class Checkout::ProcessPaymentService
   Result = Struct.new(:success, keyword_init: true) do
@@ -87,6 +88,7 @@ end
 // external receiver). The control proves the gate is not a blanket softener;
 // the value object proves it is not a blanket dead-stamper.
 func TestValueObjectDeadCodeTargeted(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "services.rb"), `class ProcessPaymentService
   Result = Struct.new(:success, keyword_init: true) do

@@ -12,6 +12,7 @@ import (
 // Only a target's own arguments place it: its dependency list names other
 // targets, and a package dependency has a path too.
 func TestSwiftTargetPaths(t *testing.T) {
+	t.Parallel()
 	got := swiftTargetPaths(`let package = Package(
     name: "Kit",
     dependencies: [.package(name: "Models", path: "../Models")],
@@ -27,6 +28,7 @@ func TestSwiftTargetPaths(t *testing.T) {
 }
 
 func TestCollectSwiftPackagesSkipsAnUnreadableManifest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "Package.swift"), nil, 0o000); err != nil {
 		t.Fatal(err)

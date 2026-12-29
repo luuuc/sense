@@ -100,6 +100,7 @@ func edgeConfidence(t *testing.T, db *sql.DB, source, target, kind string) float
 }
 
 func TestImportAwareGoResolutionEndToEnd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeImportAwareRepo(t, root)
 	if _, err := scan.Run(context.Background(), quietOpts(root)); err != nil {
@@ -142,6 +143,7 @@ func TestImportAwareGoResolutionEndToEnd(t *testing.T) {
 }
 
 func TestImportAwareGoResolutionSurvivesIncremental(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeImportAwareRepo(t, root)
 	if _, err := scan.Run(context.Background(), quietOpts(root)); err != nil {

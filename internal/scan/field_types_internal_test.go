@@ -14,6 +14,7 @@ import (
 // A persisted composes edge points at its field's declaration line; the name is
 // read back from there, and anything that is not a field declaration gives "".
 func TestRustFieldAtReadsTheDeclarationLine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	src := "pub struct AppState {\n    pub(crate) orders: Arc<dyn OrderRepo>,\n    #[serde(skip)]\n}\n"
 	if err := os.WriteFile(filepath.Join(root, "state.rs"), []byte(src), 0o644); err != nil {
@@ -34,6 +35,7 @@ func TestRustFieldAtReadsTheDeclarationLine(t *testing.T) {
 }
 
 func TestSwiftFieldDeclarations(t *testing.T) {
+	t.Parallel()
 	for line, want := range map[string]string{
 		"  let repo: Repo": "repo",
 		"  @StateObject private var model = OrdersModel()":        "model",
@@ -68,6 +70,7 @@ func (s failKindStore) EdgesOfKind(_ context.Context, kind model.EdgeKind) ([]mo
 // Without the stored fields a rescan would bind fewer calls than a fresh scan,
 // so failing to load them fails the pass.
 func TestFieldTableNeedsTheStoredFields(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []model.EdgeKind{model.EdgeComposes, model.EdgeReferences} {
 		h := &harness{
 			ctx: context.Background(), idx: failKindStore{kind: kind},

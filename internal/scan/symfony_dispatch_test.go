@@ -76,6 +76,7 @@ const sendersToReceivers = `
 	WHERE sent.kind = 'calls' AND sent.confidence = 0.9 AND got.confidence = 0.9`
 
 func TestSymfonyDispatchReachesItsReceivers(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, symfonyApp)
 	mustScan(t, root)
@@ -143,6 +144,7 @@ func TestASymfonyEventReachesAListenerAddedByAnUpdate(t *testing.T) {
 // Most events are heard by nobody in the repo. Sending one leaves the link to
 // the class it creates as sure as it was, on the line that creates it.
 func TestASymfonyEventNobodyHearsAddsNoGuess(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"src/Event/Placed.php": "<?php\nnamespace App\\Event;\nclass Placed {}\n",

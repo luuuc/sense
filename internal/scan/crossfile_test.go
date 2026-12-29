@@ -48,6 +48,7 @@ const crossFileRoot = "testdata/crossfile"
 // cross-file edges — intra-file edges are filtered out so the
 // assertion speaks precisely to the topology under test.
 func TestCrossFileFixtures(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir(crossFileRoot)
 	if err != nil {
 		t.Fatalf("read %s: %v", crossFileRoot, err)

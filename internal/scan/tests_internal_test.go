@@ -19,6 +19,7 @@ import (
 // that can silently rot when someone adds a new suffix or language
 // without updating the matcher.
 func TestImplSibling(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		path     string
 		language string
@@ -73,6 +74,7 @@ func TestImplSibling(t *testing.T) {
 }
 
 func TestMirrorImpl(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		path     string
 		language string
@@ -140,6 +142,7 @@ func jvmMain(module, class string) []string {
 }
 
 func TestMigrateEmbeddingModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "index.db")
@@ -229,6 +232,7 @@ func TestMigrateEmbeddingModel(t *testing.T) {
 }
 
 func TestRepresentativeTestSymbol(t *testing.T) {
+	t.Parallel()
 	t.Run("empty slice", func(t *testing.T) {
 		_, ok := representativeTestSymbol(nil)
 		if ok {

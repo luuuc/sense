@@ -76,6 +76,7 @@ public class OrdersController
 // A literal Send or Publish reaches every handler of that message through one
 // mediator:<Message> hop, at convention confidence on both edges.
 func TestCSharpMediatorSendReachesItsHandlers(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, csharpMediator)
 	mustScan(t, root)

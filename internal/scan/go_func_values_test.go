@@ -93,6 +93,7 @@ func referencesOf(t *testing.T, root, source string) []string {
 }
 
 func TestGoFunctionsUsedAsValuesAreReferenced(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, goValues)
 	res, err := scan.Run(context.Background(), quietOpts(root))
@@ -125,6 +126,7 @@ func TestGoFunctionsUsedAsValuesAreReferenced(t *testing.T) {
 
 // The function may be written after the file that passes it.
 func TestGoFunctionValuesFollowEditsElsewhere(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"go.mod":   "module example.com/app\n",

@@ -19,6 +19,7 @@ import { save } from '@/items';
 // From a page through an alias, a renamed default import, a barrel and the
 // app's own registrations, and the same again when either side changes alone.
 func TestVuePageReachesWhatItImportsOrTheAppRegisters(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const page, app = "src/pages/index.vue", `import { createApp } from 'vue'
 import MkIcon from './MkIcon.vue'
@@ -81,6 +82,7 @@ app.component('MkGone')
 }
 
 func TestATestBesideAVueFileTestsIt(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"src/Card.vue":     "<template><p /></template>",

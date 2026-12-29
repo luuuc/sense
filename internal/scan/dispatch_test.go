@@ -26,6 +26,7 @@ func openTempAdapter(t *testing.T) *sqlite.Adapter {
 }
 
 func TestWriteReadDispatchNamesRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
@@ -57,6 +58,7 @@ func TestWriteReadDispatchNamesRoundTrip(t *testing.T) {
 }
 
 func TestWriteDispatchNamesUnionsWithExisting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
@@ -80,6 +82,7 @@ func TestWriteDispatchNamesUnionsWithExisting(t *testing.T) {
 }
 
 func TestWriteDispatchNamesEmptyNoKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
@@ -101,6 +104,7 @@ func TestWriteDispatchNamesEmptyNoKey(t *testing.T) {
 // while a successful write (nil err) is silent. The scan must keep the index
 // it already wrote even when the dead-code recall signal fails to persist.
 func TestWarnMetaWrite(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 
 	warnMetaWrite(&buf, "dispatch-names", nil)
@@ -122,6 +126,7 @@ type errForced struct{}
 func (errForced) Error() string { return "forced meta write failure" }
 
 func TestWriteReadMentionedNamesRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
@@ -146,6 +151,7 @@ func TestWriteReadMentionedNamesRoundTrip(t *testing.T) {
 }
 
 func TestWriteMentionedNamesUnionsWithExisting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
@@ -167,6 +173,7 @@ func TestWriteMentionedNamesUnionsWithExisting(t *testing.T) {
 }
 
 func TestWriteMentionedNamesEmptyNoKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
@@ -183,6 +190,7 @@ func TestWriteMentionedNamesEmptyNoKey(t *testing.T) {
 }
 
 func TestReadDispatchNamesCorruptIsEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
@@ -202,6 +210,7 @@ func TestReadDispatchNamesCorruptIsEmpty(t *testing.T) {
 // adapter makes the underlying meta read/write fail, and both functions must
 // surface that rather than swallow it.
 func TestDispatchNamesAdapterErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 	_ = a.Close() // force every subsequent query to error
@@ -225,6 +234,7 @@ func TestDispatchNamesAdapterErrors(t *testing.T) {
 // lets HarvestedLangs diverge from the mention keyset for a real, non-harvesting
 // language.
 func TestScanWritesHarvestedLangs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	senseDir := filepath.Join(root, ".sense")
@@ -279,6 +289,7 @@ func TestScanWritesHarvestedLangs(t *testing.T) {
 // sense_meta key, where the dead-code Go voice reads it to keep the function
 // open-world (it is called from C, never by a Go caller).
 func TestScanWritesCgoExports(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	senseDir := filepath.Join(root, ".sense")
@@ -313,6 +324,7 @@ func TestScanWritesCgoExports(t *testing.T) {
 // voice reads it. It exercises all four RustHarvestEmitter collector paths in one
 // scan.
 func TestScanWritesRustHarvest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	senseDir := filepath.Join(root, ".sense")
@@ -383,6 +395,7 @@ impl Greeter for Robot {
 // the TSHarvestEmitter collector paths plus the shared mention/dispatch harvest in
 // one scan.
 func TestScanWritesTSHarvest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	senseDir := filepath.Join(root, ".sense")
@@ -445,6 +458,7 @@ export default function Page() {}
 // does not. It exercises the LangspecHarvestEmitter collector path plus the
 // harness aggregation in one scan.
 func TestScanWritesLangspecAnnotated(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	senseDir := filepath.Join(root, ".sense")
@@ -487,6 +501,7 @@ public class Svc {
 // mirroring the dispatch/mention round-trips: a written set reads back, and an
 // empty set leaves the key absent (self-heals on the next scan).
 func TestWriteReadTSHarvestRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a := openTempAdapter(t)
 
@@ -519,6 +534,7 @@ func TestWriteReadTSHarvestRoundTrip(t *testing.T) {
 // removes the stale bare `mentioned_names`/`dispatch_names` union keys a
 // pre-feature index left behind, while the per-language keys survive.
 func TestScanDeletesLegacyUnionKeys(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	senseDir := filepath.Join(root, ".sense")
@@ -569,6 +585,7 @@ func TestScanDeletesLegacyUnionKeys(t *testing.T) {
 // that reflectively dispatches on a literal name persists that name to
 // sense_meta, where the dead-code arbiter reads it.
 func TestScanWritesDispatchNames(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	senseDir := filepath.Join(root, ".sense")
@@ -613,6 +630,7 @@ func TestScanWritesDispatchNames(t *testing.T) {
 // open-world. It also confirms python is recorded as a mention-harvesting
 // language.
 func TestScanWritesPythonHarvest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	senseDir := filepath.Join(root, ".sense")

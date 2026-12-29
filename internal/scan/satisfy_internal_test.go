@@ -17,6 +17,7 @@ import (
 // guard: querying the Go files fails on a closed index and the wrapped error
 // surfaces instead of an empty-but-successful pass.
 func TestSatisfyInterfacesQueryError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), out: io.Discard, warn: io.Discard}
 	if err := h.satisfyInterfaces(); err == nil {
 		t.Fatal("expected error querying go files on a closed index")
@@ -27,6 +28,7 @@ func TestSatisfyInterfacesQueryError(t *testing.T) {
 // querying the includes edges fails on a closed index and the wrapped error
 // returns before any expansion or promotion consumes the map.
 func TestLoadEmbeddingsEdgeQueryError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), out: io.Discard, warn: io.Discard}
 	if _, err := h.loadEmbeddings(); err == nil {
 		t.Fatal("expected error loading includes edges on a closed index")
@@ -53,6 +55,7 @@ func (f *faultSatisfyQueryStore) Query(context.Context, index.Filter) ([]model.S
 // failure (satisfy.go:65-67): the Go-file set loads, but loading the symbols to
 // classify fails, so the wrapped error surfaces instead of an empty pass.
 func TestSatisfyInterfacesSymbolQueryError(t *testing.T) {
+	t.Parallel()
 	h := &harness{
 		ctx:  context.Background(),
 		idx:  &faultSatisfyQueryStore{Adapter: newOpenAdapter(t)},
@@ -65,6 +68,7 @@ func TestSatisfyInterfacesSymbolQueryError(t *testing.T) {
 }
 
 func TestMethodSetSatisfies(t *testing.T) {
+	t.Parallel()
 	methods := map[string]arity{"Read": {}, "Write": {}, "Close": {}}
 
 	if !methodSetSatisfies(methods, map[string]arity{"Read": {}, "Write": {}}) {
@@ -82,6 +86,7 @@ func TestMethodSetSatisfies(t *testing.T) {
 }
 
 func TestPromoteEmbeddedMethods(t *testing.T) {
+	t.Parallel()
 	outer := &structInfo{methods: map[string]arity{"Own": {}}}
 	inner := &structInfo{methods: map[string]arity{"Read": {}, "Write": {}}}
 
@@ -109,6 +114,7 @@ func TestPromoteEmbeddedMethods(t *testing.T) {
 // The method four levels down reaches the outermost struct whichever id comes
 // first, and structs that embed one another do not loop.
 func TestPromoteEmbeddedMethodsThroughAnyDepth(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][]int64{{1, 2, 3, 4, 5}, {5, 4, 3, 2, 1}} {
 		structs, embeddings := map[int64]*structInfo{}, map[int64][]int64{}
 		for i, id := range order {
@@ -132,6 +138,7 @@ func TestPromoteEmbeddedMethodsThroughAnyDepth(t *testing.T) {
 // expansion would shrink required sets and re-create false satisfaction),
 // diamonds dedupe, and unknown targets contribute nothing.
 func TestExpandInterfaceMethodSets(t *testing.T) {
+	t.Parallel()
 	interfaces := map[int64]*ifaceInfo{
 		1: {methods: map[string]arity{"A": {}}},
 		2: {methods: map[string]arity{"B": {}}},
@@ -165,6 +172,7 @@ func TestExpandInterfaceMethodSets(t *testing.T) {
 // DIFFERENT arities collapses to UNKNOWN — map order never decides, and the
 // conservative direction (keep the edge) holds.
 func TestExpandInterfaceMethodSetsArityConflict(t *testing.T) {
+	t.Parallel()
 	k := func(p, r int) arity { return arity{params: p, results: r, known: true} }
 	interfaces := map[int64]*ifaceInfo{
 		1: {methods: map[string]arity{"Close": k(0, 1)}},
@@ -185,6 +193,7 @@ func TestExpandInterfaceMethodSetsArityConflict(t *testing.T) {
 // TestExpandInterfaceMethodSetsCycle proves termination on an embedding cycle
 // (illegal Go, but the index can contain mid-edit or misresolved code).
 func TestExpandInterfaceMethodSetsCycle(t *testing.T) {
+	t.Parallel()
 	interfaces := map[int64]*ifaceInfo{
 		1: {methods: map[string]arity{"A": {}}},
 		2: {methods: map[string]arity{"B": {}}},
@@ -200,6 +209,7 @@ func TestExpandInterfaceMethodSetsCycle(t *testing.T) {
 // embedded interface VALUE (the pageState shape): the interface's expanded
 // method set delegates wholesale onto the struct.
 func TestPromoteThroughEmbeddedInterface(t *testing.T) {
+	t.Parallel()
 	iface := &ifaceInfo{methods: map[string]arity{"A": {}, "B": {}}}
 	st := &structInfo{methods: map[string]arity{"Own": {}}}
 	structs := map[int64]*structInfo{1: st}
@@ -256,6 +266,7 @@ func (f *satisfyFakeStore) WriteEdge(context.Context, *model.Edge) (int64, error
 // satisfaction edges, silently (no skip warning). S has method M so it
 // satisfies I; the 600K method-less filler structs satisfy nothing.
 func TestSatisfyInterfacesOverBudgetWrites(t *testing.T) {
+	t.Parallel()
 	var warn bytes.Buffer
 	structID := int64(3)
 	f := &recordingSatisfyStore{satisfyFakeStore: satisfyFakeStore{Adapter: newOpenAdapter(t)}}
@@ -283,6 +294,7 @@ func TestSatisfyInterfacesOverBudgetWrites(t *testing.T) {
 // TestSatisfyInterfacesEmbeddingsLoadError covers the shared embeddings load
 // failing inside the full pass.
 func TestSatisfyInterfacesEmbeddingsLoadError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(),
 		idx: &satisfyFakeStore{Adapter: newOpenAdapter(t), edgesErr: errors.New("injected edges failure")},
 		out: io.Discard, warn: io.Discard}
@@ -295,6 +307,7 @@ func TestSatisfyInterfacesEmbeddingsLoadError(t *testing.T) {
 // inside the transaction: S has method M so it satisfies I, and the injected
 // WriteEdge failure must surface wrapped.
 func TestSatisfyInterfacesWriteError(t *testing.T) {
+	t.Parallel()
 	structID := int64(3)
 	f := &satisfyFakeStore{Adapter: newOpenAdapter(t), writeErr: errors.New("injected write failure")}
 	f.syms = []model.Symbol{
@@ -312,6 +325,7 @@ func TestSatisfyInterfacesWriteError(t *testing.T) {
 // TestLoadEmbeddingsSkipsNilSource pins the adjacency build: an includes edge
 // without a resolved source contributes nothing.
 func TestLoadEmbeddingsSkipsNilSource(t *testing.T) {
+	t.Parallel()
 	src := int64(1)
 	f := &satisfyFakeStore{Adapter: newOpenAdapter(t), edges: []model.Edge{
 		{SourceID: nil, TargetID: 9},
@@ -330,6 +344,7 @@ func TestLoadEmbeddingsSkipsNilSource(t *testing.T) {
 // TestPromoteEmbeddedMethodsUnknownTarget pins the skip for a target that is
 // neither a known interface nor a known struct (stdlib, unresolved).
 func TestPromoteEmbeddedMethodsUnknownTarget(t *testing.T) {
+	t.Parallel()
 	st := &structInfo{methods: map[string]arity{"Own": {}}}
 	structs := map[int64]*structInfo{1: st}
 	promoteEmbeddedMethodSets(structs, nil, map[int64][]int64{1: {99}})
@@ -358,6 +373,7 @@ func hasMethod(methods map[string]arity, name string) bool {
 // bucket of each of its methods, exactly once, and buckets are sorted by
 // symbol ID so downstream edge writes are deterministic.
 func TestIndexStructMethods(t *testing.T) {
+	t.Parallel()
 	structs := map[int64]*structInfo{
 		2: mkStruct(2, "Read", "Close"),
 		1: mkStruct(1, "Read"),
@@ -385,6 +401,7 @@ func TestIndexStructMethods(t *testing.T) {
 // candidates — falling through to any other bucket would emit false 0.9
 // satisfaction edges for interfaces nothing implements.
 func TestCandidateStructs(t *testing.T) {
+	t.Parallel()
 	structs := map[int64]*structInfo{
 		1: mkStruct(1, "Read", "Close"),
 		2: mkStruct(2, "Read"),
@@ -446,6 +463,7 @@ func satisfyPairs(t *testing.T, syms []model.Symbol, includes []model.Edge) map[
 //   - struct 4 satisfies iface 10 ONLY through methods promoted from its
 //     embedded struct 5 (kills index-built-before-promotion).
 func TestSatisfyDifferentialOracle(t *testing.T) {
+	t.Parallel()
 	pid := func(i int64) *int64 { return &i }
 	syms := []model.Symbol{
 		{ID: 10, Name: "IReadCloser", Kind: model.KindInterface, FileID: 1},
@@ -501,6 +519,7 @@ func TestSatisfyDifferentialOracle(t *testing.T) {
 // one-method interfaces sharing a ubiquitous method. Every candidate is a true
 // satisfier, so the "cost" is exactly the correct output, not wasted checks.
 func TestSatisfyUbiquitousMethodInterfaces(t *testing.T) {
+	t.Parallel()
 	pid := func(i int64) *int64 { return &i }
 	var syms []model.Symbol
 	const nIfaces, nStructs = 5, 4
@@ -528,6 +547,7 @@ func TestSatisfyUbiquitousMethodInterfaces(t *testing.T) {
 // two-shape equivalence rows are load-bearing: interface members and
 // receiver-form declarations of the same signature MUST parse equal.
 func TestParseMethodArity(t *testing.T) {
+	t.Parallel()
 	known := func(p, r int) arity { return arity{params: p, results: r, known: true} }
 	unknown := arity{}
 	cases := []struct {
@@ -605,6 +625,7 @@ func TestParseMethodArity(t *testing.T) {
 // TestArityCompatible pins the asymmetry: UNKNOWN on either side keeps the
 // name-only fallback; both known require equality on BOTH params and results.
 func TestArityCompatible(t *testing.T) {
+	t.Parallel()
 	k := func(p, r int) arity { return arity{params: p, results: r, known: true} }
 	u := arity{}
 	if !u.compatible(k(1, 1)) || !k(1, 1).compatible(u) || !u.compatible(u) {
@@ -630,6 +651,7 @@ func TestArityCompatible(t *testing.T) {
 // 8's parse must be a concrete arity, so this test FAILS the day snippet
 // shape drifts and the junk quietly returns.
 func TestSatisfyArityThroughFullPass(t *testing.T) {
+	t.Parallel()
 	pid := func(i int64) *int64 { return &i }
 	syms := []model.Symbol{
 		{ID: 40, Name: "IWriter", Kind: model.KindInterface, FileID: 1},
@@ -674,6 +696,7 @@ func TestSatisfyArityThroughFullPass(t *testing.T) {
 // MISMATCH and survives on match; an embedder's own declaration shadows an
 // embedded one with different arity (Go semantics), order-proof.
 func TestSatisfyArityPromotion(t *testing.T) {
+	t.Parallel()
 	pid := func(i int64) *int64 { return &i }
 	syms := []model.Symbol{
 		{ID: 50, Name: "ICloser", Kind: model.KindInterface, FileID: 1},
@@ -723,6 +746,7 @@ func TestSatisfyArityPromotion(t *testing.T) {
 // disagreement must collapse to UNKNOWN (keep the edge), never let embed order
 // pick a winner and drop a compile-true satisfier.
 func TestPromoteSiblingEmbedConflict(t *testing.T) {
+	t.Parallel()
 	pid := func(i int64) *int64 { return &i }
 	syms := []model.Symbol{
 		{ID: 60, Name: "IM", Kind: model.KindInterface, FileID: 1},
@@ -754,6 +778,7 @@ func TestPromoteSiblingEmbedConflict(t *testing.T) {
 // implementor must survive — if expansion loses arity, the junk class
 // silently returns on every composed interface (the common Go shape).
 func TestSatisfyComposedInterfaceArity(t *testing.T) {
+	t.Parallel()
 	pid := func(i int64) *int64 { return &i }
 	syms := []model.Symbol{
 		{ID: 70, Name: "IWrite", Kind: model.KindInterface, FileID: 1},
@@ -780,6 +805,7 @@ func TestSatisfyComposedInterfaceArity(t *testing.T) {
 // TestClearSatisfactionEdgesError surfaces the delete failing (closed index):
 // the transaction must abort rather than write alongside a failed clear.
 func TestClearSatisfactionEdgesError(t *testing.T) {
+	t.Parallel()
 	h := &harness{ctx: context.Background(), idx: newClosedAdapter(t), out: io.Discard, warn: io.Discard}
 	if err := h.clearSatisfactionEdges(); err == nil {
 		t.Fatal("expected the clear to surface a closed-index error")

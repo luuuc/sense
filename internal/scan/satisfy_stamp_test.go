@@ -16,6 +16,7 @@ import (
 // full symbol table on every scan. The status advisory can therefore honestly
 // say "run 'sense scan'" instead of demanding a rebuild.
 func TestScanStampsSatisfyUnbudgetedMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 
@@ -48,6 +49,7 @@ func TestScanStampsSatisfyUnbudgetedMeta(t *testing.T) {
 // arity-matching fix: fresh scan stamps, and a PLAIN rescan re-stamps a
 // stripped index because the satisfy pass recomputes every scan.
 func TestScanStampsSatisfyArityMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), storeTypeSrc)
 
@@ -82,6 +84,7 @@ func TestScanStampsSatisfyArityMeta(t *testing.T) {
 // upsert semantics keep stale junk forever and a tightening of the matcher
 // never reaches existing indexes.
 func TestSatisfyClearsStaleEdges(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "kvstore.go"), `package kv
 

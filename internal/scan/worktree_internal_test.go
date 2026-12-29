@@ -10,6 +10,7 @@ import (
 // A first scan that finds the copy of another session did not write every file
 // itself, so it must know that it starts from a copy.
 func TestFirstScanKnowsTheCopyOfAnotherSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	if startsFromCopy(ctx, root) {

@@ -13,6 +13,7 @@ import (
 // results in completion order) would surface as a mismatch. Runs under `-race`
 // in `make cover`, which also exercises the concurrent results[i] writes.
 func TestParseAllFilesPreservesEntryOrder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	const n = 25
 	entries := make([]walkEntry, n)
@@ -56,6 +57,7 @@ func className(i int) string {
 // walking a path that does not exist surfaces the error rather than returning an
 // empty entry set that would silently index nothing.
 func TestCollectPathsWalkErrorPropagates(t *testing.T) {
+	t.Parallel()
 	h := newWalkHarness(newClosedAdapter(t))
 	if _, err := h.collectPaths(filepath.Join(t.TempDir(), "does-not-exist")); err == nil {
 		t.Fatal("expected an error walking a missing root")
@@ -66,6 +68,7 @@ func TestCollectPathsWalkErrorPropagates(t *testing.T) {
 // index can't serve the hash map, and the wrapped error must surface so the walk
 // fails loudly instead of treating every file as changed.
 func TestPreloadHashesErrorPropagates(t *testing.T) {
+	t.Parallel()
 	h := newWalkHarness(newClosedAdapter(t))
 	if _, err := h.preloadHashes(); err == nil {
 		t.Fatal("expected an error loading hashes from a closed index")

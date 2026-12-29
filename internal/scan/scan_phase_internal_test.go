@@ -16,6 +16,7 @@ import (
 // returns its error. This walks every warn-and-continue guard plus the one fatal
 // return in a single call (scan.go:400-415).
 func TestFinalizeScanSchemaStampFatal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter := newClosedAdapter(t)
 	h := &harness{
@@ -36,6 +37,7 @@ func TestFinalizeScanSchemaStampFatal(t *testing.T) {
 // (scan.go:701-703): preparing the per-symbol statement fails on a closed
 // index, so the walk aborts before collecting any path.
 func TestWalkTreePrepareStmtError(t *testing.T) {
+	t.Parallel()
 	h := &harness{
 		ctx:       context.Background(),
 		idx:       newClosedAdapter(t),
@@ -54,6 +56,7 @@ func TestWalkTreePrepareStmtError(t *testing.T) {
 // (scan.go:771-773): a regular file matched by the ignore matcher is dropped
 // from the walk entries and not counted, while an unmatched sibling is kept.
 func TestCollectPathsSkipsIgnoredFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "keep.go"), "package p\n")
 	writeFile(t, filepath.Join(root, "skip.go"), "package p\n")
@@ -91,6 +94,7 @@ func TestCollectPathsSkipsIgnoredFile(t *testing.T) {
 // ends, so a scan of more than batchSize files exercises the in-loop flush as
 // well as the trailing one.
 func TestAccountAndWriteFlushesMidBatch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for i := 0; i < batchSize+5; i++ {
 		writeSource(t, root, filepath.Join("pkg", fmt.Sprintf("f%d.go", i)), "package pkg\n\nfunc F() {}\n")

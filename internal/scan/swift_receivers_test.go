@@ -80,6 +80,7 @@ var swiftShopEdges = []string{
 }
 
 func TestSwiftMembersBindAcrossFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, swiftShop)
 	mustScan(t, root)
@@ -105,6 +106,7 @@ func TestSwiftMembersBindAcrossFiles(t *testing.T) {
 // A rescan of any one file has to leave the graph a fresh scan would build,
 // though the files its chains walk through were not read again.
 func TestSwiftSingleFileRescanMatchesAFreshScan(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, swiftShop)
 	mustScan(t, root)
@@ -122,6 +124,7 @@ func TestSwiftSingleFileRescanMatchesAFreshScan(t *testing.T) {
 // with a payload is written like a call on its type. And a file that only
 // adds an init has no symbol of its own, yet it is Swift like any other.
 func TestSwiftMissedMemberIsNoConfidentEdge(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"Endpoint.swift":   "enum Endpoint { case translate(id: Int) }\n",
@@ -148,6 +151,7 @@ func TestSwiftMissedMemberIsNoConfidentEdge(t *testing.T) {
 // is a guess. What only the app implements is the app's, on any type, and so is
 // what it adds to the Apple type itself.
 func TestSwiftCallOnAnAppleTypeIsNotTheProtocolsItAdopts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"Opener.swift":         "protocol Opener { func openPage(); func store(); func isPad(); func announce() }\nextension Opener { func store() {} }\n",
@@ -191,6 +195,7 @@ func TestSwiftCallOnAnAppleTypeIsNotTheProtocolsItAdopts(t *testing.T) {
 // is no symbol. Reading it is not a use of the protocol, nor of whatever else
 // has that name. A value typed as the protocol does use it.
 func TestSwiftStoredPropertyIsNotTheRequirementItMeets(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"Taxed.swift":  "protocol Taxed { var siteID: Int { get }; var onDone: (() -> Void)? { get }; func total() -> Int }\nextension Taxed { func label() {} }\n",
@@ -232,6 +237,7 @@ func TestSwiftStoredPropertyIsNotTheRequirementItMeets(t *testing.T) {
 // An app adds its own version of a method an Apple type already has, under the
 // same name with other labels. The labels tell whose a call is.
 func TestSwiftLabelsTellAnAppleMethodFromTheAppsOverload(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const use = `class Screen: UIViewController {
     func apple() { Task.sleep(nanoseconds: 1); present(self, animated: true) }
@@ -276,6 +282,7 @@ func TestSwiftLabelsTellAnAppleMethodFromTheAppsOverload(t *testing.T) {
 // The app's overload can also come from a protocol it makes the Apple type
 // adopt.
 func TestSwiftLabelsTellAnAppleMethodFromAnAdoptedProtocols(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"Storing.swift": "protocol Storing {}\nextension Storing { func value(for k: Int) {} }\nextension UserDefaults: Storing {}\n",
@@ -301,6 +308,7 @@ class Screen {
 // outside it, has no symbol at one end. A rescan of another file still has to
 // know it, and forget it once the code drops it.
 func TestSwiftRescanKnowsBasesOutsideTheRepo(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const use = `class Client {
     let d: UserDefaults
@@ -360,6 +368,7 @@ func swiftCalls(t *testing.T, root string) []string {
 // the object, but a call through it is as typed as any other. A rescan that
 // does not re-read the property's file must type it the same.
 func TestSwiftNonOwningPropertyTypesCallsWithoutHolding(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
 		"Store.swift": "final class Store { func push() {} }\nfinal class Other { func push() {} }\n",

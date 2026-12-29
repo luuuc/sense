@@ -29,6 +29,7 @@ func angularSelector(class, selector string) string {
 // From a template to its component, the class that one extends and the
 // components it shows, and the same again when one side changes alone.
 func TestAngularTemplateReachesItsComponentAndThoseItShows(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const class, template = "apps/web/cart/cart.component.ts", "apps/web/cart/cart.component.html"
 	files := map[string]string{
