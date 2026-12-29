@@ -17,8 +17,10 @@ func (Extractor) HarvestsMentions() bool { return true }
 // harvest streams what the dead-code voice reads: every name the file writes
 // other than to declare it, and what runs without being named.
 func (w *walker) harvest(root *sitter.Node) error {
+	// One read of the tree serves every pass below, each about one kind of node.
+	nodes := extract.IndexNamed(root)
 	if me, ok := w.emit.(extract.MentionEmitter); ok {
-		if err := w.harvestMentions(root, me); err != nil {
+		if err := w.harvestMentions(root, nodes, me); err != nil {
 			return err
 		}
 	}
@@ -27,13 +29,13 @@ func (w *walker) harvest(root *sitter.Node) error {
 		return nil
 	}
 	for _, kind := range []string{"class_declaration", "protocol_declaration"} {
-		err := extract.WalkNamedDescendants(root, kind, func(n *sitter.Node) error { return w.harvestType(n, he) })
+		err := nodes.Walk(kind, func(n *sitter.Node) error { return w.harvestType(n, he) })
 		if err != nil {
 			return err
 		}
 	}
 	for _, kind := range []string{"function_declaration", "property_declaration"} {
-		err := extract.WalkNamedDescendants(root, kind, func(n *sitter.Node) error { return w.harvestMember(n, he) })
+		err := nodes.Walk(kind, func(n *sitter.Node) error { return w.harvestMember(n, he) })
 		if err != nil {
 			return err
 		}
@@ -51,8 +53,8 @@ var wordsInText = regexp.MustCompile(`[\p{L}_][\p{L}\p{N}_]*`)
 // harvestMentions streams the names the file writes. A file with parse errors
 // streams every word, its own declarations included: what the parser made of
 // it proves nothing.
-func (w *walker) harvestMentions(root *sitter.Node, me extract.MentionEmitter) error {
-	names := w.namesWritten(root)
+func (w *walker) harvestMentions(root *sitter.Node, nodes *extract.NodeIndex, me extract.MentionEmitter) error {
+	names := w.namesWritten(nodes)
 	if root.HasError() {
 		names = Extractor{}.MentionsInText(w.source)
 	}
@@ -64,13 +66,13 @@ func (w *walker) harvestMentions(root *sitter.Node, me extract.MentionEmitter) e
 	return nil
 }
 
-func (w *walker) namesWritten(root *sitter.Node) []string {
+func (w *walker) namesWritten(nodes *extract.NodeIndex) []string {
 	name := func(n *sitter.Node, _ []byte) string { return w.name(n) }
-	names := extract.HarvestMentions(root, w.source, extract.MentionWalkSpec{
+	names := extract.HarvestMentionsIn(nodes, w.source, extract.MentionWalkSpec{
 		NameOf:             map[string]func(*sitter.Node, []byte) string{"simple_identifier": name, "type_identifier": name},
 		SkipDefinitionName: w.isDefinitionName,
 	})
-	_ = extract.WalkNamedDescendants(root, "line_str_text", func(n *sitter.Node) error {
+	_ = nodes.Walk("line_str_text", func(n *sitter.Node) error {
 		if s := w.text(n); namesInString.MatchString(s) {
 			names = append(names, strings.Split(s, ".")...)
 		}
