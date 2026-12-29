@@ -113,3 +113,31 @@ func TestWriteTemporalPairExecError(t *testing.T) {
 		t.Fatal("expected error executing a temporal edge on a closed statement")
 	}
 }
+
+// TestTemporalPairWithAFileThatDeclaresNothing: a file with no symbols gets
+// no representative, and a pair missing one writes no link.
+func TestTemporalPairWithAFileThatDeclaresNothing(t *testing.T) {
+	ctx := context.Background()
+	adapter := newOpenAdapter(t)
+	if _, err := adapter.WriteFile(ctx, &model.File{Path: "lib/empty.rb", Language: "ruby", Hash: "h"}); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	h := &harness{ctx: ctx, idx: adapter, warn: io.Discard}
+
+	reps, err := h.representativeSymbols(map[string]bool{"lib/empty.rb": true})
+	if err != nil {
+		t.Fatalf("representativeSymbols: %v", err)
+	}
+	if len(reps) != 0 {
+		t.Fatalf("representatives = %v, want none", reps)
+	}
+
+	pair := pairKey{a: "lib/empty.rb", b: "pkg/a.rb"}
+	written, err := h.writeTemporalEdges([]pairKey{pair}, reps, map[pairKey]int{pair: 3}, map[string]int{pair.a: 3, pair.b: 3})
+	if err != nil {
+		t.Fatalf("writeTemporalEdges: %v", err)
+	}
+	if written != 0 {
+		t.Errorf("written = %d, want 0", written)
+	}
+}

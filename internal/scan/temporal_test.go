@@ -287,3 +287,27 @@ func TestCountCoChangesLeavesOutFilesThatRarelyChange(t *testing.T) {
 		t.Errorf("file count for c/z.go = %d, want 1", fileCounts["c/z.go"])
 	}
 }
+
+func TestCountCoChangesSkipsFilesOfOneDirectory(t *testing.T) {
+	indexed := map[string]bool{"a/x.go": true, "a/y.go": true}
+	commits := [][]string{
+		{"a/x.go", "a/y.go"},
+		{"a/x.go", "a/y.go"},
+		{"a/x.go", "a/y.go"},
+	}
+
+	pairs, _ := countCoChanges(commits, indexed)
+	if len(pairs) != 0 {
+		t.Errorf("pairs = %v, want none for files of one directory", pairs)
+	}
+}
+
+func TestSignificantPairsDropsPairsBelowTheThreshold(t *testing.T) {
+	often := makePairKey("a/x.go", "b/y.go")
+	rarely := makePairKey("a/x.go", "c/z.go")
+
+	got := significantPairs(map[pairKey]int{often: minCoChanges, rarely: minCoChanges - 1})
+	if len(got) != 1 || got[0] != often {
+		t.Errorf("significantPairs = %v, want only %v", got, often)
+	}
+}
