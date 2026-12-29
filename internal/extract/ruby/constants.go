@@ -165,18 +165,17 @@ func collectLocalNames(body *sitter.Node, source []byte, seed map[string]bool) m
 	if body == nil {
 		return locals
 	}
-	for _, kind := range []string{"assignment", "operator_assignment"} {
-		_ = extract.WalkNamedDescendants(body, kind, func(n *sitter.Node) error {
+	_ = extract.WalkNamed(body, func(n *sitter.Node, kind string) error {
+		switch kind {
+		case "assignment", "operator_assignment":
 			// `x = ...` (identifier) and `a, b = ...` (left_assignment_list)
 			// both reduce to their identifier names. Attribute writes like
 			// `obj.attr = ...` add their receiver too — harmless, it just
 			// suppresses one would-be self-call.
 			addIdentifierNames(n.ChildByFieldName("left"), source, locals)
-			return nil
-		})
-	}
-	_ = extract.WalkNamedDescendants(body, "block_parameters", func(n *sitter.Node) error {
-		addIdentifierNames(n, source, locals)
+		case "block_parameters":
+			addIdentifierNames(n, source, locals)
+		}
 		return nil
 	})
 	return locals
