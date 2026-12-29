@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"github.com/luuuc/sense/internal/scan"
 	"github.com/luuuc/sense/internal/sqlite"
 	"github.com/luuuc/sense/internal/summary"
+	"github.com/luuuc/sense/internal/version"
 )
 
 func TestGenerateCreatesSummaryFile(t *testing.T) {
@@ -633,6 +635,88 @@ func TestSummaryIsDueAfter(t *testing.T) {
 			t.Fatal(err)
 		}
 		isDue(t, root, path, adapter)
+	})
+}
+
+// A scan that wrote nothing keeps the summary only when a build would give the
+// same one. Tools with no session start read the file as the scan left it.
+func TestAScanThatWroteNothingKeepsTheSummaryOnlyWhenItWouldBeTheSame(t *testing.T) {
+	ctx := context.Background()
+	git := func(t *testing.T, root string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, root string, adapter *sqlite.Adapter)
+		kept   bool
+	}{
+		"nothing": {func(*testing.T, string, *sqlite.Adapter) {}, true},
+		"a commit that changes no file": {func(t *testing.T, root string, _ *sqlite.Adapter) {
+			git(t, root, "commit", "-q", "--allow-empty", "-m", "again")
+		}, false},
+		"the README": {func(t *testing.T, root string, _ *sqlite.Adapter) {
+			writeFile(t, filepath.Join(root, "README.md"), "# Shop\n\nSells other things.\n")
+		}, false},
+		"an update since": {func(t *testing.T, _ string, adapter *sqlite.Adapter) {
+			if err := summary.MarkOutdated(ctx, adapter); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"another version of Sense": {func(t *testing.T, _ string, _ *sqlite.Adapter) {
+			old := version.Version
+			version.Version = "9.9.9"
+			t.Cleanup(func() { version.Version = old })
+		}, false},
+		"another token budget": {func(t *testing.T, _ string, _ *sqlite.Adapter) {
+			t.Setenv("SENSE_SUMMARY_TOKENS", "900")
+		}, false},
+		"a file": {func(t *testing.T, root string, _ *sqlite.Adapter) {
+			writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() { run() }\n\nfunc run() {}\n")
+		}, false},
+		"a file removed": {func(t *testing.T, root string, _ *sqlite.Adapter) {
+			if err := os.Remove(filepath.Join(root, "gone.go")); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+			writeFile(t, filepath.Join(root, "gone.go"), "package main\n\nfunc gone() {}\n")
+			writeFile(t, filepath.Join(root, "README.md"), "# Shop\n\nSells things.\n")
+			git(t, root, "init", "-q")
+			git(t, root, "add", "-A")
+			git(t, root, "commit", "-q", "-m", "first")
+			adapter := scanAdapter(t, root)
+			path := filepath.Join(root, ".sense", "summary.md")
+			writeFile(t, path, "old")
+			tc.change(t, root, adapter)
+			if _, err := scan.Run(ctx, scan.Options{Root: root, Output: io.Discard, Warnings: io.Discard}); err != nil {
+				t.Fatal(err)
+			}
+			if text, _ := os.ReadFile(path); (string(text) == "old") != tc.kept {
+				t.Errorf("kept = %v, want %v", string(text) == "old", tc.kept)
+			}
+		})
+	}
+	t.Run("a summary that is gone", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+		scanAdapter(t, root)
+		path := filepath.Join(root, ".sense", "summary.md")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := scan.Run(ctx, scan.Options{Root: root, Output: io.Discard, Warnings: io.Discard}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the scan left no summary: %v", err)
+		}
 	})
 }
 
