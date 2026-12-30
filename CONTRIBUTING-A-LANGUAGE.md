@@ -572,9 +572,11 @@ Turbo/Importmap cross-language, ~250).
 (`InheritKinds` for `base_list`, plus the `csharp/` walker above), C++ (`::`
 separator), C (functions/structs only), Scala (field-based inheritance). Read the simplest
 (`c.go`) first to learn the pattern, then `scala.go` for a fuller example with
-inheritance fields. Swift and Dart are standard tier too, with
-dedicated extractors (`swift/`, `dart/`) instead of a config. Dart's writes down
+inheritance fields. Swift, Dart and Elixir are standard tier too, with
+dedicated extractors (`swift/`, `dart/`, `elixir/`) instead of a config. Dart's writes down
 the way to each receiver, for the resolver to follow over the types of every file.
+Elixir's writes each call as the file names it and hands over what its modules
+alias and import, as a template is read with the names of another file.
 
 ---
 
