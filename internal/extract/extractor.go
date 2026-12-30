@@ -56,6 +56,8 @@ var languageTiers = map[string]Tier{
 	"scala":      TierStandard,
 	"swift":      TierStandard,
 	"dart":       TierStandard,
+	"elixir":     TierStandard,
+	"eex":        TierStandard,
 	"svelte":     TierFull,
 	"vue":        TierFull,
 	"angular":    TierFull,
@@ -261,6 +263,24 @@ const (
 	// it, and it calls what the template uses (extract/angular,
 	// resolve/angular.go). Plumbing, filtered like vue-component:*.
 	PrefixNgTemplate = "ng-template:"
+	// PrefixElixirConfig marks the target of a call on a module that Elixir
+	// config picks, e.g. "elixir-config:shop.repos.orders#all" for
+	// `Application.get_env(:shop, :repos)[:orders].all()`. No symbol carries it:
+	// the resolver binds it to that function of each module a config file names
+	// under the key (resolve/elixir.go), or drops the edge.
+	PrefixElixirConfig = "elixir-config:"
+	// PrefixElixirImpl marks the target of the edge from a function a protocol
+	// or a behaviour asks for, e.g. "elixir-impl:Shop.Priced#price". The
+	// resolver binds it to that function of every module that implements the
+	// protocol or declares the behaviour (resolve/elixir.go).
+	PrefixElixirImpl = "elixir-impl:"
+	// PrefixPhoenixTemplate qualifies the symbol of a Phoenix template file by
+	// its path without the engine's extension (e.g.
+	// "phoenix-template:lib/shop_web/templates/order/show.html"). A render that
+	// names the file calls it, as "phoenix-template:ShopWeb.OrderView/show.html",
+	// and it calls what it uses with the names of the module that owns it
+	// (resolve/elixir.go).
+	PrefixPhoenixTemplate = "phoenix-template:"
 )
 
 // syntheticPrefixes is the canonical set of reserved qualified-name prefixes for
@@ -675,6 +695,54 @@ type DartType struct {
 // Returning an error aborts extraction.
 type DartHarvestEmitter interface {
 	DartFile(f DartFile) error
+}
+
+// ElixirFile is what the resolver needs of an Elixir file to follow a name
+// written in another one (resolve/elixir.go).
+type ElixirFile struct {
+	Modules []ElixirModule `json:"m,omitempty"`
+	Config  []ElixirConfig `json:"c,omitempty"`
+}
+
+// ElixirModule is a module and the names its code is read with. A template it
+// owns is read with them too.
+type ElixirModule struct {
+	Name    string            `json:"n"`
+	Aliases map[string]string `json:"a,omitempty"`
+	Imports []string          `json:"i,omitempty"`
+	// Implements are the protocol a defimpl is for and the behaviours a module
+	// declares.
+	Implements []string `json:"p,omitempty"`
+	// Templates are the folders whose template files are its functions.
+	Templates []string `json:"t,omitempty"`
+}
+
+// Expand returns a module name as written, `Repo.Stop`, in full.
+func (m ElixirModule) Expand(written string) string {
+	head, rest, _ := strings.Cut(written, ".")
+	if head == "__MODULE__" {
+		head = m.Name
+	} else if full, ok := m.Aliases[head]; ok {
+		head = full
+	}
+	if rest == "" {
+		return head
+	}
+	return head + "." + rest
+}
+
+// ElixirConfig is a module a config file names under a key, "app.key.sub".
+type ElixirConfig struct {
+	Key    string `json:"k"`
+	Module string `json:"m"`
+}
+
+// ElixirHarvestEmitter is an optional Emitter extension for streaming what the
+// resolver reads the names of an Elixir file with. It is called once per file.
+//
+// Returning an error aborts extraction.
+type ElixirHarvestEmitter interface {
+	ElixirFile(f ElixirFile) error
 }
 
 // GoField is a field of a Go struct and the type it is declared as, without its

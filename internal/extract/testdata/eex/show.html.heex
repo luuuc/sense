@@ -1,0 +1,13 @@
+<h1 class={title_class(@order)}>{@order.name}</h1>
+<%= if Orders.open?(@order) do %>
+  <.badge kind="open" />
+  <ShopWeb.Icons.small name="clock" />
+<% end %>
+<%# total(@order) is not code %>
+<ul>
+  <%= for line <- @order.lines do %>
+    <li>{render("_line.html", line: line)}</li>
+  <% end %>
+</ul>
+{ShopWeb.TotalView.render("_total.html", order: @order)}
+<script>window.order = {id: 1};</script>
