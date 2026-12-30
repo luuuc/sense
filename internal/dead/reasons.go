@@ -98,6 +98,11 @@ const (
 	ReasonSwiftConformance = "swift_conformance"
 	ReasonSwiftPublic      = "swift_public"
 
+	// Elixir-voice reason codes (voice_elixir.go owns their catalog specs).
+	ReasonElixirTemplate = "elixir_template"
+	ReasonElixirPublic   = "elixir_public"
+	ReasonElixirPrivate  = "elixir_private"
+
 	// Rust-voice reason codes (voice_rust.go owns their catalog specs).
 	ReasonRustTraitImpl = "rust_trait_impl"
 	ReasonRustDerive    = "rust_derive"

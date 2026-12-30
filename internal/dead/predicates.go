@@ -55,7 +55,7 @@ func isEntryPoint(s Symbol, f entryPointFilters) bool {
 	if isInTestFile(s) {
 		return true
 	}
-	if isConstructor(s) || isSwiftEntryPoint(s) {
+	if isConstructor(s) || isSwiftEntryPoint(s) || isElixirEntryPoint(s) {
 		return true
 	}
 	// A Java test is paired with its class by name alone. It says nothing of the
