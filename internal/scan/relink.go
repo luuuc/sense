@@ -276,6 +276,7 @@ func (h *harness) changesOf(changed []*fileResult, gone []string, known map[stri
 	h.addChangedJavaMembers(c, changed, gone)
 	h.addChangedGoFields(c, changed, gone)
 	c.relink = h.addChangedDart(c, changed, gone, known)
+	h.addChangedElixir(c, changed, gone, known)
 	return c, h.addTypeNames(c)
 }
 
@@ -348,7 +349,7 @@ func movesFreely(from, to string) bool {
 // place, not only through names, for this language.
 func bindsByImport(language string) bool {
 	switch language {
-	case "angular", "csharp", "dart", "go", "javascript", "kotlin", "rust", "svelte", "swift", "tsx", "typescript", "vue":
+	case "angular", "csharp", "dart", "eex", "elixir", "go", "javascript", "kotlin", "rust", "svelte", "swift", "tsx", "typescript", "vue":
 		return true
 	}
 	return false

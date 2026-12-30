@@ -720,6 +720,8 @@ type harness struct {
 	// Dart file of the index, both by path.
 	dartFiles map[string][]extract.DartFile
 	dartIDs   map[string]int64
+	// elixirFiles is what each Elixir file read declares, by path.
+	elixirFiles map[string][]extract.ElixirFile
 	// goFields and goFieldsBefore are the same for Go struct fields.
 	goFields       map[string][]extract.GoField
 	goFieldsBefore map[string][]extract.GoField
@@ -1229,6 +1231,7 @@ type fileResult struct {
 	SwiftSignatures   []string
 	JavaMembers       []extract.JavaMember
 	DartFile          *extract.DartFile
+	ElixirFile        *extract.ElixirFile
 	GoFields          []extract.GoField
 	// ParseErrors marks a best-effort extraction from a tree with syntax
 	// errors (often a half-written save). Its symbols are written but the
@@ -1530,6 +1533,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	swift := h.syncSwiftFacts()
 	java := h.syncJavaMembers()
 	dart := h.syncDartFiles()
+	elixir := h.syncElixirFiles()
 	goFields := h.syncGoFields()
 	if len(h.pendingEdges) == 0 && len(h.checked) == 0 {
 		if len(h.changedFileIDs) == 0 {
@@ -1555,6 +1559,7 @@ func (h *harness) resolveAndWriteEdges() error {
 	}
 	resolver.WithFieldTypes(fields).WithJavaMembers(java).WithGoFields(goFields)
 	h.attachDart(resolver, dart)
+	attachElixir(resolver, elixir)
 
 	qualByID := make(map[int64]string, len(refs))
 	for _, ref := range refs {

@@ -109,6 +109,8 @@ type Index struct {
 	rustCrates   []RustCrate
 	rustDeps     map[string]bool
 	rustSymbols  map[int64]bool // every Rust symbol id → is it a trait (rustInheritsMismatch)
+	// elixir is nil until WithElixir.
+	elixir *elixirIndex
 }
 
 // NewIndex builds an Index from the bulk SymbolRefs output. The input
