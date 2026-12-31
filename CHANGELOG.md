@@ -1,6 +1,13 @@
 # Changelog
 
 All notable changes to Sense.
+## [1.27.0] - 2026-12-31
+
+### Features
+
+- read Elixir modules, calls and Phoenix templates
+- bind Elixir calls with what other files say
+- say why unused Elixir code may have a caller
 ## [1.26.4] - 2026-12-29
 
 ### Maintenance
