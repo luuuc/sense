@@ -31,6 +31,7 @@ func TestAllGrammarsParse(t *testing.T) {
 		{"kotlin", Kotlin, "fun main() {}\n"},
 		{"scala", Scala, "object Foo {}\n"},
 		{"swift", Swift, "struct Foo { var x: Int }\n"},
+		{"elixir", Elixir, "defmodule Foo do\n  def bar(x), do: \"#{x}\"\n  def baz(assigns), do: ~H\"\"\"\n  <p>{@x}</p>\n  \"\"\"\nend\n"},
 	}
 
 	for _, tc := range cases {

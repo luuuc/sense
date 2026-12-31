@@ -108,6 +108,7 @@ func parseFileCore(po parseOpts, path, rel string, skip func(hash string) bool) 
 		SwiftSignatures:   collected.swiftSignatures,
 		JavaMembers:       collected.javaMembers,
 		DartFile:          collected.dartFile,
+		ElixirFile:        collected.elixirFile,
 		GoFields:          collected.goFields,
 		ParseErrors:       parseErrors,
 	}

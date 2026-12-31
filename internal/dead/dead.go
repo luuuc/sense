@@ -197,7 +197,8 @@ func defaultArbiter() *Arbiter {
 		// Kotlin's voices add what is called without its name in the code.
 		javaVoice{}, kotlinVoice{}, langspecVoice{lang: "csharp"},
 		langspecVoice{lang: "scala"}, langspecVoice{lang: "cpp"}, langspecVoice{lang: "php"},
-		langspecVoice{lang: "c"}, langspecVoice{lang: "dart"}, swiftVoice{})
+		langspecVoice{lang: "c"}, langspecVoice{lang: "dart"}, swiftVoice{},
+		elixirVoice{lang: "elixir"}, elixirVoice{lang: "eex"})
 }
 
 // buildFacts gathers the project-wide index facts the voices consume. It is

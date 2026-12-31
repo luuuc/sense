@@ -29,6 +29,7 @@ type collector struct {
 	swiftSignatures  []string
 	javaMembers      []extract.JavaMember
 	dartFile         *extract.DartFile
+	elixirFile       *extract.ElixirFile
 	goFields         []extract.GoField
 }
 
@@ -196,6 +197,12 @@ func (c *collector) DartFile(f extract.DartFile) error {
 	return nil
 }
 
+// ElixirFile implements extract.ElixirHarvestEmitter.
+func (c *collector) ElixirFile(f extract.ElixirFile) error {
+	c.elixirFile = &f
+	return nil
+}
+
 // JavaMember implements extract.JavaHarvestEmitter: a member other files reach
 // and its type.
 func (c *collector) JavaMember(m extract.JavaMember) error {
@@ -264,6 +271,12 @@ func (h *harness) partitionHarvestedNames(fr *fileResult) {
 			h.dartFiles = map[string][]extract.DartFile{}
 		}
 		h.dartFiles[fr.Rel] = []extract.DartFile{*fr.DartFile}
+	}
+	if fr.ElixirFile != nil {
+		if h.elixirFiles == nil {
+			h.elixirFiles = map[string][]extract.ElixirFile{}
+		}
+		h.elixirFiles[fr.Rel] = []extract.ElixirFile{*fr.ElixirFile}
 	}
 	if len(fr.GoFields) > 0 {
 		if h.goFields == nil {

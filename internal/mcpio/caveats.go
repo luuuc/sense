@@ -37,6 +37,8 @@ func IndexCaveat(file string) string {
 		// resolvable set only. Measured on filament: 33 inbound imports, 34 files
 		// calling FilamentAsset::, total_affected 12.
 		return "Static graph MISSES facade static calls (Foo::bar() routed by __callStatic to a container-bound singleton, so a facade shows importers but no callers); may also miss service-provider container bindings resolved by string key, __get/__call magic-method dispatch, and Symfony listeners of a parent event class or of an event sent by name."
+	case "elixir":
+		return "Static graph may miss: functions a module imports through `use` (use ShopWeb, :view), functions a macro defines, calls on a module held in a variable or made with apply/3, messages to a process (GenServer.call to handle_call), and router paths and phx-click events to their handlers."
 	case "java", "kotlin":
 		return "Static graph may miss: reflection-based dispatch, ServiceLoader / @AutoService registration, Spring/CDI dependency injection, annotation-processor-generated handlers, and dynamic proxy classes."
 	}
@@ -70,6 +72,8 @@ func detectLanguage(file string) string {
 		return "python"
 	case ".php":
 		return "php"
+	case ".ex", ".exs", ".eex", ".heex", ".leex":
+		return "elixir"
 	case ".java":
 		return "java"
 	case ".kt", ".kts":

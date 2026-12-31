@@ -269,9 +269,23 @@ func newMoreLanguagesTree(t *testing.T, seed uint64) *randomTree {
 		"dart/lib/all.dart":       "export 'box.dart';\nexport 'coin.dart';\n",
 		"dart/lib/wallet.dart":    "import 'all.dart';\n\nclass Wallet extends Box<Coin> {\n  final Box<Coin> spare;\n  int pay() {\n    return open().spend();\n  }\n}\n",
 		"dart/lib/app.dart":       "import 'wallet.dart';\nimport 'base.dart' as b;\n\nclass App {\n  final Wallet wallet;\n  int run() {\n    wallet.spare.open().save();\n    b.keep();\n    return wallet.item.again();\n  }\n}\n",
-		"web/hook.ts":             "export function useThing() {\n  return 1\n}\n",
-		"web/button.tsx":          "import { useThing } from './hook'\n\nexport function Button() {\n  return useThing()\n}\n",
-		"web/old.js":              "import { useThing } from './hook'\n\nexport function legacy() {\n  return useThing()\n}\n",
+		// Elixir reads a name with what other files say: the imports of the
+		// module, the view of a template, the module a config key names.
+		"ex/config/config.exs":                     "import Config\nconfig :shop, :repo, Shop.Live\n",
+		"ex/config/prod.exs":                       "import Config\nconfig :shop, :repo, Shop.Other\n",
+		"ex/lib/shop/other.ex":                     "defmodule Shop.Other do\n  def all, do: []\nend\n",
+		"ex/lib/shop/priced.ex":                    "defprotocol Shop.Priced do\n  def price(x)\nend\ndefimpl Shop.Priced, for: Shop.Live do\n  def price(x), do: x\nend\ndefimpl Shop.Priced, for: Shop.Other do\n  def price(x), do: x\nend\n",
+		"ex/lib/shop/live.ex":                      "defmodule Shop.Live do\n  def all, do: []\nend\n",
+		"ex/lib/shop/orders.ex":                    "defmodule Shop.Orders do\n  import Shop.Money\n  def all, do: Application.get_env(:shop, :repo).all()\n  def total(o), do: cents(o)\nend\n",
+		"ex/lib/shop/money.ex":                     "defmodule Shop.Money do\n  def cents(x), do: x\nend\n",
+		"ex/lib/web/views/order_view.ex":           "defmodule Web.OrderView do\n  alias Shop.Orders\n  def line(o), do: render(\"show.html\", o: o)\nend\n",
+		"ex/lib/web/templates/order/show.html.eex": "<%= Orders.total(@o) %>\n<%= line(@o) %>\n",
+		"ex/lib/web/page_controller.ex":            "defmodule Web.PageController do\n  def home(conn, _), do: render(conn, :home)\nend\n",
+		"ex/lib/web/page_html.ex":                  "defmodule Web.PageHTML do\n  embed_templates \"page_html/*\"\nend\n",
+		"ex/lib/web/page_html/home.html.heex":      "<p>{Shop.Orders.all()}</p>\n",
+		"web/hook.ts":                              "export function useThing() {\n  return 1\n}\n",
+		"web/button.tsx":                           "import { useThing } from './hook'\n\nexport function Button() {\n  return useThing()\n}\n",
+		"web/old.js":                               "import { useThing } from './hook'\n\nexport function legacy() {\n  return useThing()\n}\n",
 	})
 }
 
@@ -594,6 +608,10 @@ func (r *randomTree) snippet(file string) string {
 		return fmt.Sprintf("\npub fn zed%d() { zed%d(); }\n", k, callee)
 	case ".java":
 		return fmt.Sprintf("\nclass Zed%d extends Zed%d {\n  int run%d() { return new Zed%d().run%d(); }\n}\n", k, callee, k, callee, callee)
+	case ".ex", ".exs":
+		return fmt.Sprintf("\ndefmodule Zed%d do\n  import Zed%d\n  def run%d, do: run%d()\nend\n", k, callee, k, callee)
+	case ".eex", ".heex":
+		return fmt.Sprintf("\n<%%= Zed%d.run%d() %%>\n", k, k)
 	case ".dart":
 		return fmt.Sprintf("\nclass Zed%d extends Zed%d {\n  final Zed%d next;\n  int run%d() {\n    return next.run%d();\n  }\n}\n", k, callee, callee, k, callee)
 	case ".php":

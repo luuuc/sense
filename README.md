@@ -190,7 +190,7 @@ macOS Intel still ships a binary and works, but it requires macOS 10.15 (Catalin
 
 ## Language Support
 
-Sense uses tree-sitter for parsing. It ships with extractors for 17 languages across two tiers:
+Sense uses tree-sitter for parsing. It ships with extractors for 18 languages across two tiers:
 
 **Full tier.** Symbols, calls, inheritance, imports, blast radius, semantic search, and framework-specific inference:
 
@@ -215,11 +215,12 @@ Sense uses tree-sitter for parsing. It ships with extractors for 17 languages ac
 | **Python** | Django (models, URL patterns), FastAPI (routes, Depends) |
 | **Swift** | SwiftUI (views, property wrappers, environment values), extensions, Swift package modules, typed receivers |
 | **Dart** | Flutter (widgets joined to their state and to the code Flutter runs for them): calls followed through fields, generics, mixins, extensions and `await`, across packages and `part` files |
+| **Elixir** | Phoenix (templates joined to their view, controller renders, `<.component>` tags): calls read through `alias` and `import`, modules picked in config, protocols and behaviours to their implementations |
 | **C++** | Classes, structs, namespaces (`::` scoping) |
 | **C** | Functions, structs, enums |
 | **Scala** | Classes, traits, objects |
 
-C++, C, and Scala use a table-driven generic extractor, each ~25 lines of config rather than a handwritten walker. Python, Rust, PHP, Swift and Dart have dedicated extractors, and C#, Kotlin and Java add a dedicated walker on top of their table-driven config. See [CONTRIBUTING-A-LANGUAGE.md](CONTRIBUTING-A-LANGUAGE.md) to add a new language, and [CONTRIBUTING-A-FRAMEWORK.md](CONTRIBUTING-A-FRAMEWORK.md) to add framework support (plus the dead-code fine-graining that goes with it).
+C++, C, and Scala use a table-driven generic extractor, each ~25 lines of config rather than a handwritten walker. Python, Rust, PHP, Swift, Dart and Elixir have dedicated extractors, and C#, Kotlin and Java add a dedicated walker on top of their table-driven config. See [CONTRIBUTING-A-LANGUAGE.md](CONTRIBUTING-A-LANGUAGE.md) to add a new language, and [CONTRIBUTING-A-FRAMEWORK.md](CONTRIBUTING-A-FRAMEWORK.md) to add framework support (plus the dead-code fine-graining that goes with it).
 
 ## Articles
 
